@@ -7,6 +7,22 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 Versions before 0.3.0 use the shared date 2026-11-01, the day this project was tagged
 and published; they are the fork history.
 
+## [0.16.1] - 2026-12-12
+
+A documentation release, cut as a patch by operator decision rather than by the bump
+`CONTRIBUTING.md` table: it touches only `README.md`, so that table's `none` row
+applies. It is tagged because the note below is the one thing a reader who upgraded
+cannot find anywhere else — the failure it describes has no envelope, so nothing in the
+code reports it.
+
+### Fixed
+
+- **A client that shows none of the tools now has an answer in Troubleshooting.** A
+  renamed console script makes the MCP client fail to *spawn*, which is silent by
+  construction: no process means no reply, no `error_kind` and no log line in Fusion.
+  `README.md` names the symptom and the fix — the command is `autodesk-fusion-mcp`, not
+  `fusion360-mcp-server`.
+
 ## [0.16.0] - 2026-12-12
 
 The project is `autodesk-fusion-mcp`. Autodesk dropped the "360" in January 2024, and this
@@ -1589,6 +1605,7 @@ reporting a result it had only echoed back.
 - First tagged release: the MCP server, the Fusion add-in, 90+ tools, mock mode, and
   the structured error envelope (`ok`, `error_kind`, `hints`, `traceback`).
 
+[0.16.1]: https://github.com/shinobi81/autodesk-fusion-mcp/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/shinobi81/autodesk-fusion-mcp/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/shinobi81/fusion360-mcp-server/compare/v0.14.1...v0.15.0
 [0.14.1]: https://github.com/shinobi81/fusion360-mcp-server/compare/v0.14.0...v0.14.1

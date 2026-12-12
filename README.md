@@ -25,13 +25,13 @@ with failures returned as structured data instead of exceptions.
 
 ```bash
 # 1. Copy the add-in into Fusion's AddIns folder — from the release, no clone
-uvx --from 'git+https://github.com/shinobi81/autodesk-fusion-mcp@v0.16.0' autodesk-fusion-mcp --install-addon
+uvx --from 'git+https://github.com/shinobi81/autodesk-fusion-mcp@v0.16.1' autodesk-fusion-mcp --install-addon
 
 # 2. In Fusion: Shift+S → Add-Ins → AutodeskFusionMCP → Run
 #    The TEXT COMMANDS window should show: [MCP] Server listening on 127.0.0.1:9876
 
 # 3. Point your MCP client at this server (stdio)
-claude mcp add autodesk-fusion-mcp -- uvx --from 'git+https://github.com/shinobi81/autodesk-fusion-mcp@v0.16.0' autodesk-fusion-mcp --mode socket
+claude mcp add autodesk-fusion-mcp -- uvx --from 'git+https://github.com/shinobi81/autodesk-fusion-mcp@v0.16.1' autodesk-fusion-mcp --mode socket
 ```
 
 Then call `health` — `{"ok": true, "app_version": "2706.1.17", …}` means the add-in is
@@ -119,7 +119,7 @@ Copy-Item -Recurse addon "$env:APPDATA\Autodesk\Autodesk Fusion\API\AddIns\Autod
 The server speaks stdio, so any client can launch it:
 
 ```bash
-uvx --from 'git+https://github.com/shinobi81/autodesk-fusion-mcp@v0.16.0' \
+uvx --from 'git+https://github.com/shinobi81/autodesk-fusion-mcp@v0.16.1' \
   autodesk-fusion-mcp --mode socket
 ```
 
@@ -127,7 +127,7 @@ uvx --from 'git+https://github.com/shinobi81/autodesk-fusion-mcp@v0.16.0' \
 <summary><strong>Claude Code</strong></summary>
 
 ```bash
-claude mcp add autodesk-fusion-mcp -- uvx --from 'git+https://github.com/shinobi81/autodesk-fusion-mcp@v0.16.0' autodesk-fusion-mcp --mode socket
+claude mcp add autodesk-fusion-mcp -- uvx --from 'git+https://github.com/shinobi81/autodesk-fusion-mcp@v0.16.1' autodesk-fusion-mcp --mode socket
 ```
 
 </details>
@@ -142,7 +142,7 @@ claude mcp add autodesk-fusion-mcp -- uvx --from 'git+https://github.com/shinobi
       "command": "uvx",
       "args": [
         "--from",
-        "git+https://github.com/shinobi81/autodesk-fusion-mcp@v0.16.0",
+        "git+https://github.com/shinobi81/autodesk-fusion-mcp@v0.16.1",
         "autodesk-fusion-mcp",
         "--mode",
         "socket"
@@ -165,7 +165,7 @@ claude mcp add autodesk-fusion-mcp -- uvx --from 'git+https://github.com/shinobi
       "command": "uvx",
       "args": [
         "--from",
-        "git+https://github.com/shinobi81/autodesk-fusion-mcp@v0.16.0",
+        "git+https://github.com/shinobi81/autodesk-fusion-mcp@v0.16.1",
         "autodesk-fusion-mcp",
         "--mode",
         "socket"
@@ -235,6 +235,7 @@ call is safe.
 | `create_sketch` geometry is offset | You passed `z` to a draw tool; it is ignored. Use `create_sketch(z_offset=…)`. |
 | `NOT_ENTITLED` on `auto_constrain` | Fusion refuses that API for your account. Retrying will not help. |
 | `os error 32` during `uv sync` | A running MCP server holds `.venv/Scripts/autodesk-fusion-mcp.exe`. Stop it first. |
+| A client shows none of the tools at all | The client could not spawn the server, so there is no envelope to read. Since 0.16.0 the console script is `autodesk-fusion-mcp`: a `mcp.json` still naming `fusion360-mcp-server` fails silently. Point `command` at the new exe, or use `uvx autodesk-fusion-mcp`. <!-- keep: former name --> |
 | Direct push to `main` refused | Working as intended — this repo requires a reviewed PR. |
 
 ## Development
