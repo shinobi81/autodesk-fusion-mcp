@@ -232,6 +232,12 @@ def test_every_name_the_canonical_module_exports_is_the_shims_object():
 
     for name, shim in shims.items():
         for key, value in vars(_canonical.load(name)).items():
-            if key in _canonical._SKIP:
+            # ``_SKIP`` is the four names a shim keeps as its own; a dunder is the
+            # interpreter's, not the table's.  ``__warningregistry__`` is the one that
+            # bites: it appears in a module's namespace the first time anything warns
+            # from a function defined in it, so the same tree grows it on one platform
+            # and not another (macOS 3.15 grew it; the walk failed on a name no shim
+            # should copy).
+            if key in _canonical._SKIP or key.startswith("__"):
                 continue
             assert getattr(shim, key) is value, (name, key)
