@@ -2143,8 +2143,8 @@ def test_cli_reports_the_packaged_version_without_starting_fusion(
         server.main, ["--version"], prog_name="autodesk-fusion-mcp"
     )
 
-    # A failure inside the command surfaces here, and click leaves the captured stderr
-    # empty for a caught exception - so `exception` is the field that names it.
+    # A failure inside the command surfaces here: an unhandled exception is caught,
+    # with nothing written to stderr, so `exception` is the field that names it.
     assert result.exception is None, result.exception
     assert result.stdout == f"autodesk-fusion-mcp, version {installed}\n"
     declared = _pyproject()["project"]["version"]
