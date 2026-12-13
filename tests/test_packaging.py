@@ -20,7 +20,7 @@ question with a series nobody is on, when a workflow or a documented command syn
 a lock nobody checks, when no workflow syncs at all - or when one of the pages
 `SYNC_DOCUMENTS` names stops showing that command - or when the changelog opens at a
 release other than the one being cut, or when the CLI stops reporting the version
-the package declares, installed or not.
+the package declares, or stops answering `unknown` when there is none.
 """
 
 from __future__ import annotations
@@ -2108,8 +2108,18 @@ def test_the_old_name_survives_only_where_it_names_someone_else():
     )
 
 
-def test_cli_reports_the_packaged_version_without_starting_fusion(monkeypatch):
-    """The release check needs a real CLI exit and the installed version."""
+def test_cli_reports_the_packaged_version_without_starting_fusion(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """The release check reads two things from one command, so it makes two claims.
+
+    The first is click's template, together with the name the console script runs
+    under: ``%(prog)s`` is ``autodesk-fusion-mcp`` only because ``__main__.py`` passes
+    that ``prog_name``.  The second is drift between the installed distribution and
+    ``pyproject.toml``, which a stale virtualenv fails while the repository is
+    consistent - kept separate from the template, where it read as a version mismatch
+    and said nothing about ``uv sync``.
+    """
     from click.testing import CliRunner
 
     from autodesk_fusion_mcp import reporting, server
@@ -2122,47 +2132,70 @@ def test_cli_reports_the_packaged_version_without_starting_fusion(monkeypatch):
         server.main, ["--version"], prog_name="autodesk-fusion-mcp"
     )
 
-    assert result.exit_code == 0, result.stderr
-    # Two jobs, so two failures. Fused, a stale virtualenv reports itself as a version
-    # mismatch and says nothing about the remedy.
+    # The exception, not `exit_code, result.stderr`: a version that cannot be read
+    # raises through this command, and click leaves the captured stderr empty.
+    assert result.exception is None, result.exception
     assert result.stdout == (
         f"autodesk-fusion-mcp, version {reporting.package_version()}\n"
     )
-    assert reporting.package_version() == _pyproject()["project"]["version"]
+    installed = reporting.package_version()
+    declared = _pyproject()["project"]["version"]
+    assert installed == declared, (
+        f"the installed distribution reports {installed} while pyproject.toml declares "
+        f"{declared}: this virtualenv is stale, so the template check above proved "
+        "nothing - run `uv sync`"
+    )
 
 
-def test_cli_answers_unknown_when_the_distribution_is_not_installed():
+# Both CLI guards live here, beside the artifact they report from, rather than with
+# `TestCliSurface` in `tests/test_server_protocol.py`: this file already runs
+# `scripts/install-addon.sh` against a fake HOME, so executing a command is not foreign
+# to it, and what is pinned is the installed distribution against `pyproject.toml` -
+# the server-protocol file holds the option surface, not the release check.
+def test_cli_answers_unknown_when_no_version_can_be_read(
+    monkeypatch: pytest.MonkeyPatch,
+):
     """The half of ``--version`` that a comment alone was guarding.
 
     ``reporting.package_version`` returning ``"unknown"`` is pinned in
     ``test_reporting.py``; this is the other half - that the CLI prints it instead of
     raising, which is why the decorator passes ``version=`` and not ``package_name=``.
     Click raises when that name does not resolve, so the release check would fail
-    instead of reporting what it found.  ``server`` reads the version when it is
-    imported, so the module is reloaded with metadata missing rather than patched
-    after the decorator has already run.
+    instead of reporting what it found.
+
+    ``server`` reads the version when it is imported, so the module is reloaded rather
+    than patched afterwards, and the real function goes back in before a second reload
+    so that no later test inherits a command answering ``"unknown"``.  That reload
+    rebinds ``server.main`` only: the console script runs ``autodesk_fusion_mcp.main``,
+    bound when the package is imported, which a reload of ``server`` cannot reach.
     """
-    import importlib
     import importlib.metadata
+    from typing import NoReturn
 
     from click.testing import CliRunner
 
-    from autodesk_fusion_mcp import server
+    from autodesk_fusion_mcp import reporting, server
 
-    def missing(name):
+    def missing(name: str) -> NoReturn:
         raise importlib.metadata.PackageNotFoundError(name)
 
-    installed = importlib.metadata.version
     try:
-        importlib.metadata.version = missing
-        importlib.reload(server)
-        result = CliRunner().invoke(
-            server.main, ["--version"], prog_name="autodesk-fusion-mcp"
-        )
-        assert result.exit_code == 0, result.stderr
-        assert result.stdout == "autodesk-fusion-mcp, version unknown\n"
+        with monkeypatch.context() as patch:
+            patch.setattr(importlib.metadata, "version", missing)
+            importlib.reload(server)
+            result = CliRunner().invoke(
+                server.main, ["--version"], prog_name="autodesk-fusion-mcp"
+            )
+            assert result.exception is None, result.exception
+            assert result.stdout == "autodesk-fusion-mcp, version unknown\n"
     finally:
-        # Read the real version back in before restoring, or every later test in the
-        # session inherits a command that answers "unknown".
-        importlib.metadata.version = installed
+        # After the patch is undone, or this bakes "unknown" back in.
         importlib.reload(server)
+
+    # The `finally` above is load-bearing, so it is asserted rather than trusted.
+    restored = CliRunner().invoke(
+        server.main, ["--version"], prog_name="autodesk-fusion-mcp"
+    )
+    assert restored.stdout == (
+        f"autodesk-fusion-mcp, version {reporting.package_version()}\n"
+    ), "the finally left server.main answering 'unknown'; later tests inherit it"
