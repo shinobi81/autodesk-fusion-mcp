@@ -7,6 +7,45 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 Versions before 0.3.0 use the shared date 2026-11-01, the day this project was tagged
 and published; they are the fork history.
 
+## [0.17.0] - 2026-12-13
+
+A **minor**, not the patch the `--version` fix alone would take: the token makes an
+argument required, so an existing LAN deployment has to create one and reinstall the
+add-in before it serves again (`CONTRIBUTING.md`, When to bump).
+
+### Added
+
+- **A socket token, required by any bind other than loopback.** `autodesk-fusion-mcp
+  --init-token` writes 64 hex characters to `~/.autodesk-fusion-mcp-token` (mode `0600`;
+  `--force` replaces an existing one), `FUSION_MCP_TOKEN_FILE` moves the path and
+  `FUSION_MCP_TOKEN` supplies the value instead, for a container with no home directory
+  to write to. Both ends read the same file, so nothing is per-command: the add-in
+  refuses to **start** on a non-loopback host with no token, holding no port and
+  building no server, and the first frame of every connection must then be
+  `{"type": "auth", "token": ...}`, compared with `hmac.compare_digest`. Anything else
+  is one `UNAUTHORIZED` envelope followed by a close. Loopback (`127.0.0.0/8`, `::1`,
+  `localhost`) requires no token unless one exists. Measured on Fusion `2707.1.23`
+  (#261).
+
+### Changed
+
+- **Starting the add-in on a non-loopback host no longer serves an unauthenticated
+  socket**: it logs the refusal, shows it in a message box and returns. That is the
+  contract break — a LAN install must create the token *and reinstall the add-in*
+  (`uvx --from 'git+…@v0.17.0' autodesk-fusion-mcp --install-addon`), because the
+  refusal lives in the add-in: one copied from 0.16.1 or earlier keeps serving an open
+  socket whatever the server does. Fusion also remembers the failure and turns the
+  add-in's *Run on Startup* off, so the restart after `--init-token` needs one **Run**
+  (or that option re-enabled) before the add-in serves again. Loopback installs need
+  nothing.
+
+### Fixed
+
+- **`--version` did not exist, so the release checklist could not check PyPI.** The flag
+  the checklist runs against the published artifact answered `No such option:
+  --version` and exit 2; it prints the installed package version now and exits without
+  starting a server or connecting to Fusion. (#260)
+
 ## [0.16.1] - 2026-12-12
 
 A documentation release, cut as a patch by operator decision rather than by the bump
@@ -1605,6 +1644,7 @@ reporting a result it had only echoed back.
 - First tagged release: the MCP server, the Fusion add-in, 90+ tools, mock mode, and
   the structured error envelope (`ok`, `error_kind`, `hints`, `traceback`).
 
+[0.17.0]: https://github.com/shinobi81/autodesk-fusion-mcp/compare/v0.16.1...v0.17.0
 [0.16.1]: https://github.com/shinobi81/autodesk-fusion-mcp/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/shinobi81/autodesk-fusion-mcp/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/shinobi81/fusion360-mcp-server/compare/v0.14.1...v0.15.0
