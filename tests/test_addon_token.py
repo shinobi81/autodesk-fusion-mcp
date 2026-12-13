@@ -314,7 +314,15 @@ def _token_os(monkeypatch, **overrides) -> None:
 
 
 class _RefusingHandle:
-    """A file object whose write fails the way a full disk does."""
+    """A file object whose write fails the way a full disk does.
+
+    It owns the descriptor the way a real file object does: ``__exit__`` closes it
+    through the *real* ``os.close``, so a test that also records ``token.os.close`` can
+    tell production's closes from the file object's.
+    """
+
+    def __init__(self, descriptor: int):
+        self._descriptor = descriptor
 
     def __enter__(self) -> "_RefusingHandle":
         return self
@@ -322,10 +330,25 @@ class _RefusingHandle:
     def __exit__(self, *_exc) -> None:
         # None, not False: a falsy answer lets the write's OSError reach
         # ``write_token``, which is the arm this stand-in exists to drive.
+        os.close(self._descriptor)
         return None
 
     def write(self, _text: str) -> int:
         raise OSError("no space left on device")
+
+
+def _recording_close(closed: list[int]):
+    """``os.close`` that records the descriptor and then closes it for real.
+
+    Recording alone would leak the fd the test is about, and closing alone could not
+    prove production closed it - the two together pin both facts.
+    """
+
+    def close(descriptor: int) -> None:
+        closed.append(descriptor)
+        os.close(descriptor)
+
+    return close
 
 
 def test_writing_creates_a_32_byte_hex_token(home):
@@ -379,13 +402,15 @@ def test_a_platform_that_will_not_wrap_the_descriptor_is_reported(
     def refuses(*args, **kwargs):
         raise OSError("too many open files")
 
-    _token_os(monkeypatch, fdopen=refuses)
+    closed: list[int] = []
+    _token_os(monkeypatch, fdopen=refuses, close=_recording_close(closed))
 
     status, message = token.write_token(tmp_path / "token")
 
     assert status == 1
     assert "Cannot write" in message
     assert str(tmp_path / "token") in message
+    assert closed, "the descriptor this arm owns must be closed, not leaked"
 
 
 def test_a_write_that_fails_after_the_open_is_reported(home, monkeypatch):
@@ -394,12 +419,18 @@ def test_a_write_that_fails_after_the_open_is_reported(home, monkeypatch):
     Reaching for ``os.close`` on this path would close a descriptor the ``with`` block
     already closed - and, if another thread had opened a file in between, its file.
     """
-    _token_os(monkeypatch, fdopen=lambda *args, **kwargs: _RefusingHandle())
+    closed: list[int] = []
+    _token_os(
+        monkeypatch,
+        fdopen=lambda descriptor, *args, **kwargs: _RefusingHandle(descriptor),
+        close=_recording_close(closed),
+    )
 
     status, message = token.write_token()
 
     assert status == 1
     assert "Cannot write" in message
+    assert closed == [], "the file object owns this descriptor; production closed it"
 
 
 def test_a_mode_the_platform_refuses_is_logged_not_raised(home, monkeypatch, caplog):
@@ -515,7 +546,7 @@ def test_run_refuses_a_public_bind_without_a_token(
     monkeypatch.setenv("FUSION_MCP_HOST", "0.0.0.0")
     monkeypatch.delenv(token.TOKEN_ENV, raising=False)
     monkeypatch.setenv(token.TOKEN_FILE_ENV, str(tmp_path / "absent"))
-    for name in ("_app", "_ui", "_log", "_server"):
+    for name in ("_app", "_ui", "_log", "_server", "_bridge", "_handler"):
         monkeypatch.setattr(addin, name, None)
     # A constructor that records instead of binding: the assertion is that it never
     # runs, which no listener on this machine could show.

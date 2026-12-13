@@ -87,8 +87,18 @@ _TOKEN = "a" * 64
 
 
 def _starts_with_handshake(expected: list[object]) -> bool:
-    """Whether the first frame dispatched is the handshake this target arms."""
-    return bool(expected) and expected[0] == {"type": "auth", "token": _TOKEN}
+    """Whether the first frame dispatched is the handshake the gate would accept.
+
+    The gate's answer, not a stricter one: ``_authenticate`` takes any object whose
+    ``type`` is ``auth`` with a matching token, extra keys and all, so a model demanding
+    exactly those two keys would report a rejection the add-in does not make.
+    """
+    first = expected[0] if expected else None
+    return (
+        isinstance(first, dict)
+        and first.get("type") == "auth"
+        and first.get("token") == _TOKEN
+    )
 
 
 def _exchange(data: bytes, *, token: str | None = None):

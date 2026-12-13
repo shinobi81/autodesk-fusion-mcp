@@ -930,7 +930,12 @@ def _ipv6_loopback_is_bindable() -> bool:
     """
     if not socket.has_ipv6:
         return False
-    probe = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+    try:
+        # The construction, not just the bind: a Windows without an IPv6 stack fails
+        # here, and outside the try that OSError would fail collection for the module.
+        probe = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+    except OSError:
+        return False
     try:
         probe.bind(("::1", 0))
         return True

@@ -230,6 +230,7 @@ def test_every_name_the_canonical_module_exports_is_the_shims_object():
         "token": _token,
     }
 
+    interpreter_owned = {"__builtins__", "__warningregistry__"}
     for name, shim in shims.items():
         for key, value in vars(_canonical.load(name)).items():
             # ``_SKIP`` is the four names a shim keeps as its own.  The two named here
@@ -239,7 +240,6 @@ def test_every_name_the_canonical_module_exports_is_the_shims_object():
             # platform and not another (macOS 3.15 grew it).  ``__file__`` and
             # ``__doc__`` are deliberately *not* here: ``_canonical`` adopts them on
             # purpose, and this walk is the only place that asserts it.
-            interpreter_owned = {"__builtins__", "__warningregistry__"}
             if key in _canonical._SKIP or key in interpreter_owned:
                 continue
             assert getattr(shim, key) is value, (name, key)
