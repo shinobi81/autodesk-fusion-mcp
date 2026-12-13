@@ -396,8 +396,11 @@ class TestCliSurface:
         assert seen == [("mock", "1.2.3.4", 5555)]
 
     def test_the_options_are_unchanged(self):
-        """`--install-addon` and `--addin-dir` are the install path; the three before
-        them are the server's, and their order is what `--help` shows."""
+        """The server's three, then the install pair, then the token pair (#253).
+
+        The order is what `--help` shows, and each group is a different exit: the first
+        three start the server, `--install-addon` copies the add-in, and `--init-token`
+        writes the secret and returns a status."""
         assert isinstance(server_module.main, click.Command)
         flags = [opt for param in server_module.main.params for opt in param.opts]
         assert flags == [
@@ -406,6 +409,8 @@ class TestCliSurface:
             "--port",
             "--install-addon",
             "--addin-dir",
+            "--init-token",
+            "--force",
         ]
 
     def test_host_and_port_defaults_read_the_environment(self, monkeypatch):

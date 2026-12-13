@@ -621,11 +621,13 @@ _RULES: list[tuple[str, str, list[str]]] = [
 #: Every ``error_kind`` this module can return, spelled out rather than derived from
 #: ``_RULES``: a literal is what makes a typo in a new rule's kind a red target.
 #:
-#: Twenty-one entries: the thirteen kinds ``_RULES`` returned before the six were
-#: added, plus ``UNKNOWN``, plus the six new ones, plus ``BODY_AMBIGUOUS``.
-#: ``FUSION_REFUSED`` is the easy one to drop - the first draft of this plan did, and
-#: the guard's ``kind in _KNOWN_KINDS`` assertion would have failed on every
-#: ``FUSION_REFUSED`` refusal until someone noticed.
+#: Twenty-two entries: the thirteen kinds ``_RULES`` returned before the six were
+#: added, plus ``UNKNOWN``, plus the six new ones, plus ``BODY_AMBIGUOUS``, plus
+#: ``UNAUTHORIZED``.  ``FUSION_REFUSED`` is the easy one to drop - the first draft of
+#: this plan did, and the guard's ``kind in _KNOWN_KINDS`` assertion would have failed
+#: on every ``FUSION_REFUSED`` refusal until someone noticed.  ``UNAUTHORIZED`` never
+#: comes from ``_RULES`` at all: it is typed by the socket handshake and by the add-in's
+#: start-up refusal (``addon/server/token.py``), which no regex sees.
 _KNOWN_KINDS: frozenset[str] = frozenset(
     {
         "AXIS_OUT_OF_PLANE",
@@ -646,6 +648,7 @@ _KNOWN_KINDS: frozenset[str] = frozenset(
         "SELF_INTERSECTION",
         "SKETCH_NOT_FOUND",
         "TIMEOUT",
+        "UNAUTHORIZED",
         "UNKNOWN",
         "UNKNOWN_COMMAND",
         "WORKSPACE_UNAVAILABLE",
@@ -688,6 +691,10 @@ _KIND_HINTS: dict[str, tuple[str, ...]] = {
     "INTERNAL_ERROR": (
         "This is an add-in defect, not an input problem.",
         "Report it with the traceback; get_scene_info shows what was written.",
+    ),
+    "UNAUTHORIZED": (
+        "The add-in's socket requires a token this caller did not present.",
+        "Create it with `autodesk-fusion-mcp --init-token`; both ends read the file.",
     ),
 }
 

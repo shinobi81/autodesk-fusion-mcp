@@ -184,8 +184,28 @@ the **Fusion host** (`FUSION_MCP_HOST=0.0.0.0`, set before Fusion starts) and po
 client at that host's LAN IP (`--host 192.168.1.42`, or `FUSION_MCP_HOST` in the client
 config).
 
-**The socket has no authentication.** Only do this on a trusted LAN, and never bind
-`0.0.0.0` on a host reachable from the internet.
+**Any bind other than loopback requires a socket token.** Create it once, on either host,
+then copy the file (or the value) to the other one:
+
+```bash
+autodesk-fusion-mcp --init-token        # ~/.autodesk-fusion-mcp-token, mode 0600
+```
+
+The mode is POSIX's: Windows has no mode bits, so there the file inherits its folder's
+ACL.
+
+Both ends read the same file, so there is nothing to configure per command: the add-in
+refuses to start on a non-loopback host without a token, and waits for the connection to
+present it before dispatching anything. Two environment variables override the file:
+`FUSION_MCP_TOKEN_FILE` points somewhere else, and `FUSION_MCP_TOKEN` supplies the value
+itself (containers). `--init-token` refuses to replace an existing token without
+`--force`, and the add-in reads the file once at start-up — restart it (or reload the
+add-in) after rotating.
+
+Loopback keeps working with no token: `127.0.0.1`, `localhost` and `::1` are the binds
+that need none. A token that exists is required even on loopback, though, so deleting the
+file is how you switch back. Still a trusted-LAN design — one shared secret, no TLS — so
+never bind `0.0.0.0` on a host reachable from the internet.
 
 ### Uninstall
 

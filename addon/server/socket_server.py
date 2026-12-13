@@ -7,6 +7,13 @@ the main thread.
 
 The accept loop auto-restarts on transient socket errors so the bridge
 stays alive even if the listening socket dies.
+
+A server given a token requires the first frame of every connection to
+present it (``{"type": "auth", "token": ...}``) and refuses anything else with one
+``UNAUTHORIZED`` envelope before closing.  A server given none - the loopback
+default - dispatches the first frame as the command it is, exactly as before.
+``start()`` refuses a non-loopback bind with no token as well, so a caller that
+builds the server directly cannot listen unprotected either.
 """
 
 import json
@@ -16,7 +23,11 @@ import time
 import traceback
 from contextlib import suppress
 
+# ``_token``, not ``token``: the server's own argument is named for the secret, and a
+# module shadowed by a parameter is a bug waiting for the first caller that reads it in
+# the wrong method.
 from . import get_logger
+from . import token as _token
 
 log = get_logger("socket")
 
@@ -28,9 +39,13 @@ _MAX_BUFFER_BYTES = 16 * 1024 * 1024  # close clients that never frame a message
 class AutodeskFusionMCPServer:
     """TCP server that receives JSON commands and dispatches via EventBridge."""
 
-    def __init__(self, event_bridge, host="127.0.0.1", port=9876):
+    def __init__(self, event_bridge, host="127.0.0.1", port=9876, token=None):
         self.host = host
         self.port = port
+        #: The secret this socket requires, or None for the loopback, unchanged path.
+        #: Captured at construction: the add-in reads the file once at start-up, so a
+        #: rotated token needs a reload - what ``scripts/reload_addin.py`` does.
+        self.token = token
         self._bridge = event_bridge
         self._running = False
         self._socket = None
@@ -44,6 +59,13 @@ class AutodeskFusionMCPServer:
 
     def start(self):
         if self._running:
+            return False
+        # The add-in refuses this before it builds the server, with a message box; this
+        # is the same rule for a caller that builds one directly.  ``bind_token`` is not
+        # consulted here: a token the environment offers is one this server was not
+        # given, and requiring it would answer with a socket nobody can use.
+        if self.token is None and not _token.is_loopback(self.host):
+            log.error("%s", _token.bind_refusal(self.host))
             return False
 
         self._running = True
@@ -173,6 +195,10 @@ class AutodeskFusionMCPServer:
     def _handle_client(self, client: socket.socket):
         client.settimeout(None)
         buf = b""
+        # Per connection, and true only while the gate is off.  A token configured at
+        # start-up means the *first* complete frame must be the handshake; every frame
+        # after it is dispatched as the command it is.
+        authenticated = self.token is None
 
         try:
             while self._running:
@@ -205,6 +231,11 @@ class AutodeskFusionMCPServer:
                             client, {"status": "error", "message": "Invalid JSON"}
                         )
                         return
+                    if not authenticated:
+                        if not self._authenticate(client, command):
+                            return
+                        authenticated = True
+                        continue
                     self._dispatch(client, command)
 
                 # Fallback: try raw JSON blob (no newline framing)
@@ -214,6 +245,14 @@ class AutodeskFusionMCPServer:
                         try:
                             command = json.loads(stripped)
                             buf = b""
+                            # The same gate as the framed path: an unterminated
+                            # handshake is still a handshake, and the fallback is not a
+                            # way around the token.
+                            if not authenticated:
+                                if not self._authenticate(client, command):
+                                    return
+                                authenticated = True
+                                continue
                             self._dispatch(client, command)
                         except json.JSONDecodeError:
                             pass  # incomplete — wait for more data
@@ -230,6 +269,50 @@ class AutodeskFusionMCPServer:
     # ------------------------------------------------------------------
     # Helpers
     # ------------------------------------------------------------------
+
+    def _authenticate(self, client, command) -> bool:
+        """Answer the handshake frame: True accepted, False refused and closed.
+
+        A frame is the handshake when it is an object whose ``type`` is ``auth`` and
+        whose ``token`` matches.  Anything else on an unauthenticated connection is
+        refused *once* - the caller returns, which closes the socket - so a client that
+        presented nothing learns one sentence rather than a stream of them.
+
+        ``_token.presented_ok`` does the comparison, so a frame carrying a list, a
+        number or a non-ASCII string is a refusal rather than a ``TypeError`` escaping
+        into an ``UNKNOWN`` envelope.
+        """
+        expected = self.token
+        if expected is None:  # the gate is off; start() refused the unprotected binds
+            return True
+        presented = command.get("token") if isinstance(command, dict) else None
+        if (
+            isinstance(command, dict)
+            and command.get("type") == "auth"
+            and _token.presented_ok(presented, expected)
+        ):
+            log.info("Client authenticated")
+            self._send(client, {"status": "success", "result": {"authenticated": True}})
+            return True
+        log.warning("Refused a connection that did not present the socket token")
+        self._send(client, self._refusal_envelope())
+        return False
+
+    @staticmethod
+    def _refusal_envelope() -> dict:
+        """The refusal, built from the one sentence in ``token.py``.
+
+        The factory is shared with the add-in's start-up refusal and with any future
+        caller, so the wire answer and the sentence a test reads are the same object's
+        text - which is what ``tests/test_rules.py`` compares.
+        """
+        refusal = _token.token_refusal()
+        return {
+            "status": "error",
+            "error_kind": refusal.error_kind,
+            "message": str(refusal),
+            "hints": list(refusal.hints),
+        }
 
     def _dispatch(self, client, command):
         """Submit command to bridge and send response back to client."""

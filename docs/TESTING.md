@@ -128,6 +128,17 @@ rule cannot make the distinction - `name 'x' is not defined` and `3 : invalid re
 point` both arrive as bare strings - and the raising frame is the only evidence of
 whose fault the failure is.
 
+**The socket token is tested at the wire, and one row is structurally unanswerable.**
+`tests/test_addon_token.py` owns the module (path precedence, a blank or unreadable file,
+`hmac.compare_digest` against a wrong, wrong-length, non-string and non-ASCII frame, the
+`0600` write, and `--init-token` through `CliRunner`), `tests/test_addon_socket.py` drives
+the gate through one `_handle_client` and a started listener, and
+`tests/test_connection.py` drives the real add-in server from the client side - counting
+the handshake, so "once per connection, not once per command" is asserted rather than
+assumed. `tests/test_rules.py` carries the refusal row with a caveat the other rows do
+not need: `--mode mock` never opens a socket, so it cannot answer a transport refusal,
+and the row asserts the envelope is built from the canonical factory instead.
+
 ## Checking the running add-in
 
 The add-in loads `command_handler` from the checkout and keeps it in memory, so a
