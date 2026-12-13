@@ -226,6 +226,10 @@ and this rule replaces them.
    uvx autodesk-fusion-mcp --version
    ```
 
+   This flag is available from the next release after 0.16.1. To check whether 0.16.1
+   itself was published, use the
+   [PyPI release metadata](https://pypi.org/pypi/autodesk-fusion-mcp/0.16.1/json).
+
 ### Correcting a published entry
 
 A published entry that states something false is corrected by annotating it in place, in

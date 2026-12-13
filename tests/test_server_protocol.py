@@ -16,6 +16,8 @@ from __future__ import annotations
 import asyncio
 import json
 import socket
+import subprocess
+import sys
 import threading
 from datetime import timedelta
 
@@ -395,15 +397,14 @@ class TestCliSurface:
 
         assert seen == [("mock", "1.2.3.4", 5555)]
 
-    def test_the_options_are_unchanged(self):
-        """The server's three, then the install pair, then the token pair (#253).
-
-        The order is what `--help` shows, and each group is a different exit: the first
-        three start the server, `--install-addon` copies the add-in, and `--init-token`
-        writes the secret and returns a status."""
+    def test_the_options_match_the_cli_surface(self):
+        """The version, then the server's three, the install pair, then the token pair
+        (#253): the first three start the server, `--install-addon` copies the add-in,
+        and `--init-token` writes the secret and returns a status."""
         assert isinstance(server_module.main, click.Command)
         flags = [opt for param in server_module.main.params for opt in param.opts]
         assert flags == [
+            "--version",
             "--mode",
             "--host",
             "--port",
@@ -412,6 +413,17 @@ class TestCliSurface:
             "--init-token",
             "--force",
         ]
+
+    def test_module_version_uses_the_console_script_name(self):
+        result = subprocess.run(
+            [sys.executable, "-m", "autodesk_fusion_mcp", "--version"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=True,
+        )
+
+        assert result.stdout.startswith("autodesk-fusion-mcp, version ")
 
     def test_host_and_port_defaults_read_the_environment(self, monkeypatch):
         monkeypatch.setenv("FUSION_MCP_HOST", "10.0.0.9")

@@ -281,7 +281,7 @@ TEMPLATE_FIELDS: frozenset[str] = frozenset(
 PREFILLED_FIELDS: frozenset[str] = TEMPLATE_FIELDS - {"log"}
 
 
-def _package_version() -> str:
+def package_version() -> str:
     """The installed server's version, read rather than typed."""
     try:
         return importlib.metadata.version("autodesk-fusion-mcp")
@@ -807,7 +807,7 @@ def _no_draft(error_message: str) -> dict[str, Any]:
 def _print_draft(params: dict[str, Any], *, repo: str) -> dict[str, Any]:
     """Build the draft, keep it for the confirmation, and return it for the human."""
     entries = journal()
-    version = _package_version()
+    version = package_version()
     draft = build_draft(params, entries=entries, version=version, repo=repo)
     fingerprint = draft["fingerprint"]
     draft["already_filed"] = _filed.get(fingerprint) if fingerprint else None

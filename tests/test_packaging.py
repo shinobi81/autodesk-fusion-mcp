@@ -19,7 +19,8 @@ or is told to include package data, when `SECURITY.md` answers the supported-ver
 question with a series nobody is on, when a workflow or a documented command syncs from
 a lock nobody checks, when no workflow syncs at all - or when one of the pages
 `SYNC_DOCUMENTS` names stops showing that command - or when the changelog opens at a
-release other than the one being cut.
+release other than the one being cut, or when the CLI stops reporting the version
+the package declares.
 """
 
 from __future__ import annotations
@@ -2104,4 +2105,24 @@ def test_the_old_name_survives_only_where_it_names_someone_else():
     assert offenders == [], (
         f"{len(offenders)} old-name occurrence(s) outside the allowlist: "
         + "; ".join(offenders[:10])
+    )
+
+
+def test_cli_reports_the_packaged_version_without_starting_fusion(monkeypatch):
+    """The release check needs a real CLI exit and the installed version."""
+    from click.testing import CliRunner
+
+    from autodesk_fusion_mcp import server
+
+    def unexpected_start(*args, **kwargs):
+        pytest.fail("--version must not start the MCP server")
+
+    monkeypatch.setattr(server, "build_server", unexpected_start)
+    result = CliRunner().invoke(
+        server.main, ["--version"], prog_name="autodesk-fusion-mcp"
+    )
+
+    assert result.exit_code == 0, result.stderr
+    assert result.stdout == (
+        f"autodesk-fusion-mcp, version {_pyproject()['project']['version']}\n"
     )
