@@ -19,7 +19,8 @@ or is told to include package data, when `SECURITY.md` answers the supported-ver
 question with a series nobody is on, when a workflow or a documented command syncs from
 a lock nobody checks, when no workflow syncs at all - or when one of the pages
 `SYNC_DOCUMENTS` names stops showing that command - or when the changelog opens at a
-release other than the one being cut.
+release other than the one being cut, or when the CLI stops reporting the version
+the package declares.
 """
 
 from __future__ import annotations

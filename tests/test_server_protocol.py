@@ -16,6 +16,8 @@ from __future__ import annotations
 import asyncio
 import json
 import socket
+import subprocess
+import sys
 import threading
 from datetime import timedelta
 
@@ -407,6 +409,17 @@ class TestCliSurface:
             "--install-addon",
             "--addin-dir",
         ]
+
+    def test_module_version_uses_the_console_script_name(self):
+        result = subprocess.run(
+            [sys.executable, "-m", "autodesk_fusion_mcp", "--version"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=True,
+        )
+
+        assert result.stdout.startswith("autodesk-fusion-mcp, version ")
 
     def test_host_and_port_defaults_read_the_environment(self, monkeypatch):
         monkeypatch.setenv("FUSION_MCP_HOST", "10.0.0.9")
