@@ -33,22 +33,6 @@ def _clean_adapter():
     fusion_api.reset()
 
 
-@pytest.fixture
-def _clean_logging():
-    """``configure()`` is deliberately global; restore what it changes.
-
-    Without this the handlers outlive the test: the file handler points at a finished
-    test's temp path, and the stream handler at a capture object nothing owns any more.
-    """
-    import addon.server as server
-
-    logger = logging.getLogger("autodeskfusionmcp")
-    saved_handlers = logger.handlers[:]
-    yield
-    logger.handlers[:] = saved_handlers
-    server.configure.cache_clear()
-
-
 def _synthetic_adsk(monkeypatch):
     """A stand-in ``adsk`` with one submodule and one package-level function."""
     calls = []
@@ -148,7 +132,7 @@ def test_importing_the_package_creates_no_log_file(tmp_path):
     assert result.stdout.strip() == "[]", "importing the package must create no file"
 
 
-def test_configure_is_idempotent(tmp_path, monkeypatch, _clean_logging):
+def test_configure_is_idempotent(tmp_path, monkeypatch, clean_logging):
     """A second ``run()`` must not double every log line."""
     from addon.server import configure
 

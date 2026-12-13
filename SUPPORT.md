@@ -44,5 +44,5 @@ without doing what it says — then everything else.
 
 - Autodesk Fusion itself. Report those to Autodesk. - The published PyPI 0.1.0,
   which predates every fix here and breaks under mcp 2.x. Install a tag. - Running the
-  add-in's socket across an untrusted network: it is unauthenticated by design (see
-  [SECURITY.md](SECURITY.md)).
+  add-in's socket across an untrusted network: it carries one shared secret and no TLS,
+  so it is a trusted-LAN design (see [SECURITY.md](SECURITY.md)).

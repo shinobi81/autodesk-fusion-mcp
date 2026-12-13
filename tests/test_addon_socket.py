@@ -33,6 +33,7 @@ if str(ROOT) not in sys.path:
 
 from addon.server import hints as addon_hints  # noqa: E402
 from addon.server import socket_server  # noqa: E402
+from addon.server import token as addon_token  # noqa: E402
 from addon.server.socket_server import AutodeskFusionMCPServer  # noqa: E402
 from tests.fakes.design import FakeDesign  # noqa: E402
 
@@ -72,14 +73,15 @@ class _RecordingBridge:
         return self.reply
 
 
-def _exchange(payload: bytes, timeout: float = _TIMEOUT, bridge=None):
+def _exchange(payload: bytes, timeout: float = _TIMEOUT, bridge=None, token=None):
     """Push *payload* through one _handle_client and collect what came back.
 
     *bridge* replaces the recording one, so a test can script the answer or make
-    ``submit`` raise.
+    ``submit`` raise.  *token* arms the handshake gate, which the default leaves off -
+    the loopback path this module has always driven.
     """
     bridge = _RecordingBridge() if bridge is None else bridge
-    server = AutodeskFusionMCPServer(bridge)
+    server = AutodeskFusionMCPServer(bridge, token=token)
     server._running = True
 
     addin_end, client_end = socket.socketpair()
@@ -171,15 +173,16 @@ class _Peer:
             self._conn.close()
 
 
-def _started(bridge=None) -> AutodeskFusionMCPServer:
+def _started(bridge=None, token=None) -> AutodeskFusionMCPServer:
     """A server already serving on an ephemeral port.
 
     Port 0 rather than a fixed one, so nothing else on the machine can hold it.
     ``_bind_socket`` runs in the accept thread, so the wait is for what that
     thread leaves behind rather than for ``start()``, which only starts it.
+    ``token`` arms the handshake gate; the default is the unchanged loopback path.
     """
     server = AutodeskFusionMCPServer(
-        _RecordingBridge() if bridge is None else bridge, port=0
+        _RecordingBridge() if bridge is None else bridge, port=0, token=token
     )
     assert server.start() is True
     deadline = time.monotonic() + _TIMEOUT
@@ -786,3 +789,180 @@ def test_execute_code_reports_a_syntax_error_without_chaining_it(bound_handler):
     # first place - and no cause either, which is what keeps the parser's message from
     # being printed twice.
     assert raised.value.__context__ is None
+
+
+# ---------------------------------------------------------------------------
+# The socket token (#253)
+# ---------------------------------------------------------------------------
+
+#: A token of the documented shape: 32 bytes, as hex.
+_HEX = "a" * 64
+
+
+def _handshake(token_value: str = _HEX) -> str:
+    return json.dumps({"type": "auth", "token": token_value}) + "\n"
+
+
+def test_a_loopback_server_with_no_token_dispatches_the_first_frame():
+    """The unchanged path: no token configured, the first frame is the command it is.
+
+    This is the acceptance criterion that protects every existing single-machine
+    install, so it is asserted against the gate rather than inferred from it: the
+    same call with a token refuses, and this one dispatches.
+    """
+    bridge, replies = _exchange(b'{"type": "ping"}\n')
+
+    assert bridge.commands == [{"type": "ping"}]
+    assert replies == [{"status": "success", "result": {"ok": True}}]
+
+
+@pytest.mark.parametrize(
+    "frame",
+    [
+        '{"type": "ping"}\n',  # a command before the handshake
+        '{"type": "auth", "token": "' + "b" * 64 + '"}\n',  # right length, wrong value
+        '{"type": "auth", "token": "short"}\n',  # wrong length
+        '{"type": "auth"}\n',  # no token at all
+        '{"type": "auth", "token": "\\u00fc"}\n',  # non-ASCII: compare_digest raises
+        '{"type": "auth", "token": [1, 2]}\n',  # not a string
+        "[1, 2, 3]\n",  # not an object at all
+    ],
+)
+def test_an_unauthenticated_first_frame_is_refused_with_the_one_sentence(frame):
+    bridge, replies = _exchange(frame.encode(), token=_HEX)
+
+    assert bridge.commands == [], "nothing was dispatched to the bridge"
+    assert len(replies) == 1, "one refusal, not one per frame"
+    refusal = replies[0]
+    assert refusal["status"] == "error"
+    assert refusal["error_kind"] == "UNAUTHORIZED"
+    assert refusal["message"] == str(addon_token.token_refusal())
+    assert refusal["hints"] == list(addon_token.token_refusal().hints)
+
+
+def test_the_refusal_ends_the_connection_after_it_is_answered():
+    """A refused client is not left holding a socket it can try again on."""
+    payload = ('{"type": "ping"}\n' + _handshake() + '{"type": "ping"}\n').encode()
+
+    bridge, replies = _exchange(payload, token=_HEX)
+
+    assert len(replies) == 1, "the frames after the refusal must not be answered"
+    assert bridge.commands == []
+
+
+def test_the_right_token_then_a_command_dispatches():
+    payload = (_handshake() + '{"type": "ping"}\n').encode()
+    bridge, replies = _exchange(payload, token=_HEX)
+
+    assert replies[0] == {"status": "success", "result": {"authenticated": True}}
+    assert bridge.commands == [{"type": "ping"}]
+    assert replies[1] == {"status": "success", "result": {"ok": True}}
+
+
+def test_the_handshake_needs_no_newline():
+    """The raw-blob fallback is the same gate, not a way around the token."""
+    payload = json.dumps({"type": "auth", "token": _HEX}).encode()
+    bridge, replies = _exchange(payload, token=_HEX)
+
+    assert replies == [{"status": "success", "result": {"authenticated": True}}]
+    assert bridge.commands == []
+
+
+def test_the_fallback_path_does_not_bypass_the_token():
+    bridge, replies = _exchange(b'{"type": "ping"}', token=_HEX)
+
+    assert bridge.commands == []
+    assert replies[0]["error_kind"] == "UNAUTHORIZED"
+
+
+def test_a_public_bind_with_no_token_refuses_to_listen(caplog):
+    """``start()`` is the same rule as the add-in's start-up refusal, for a caller
+    that builds the server directly: no socket, no port held, and the sentence names
+    the flag."""
+    server = AutodeskFusionMCPServer(_RecordingBridge(), host="0.0.0.0", port=0)
+
+    with caplog.at_level("ERROR", logger="autodeskfusionmcp.socket"):
+        assert server.start() is False
+
+    assert server._socket is None
+    assert "--init-token" in caplog.text
+    # The hints are logged too, and only they name the file and the variable: the
+    # sentence names the flag.
+    assert addon_token.TOKEN_FILE_ENV in caplog.text
+    assert server.is_running() is False
+
+
+def test_a_started_server_with_a_token_serves_an_authenticated_peer():
+    server = _started(token=_HEX)
+    try:
+        with _Peer(server) as peer:
+            peer.send(_handshake())
+            assert peer.reply()["result"] == {"authenticated": True}
+            peer.send('{"type": "ping"}\n')
+            assert peer.reply()["status"] == "success"
+    finally:
+        server.stop()
+
+
+def test_the_gate_answers_accept_to_a_direct_call_with_no_token():
+    """The one guard the handlers cannot reach is still the right answer.
+
+    ``_authenticate`` is only called while a connection is unauthenticated, and that
+    state cannot exist without a token - so this branch is reached here and nowhere
+    else.  It is kept because the method answers a question about *this server*, not
+    about its callers: with no token armed, there is nothing to authenticate.
+    """
+    server = AutodeskFusionMCPServer(_RecordingBridge())
+    addin_end, client_end = socket.socketpair()
+    try:
+        assert server._authenticate(client_end, {"type": "ping"}) is True
+    finally:
+        addin_end.close()
+        client_end.close()
+
+
+def _ipv6_loopback_is_bindable() -> bool:
+    """Whether ``::1`` can be bound *here*, not whether the build has IPv6.
+
+    ``socket.has_ipv6`` is a compile-time flag: a host with IPv6 disabled at runtime
+    (``ipv6.disable=1``) reports True and the bind then fails - a red test for a
+    capability the machine does not have.  The probe answers the question the test asks.
+    """
+    if not socket.has_ipv6:
+        return False
+    try:
+        # The construction, not just the bind: a Windows without an IPv6 stack fails
+        # here, and outside the try that OSError would fail collection for the module.
+        probe = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+    except OSError:
+        return False
+    try:
+        probe.bind(("::1", 0))
+        return True
+    except OSError:
+        return False
+    finally:
+        probe.close()
+
+
+@pytest.mark.skipif(
+    not _ipv6_loopback_is_bindable(), reason="no bindable IPv6 loopback here"
+)
+def test_an_ipv6_loopback_host_binds():
+    """``::1`` is in the token set, so it has to be bindable: AF_INET cannot bind it.
+
+    A host that ``start()`` approves and the accept loop then fails to bind is the
+    worst of both — a start-up log naming an address nothing listens on.
+    """
+    server = AutodeskFusionMCPServer(_RecordingBridge(), host="::1", port=0)
+    assert server.start() is True
+    try:
+        deadline = time.monotonic() + _TIMEOUT
+        while server._socket is None:
+            assert time.monotonic() < deadline, "the listener never bound ::1"
+            time.sleep(0.005)
+        with _Peer(server) as peer:
+            peer.send('{"type": "ping"}\n')
+            assert peer.reply()["status"] == "success"
+    finally:
+        server.stop()

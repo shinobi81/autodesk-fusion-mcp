@@ -5,6 +5,7 @@ import os
 import socket
 import sys
 import threading
+import time
 from contextlib import suppress
 
 import pytest
@@ -630,3 +631,192 @@ def test_the_port_parser_reads_the_environment(monkeypatch):
     monkeypatch.setenv("FUSION_MCP_HOST", "10.0.0.9")
     assert connection.default_port() == 9999
     assert connection.default_host() == "10.0.0.9"
+
+
+# ---------------------------------------------------------------------------
+# The socket token (#253)
+# ---------------------------------------------------------------------------
+
+#: A token of the documented shape: 32 bytes, as hex.
+_HEX = "a" * 64
+
+
+class _AddInBridge:
+    """The add-in's bridge seam: records the commands, answers a success envelope."""
+
+    def __init__(self):
+        self.commands: list[dict] = []
+
+    def submit(self, command):
+        self.commands.append(command)
+        return {"status": "success", "result": {"ok": True}}
+
+
+def _start_addin(token_value=None):
+    """A real add-in socket on an ephemeral port, and the bridge behind it.
+
+    The add-in's own server rather than a stub: the handshake is the property under
+    test, and a stub that answers it would pin the stub.  Nothing here needs Fusion -
+    ``socket_server`` imports no ``adsk``.
+    """
+    from addon.server.socket_server import AutodeskFusionMCPServer
+
+    bridge = _AddInBridge()
+    server = AutodeskFusionMCPServer(
+        bridge, host="127.0.0.1", port=0, token=token_value
+    )
+    assert server.start() is True
+    deadline = time.monotonic() + 5.0
+    while server._socket is None:
+        assert time.monotonic() < deadline, "the listener never bound its port"
+        time.sleep(0.005)
+    return server, bridge, server._socket.getsockname()[1]
+
+
+@pytest.fixture
+def no_token(tmp_path, monkeypatch):
+    """Neither token source configured, whatever this machine holds."""
+    from autodesk_fusion_mcp import _token as token
+
+    monkeypatch.delenv(token.TOKEN_ENV, raising=False)
+    monkeypatch.setenv(token.TOKEN_FILE_ENV, str(tmp_path / "absent"))
+    return tmp_path
+
+
+def _spy_on_the_handshake(server):
+    """Record every frame that reaches the gate, and still run the real one.
+
+    The auth frame is answered by the socket thread and never dispatched, so the bridge
+    cannot see it: the gate itself is what has to be counted, and an instance attribute
+    is enough because the handler reaches it through ``self``.
+    """
+    frames: list[dict] = []
+    authenticate = server._authenticate
+
+    def counting(client, command):
+        frames.append(command)
+        return authenticate(client, command)
+
+    server._authenticate = counting
+    return frames
+
+
+def test_no_token_configured_presents_nothing(no_token):
+    """The loopback path is unchanged: no handshake is attempted, the command runs."""
+    server, bridge, port = _start_addin()
+    frames = _spy_on_the_handshake(server)
+    conn = FusionConnection(port=port)
+    try:
+        assert conn.connect() is True
+        conn.send_command("ping")
+    finally:
+        conn.disconnect()
+        server.stop()
+
+    assert frames == []
+    assert [entry["type"] for entry in bridge.commands] == ["ping"]
+
+
+def test_the_token_is_presented_once_per_connection(no_token, monkeypatch):
+    """On ``connect``, not on each command: the cost is once per connection."""
+    from autodesk_fusion_mcp import _token as token
+
+    server, bridge, port = _start_addin(_HEX)
+    frames = _spy_on_the_handshake(server)
+    monkeypatch.setenv(token.TOKEN_ENV, _HEX)
+    conn = FusionConnection(port=port)
+    try:
+        assert conn.connect() is True
+        conn.send_command("ping")
+        conn.send_command("ping")
+        assert [entry["type"] for entry in bridge.commands] == ["ping", "ping"]
+
+        assert conn.reconnect() is True
+        conn.send_command("ping")
+    finally:
+        conn.disconnect()
+        server.stop()
+
+    assert [entry["type"] for entry in frames] == ["auth", "auth"], (
+        "one handshake per connection, not one per command"
+    )
+    assert [entry["token"] for entry in frames] == [_HEX, _HEX]
+
+
+def test_the_token_file_is_read_when_the_connection_opens(no_token, monkeypatch):
+    """Resolved at connect, not at import: an ``--init-token`` run is picked up."""
+    from autodesk_fusion_mcp import _token as token
+
+    path = no_token / "token"
+    path.write_text(_HEX + "\n", encoding="utf-8")
+    monkeypatch.setenv(token.TOKEN_FILE_ENV, str(path))
+    server, bridge, port = _start_addin(_HEX)
+    frames = _spy_on_the_handshake(server)
+    conn = FusionConnection(port=port)
+    try:
+        assert conn.connect() is True
+        conn.send_command("ping")
+    finally:
+        conn.disconnect()
+        server.stop()
+
+    assert [entry["token"] for entry in frames] == [_HEX]
+    assert [entry["type"] for entry in bridge.commands] == ["ping"]
+
+
+def test_a_wrong_token_is_a_typed_refusal(no_token, monkeypatch):
+    """The kind survives: ``UNAUTHORIZED`` is what the caller branches on."""
+    from autodesk_fusion_mcp import _token as token
+
+    server, bridge, port = _start_addin(_HEX)
+    monkeypatch.setenv(token.TOKEN_ENV, "b" * 64)
+    conn = FusionConnection(port=port)
+    try:
+        with pytest.raises(FusionError) as raised:
+            conn.connect()
+    finally:
+        server.stop()
+
+    assert raised.value.error_kind == "UNAUTHORIZED"
+    assert raised.value.hints, "the refusal carries the advice that fixes it"
+    assert conn.connected is False, "a refused socket is not kept"
+    assert bridge.commands == [], "nothing was dispatched to the add-in"
+
+
+def test_a_client_with_no_token_is_refused_on_its_first_command(no_token):
+    """A client with nothing to present sends nothing, so it learns on the first call.
+
+    The socket answers the handshake itself, which is why ``connect`` has no reply to
+    read when it presented no token: the add-in cannot refuse what has not been said.
+    The refusal is typed and dispatched nothing, so the design is unchanged.
+    """
+    server, bridge, port = _start_addin(_HEX)
+    conn = FusionConnection(port=port)
+    try:
+        assert conn.connect() is True
+        with pytest.raises(FusionError) as raised:
+            conn.send_command("ping", retries=0)
+    finally:
+        conn.disconnect()
+        server.stop()
+
+    assert raised.value.error_kind == "UNAUTHORIZED"
+    assert raised.value.hints
+    assert conn.connected is False, "a socket the add-in closed is not kept"
+    assert bridge.commands == [], "the refused command was never dispatched"
+
+
+def test_the_refusal_is_the_add_ins_own_sentence(no_token):
+    """One copy of the text: the client reports what the socket answered."""
+    from addon.server import token as addon_token
+
+    server, _bridge, port = _start_addin(_HEX)
+    conn = FusionConnection(port=port, token="c" * 64)
+    try:
+        with pytest.raises(FusionError) as raised:
+            conn.connect()
+    finally:
+        server.stop()
+
+    assert str(raised.value) == str(addon_token.token_refusal())
+    assert raised.value.hints == list(addon_token.token_refusal().hints)

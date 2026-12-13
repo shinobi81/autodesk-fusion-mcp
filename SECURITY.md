@@ -26,11 +26,15 @@ user's design or machine are prioritised.
 
 ## Design notes that are not vulnerabilities
 
-- **The add-in socket is unauthenticated.** It binds `127.0.0.1:9876` and any local
-  process can call any tool, including `execute_code`, which runs arbitrary Python
-  inside Fusion. That is a deliberate local-trust model, documented in `AGENTS.md`. It
-  *is* a vulnerability if the port is reachable from another machine
-  (`FUSION_MCP_HOST` set to a LAN address) — report that deployment, not the design.
+- **Loopback is trusted by design; any other bind requires the socket token.** On
+  `127.0.0.1` any local process can call any tool, including `execute_code`, which runs
+  arbitrary Python inside Fusion — a deliberate local-trust model, documented in
+  `AGENTS.md`. A bind other than loopback (`FUSION_MCP_HOST=0.0.0.0` or a LAN address)
+  refuses to start without a token created by `autodesk-fusion-mcp --init-token`, and
+  then every connection must present it before a command is dispatched. It is one shared
+  secret: no TLS, no per-client identity, no rate limiting. A socket found reachable
+  from another machine *without* a token is the vulnerability — report that deployment,
+  not the design.
 - **`export_*` and `import_mesh` accept arbitrary paths**, so a caller can write
   outside the project directory. Same reasoning: the caller is already trusted to run
   code.

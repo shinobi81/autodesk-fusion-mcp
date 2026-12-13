@@ -32,9 +32,9 @@ def _candidates(package_dir: Path) -> tuple[Path, Path]:
 
     The installed copy first: inside a wheel it is beside this module, and a checkout
     that also holds an ``addon/`` is the tree the installed package was built from,
-    whose copy the package is already shipping.  All three tables are siblings, so any
-    of them would mark the directory; ``hints.py`` is the one :func:`server_dir` tests
-    for.
+    whose copy the package is already shipping.  The tables it imports are siblings, so
+    any of them would mark the directory; ``hints.py`` is the one :func:`server_dir`
+    tests for.
     """
     parents = package_dir.parents
     above = parents[1] if len(parents) > 1 else package_dir.parent

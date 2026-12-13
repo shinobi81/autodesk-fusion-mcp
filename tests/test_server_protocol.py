@@ -398,7 +398,9 @@ class TestCliSurface:
         assert seen == [("mock", "1.2.3.4", 5555)]
 
     def test_the_options_match_the_cli_surface(self):
-        """Help lists the version, server options, then the installer options."""
+        """The version, then the server's three, the install pair, then the token pair
+        (#253): the first three start the server, `--install-addon` copies the add-in,
+        and `--init-token` writes the secret and returns a status."""
         assert isinstance(server_module.main, click.Command)
         flags = [opt for param in server_module.main.params for opt in param.opts]
         assert flags == [
@@ -408,6 +410,8 @@ class TestCliSurface:
             "--port",
             "--install-addon",
             "--addin-dir",
+            "--init-token",
+            "--force",
         ]
 
     def test_module_version_uses_the_console_script_name(self):

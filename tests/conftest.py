@@ -11,9 +11,33 @@ which is how most add-in tests reach a method.
 
 from __future__ import annotations
 
+import logging
+
 import pytest
 
 from tests.fakes.runtime import fake_runtime
+
+
+@pytest.fixture
+def clean_logging():
+    """``configure()`` is deliberately global; restore everything it changes.
+
+    Three things outlive a test that calls it: the handlers (the file handler stays
+    open, pointing at a finished test's temp path), the level it forces to ``DEBUG``,
+    and the ``functools.cache`` that makes the second call a no-op.
+    """
+    import addon.server as server
+
+    logger = logging.getLogger("autodeskfusionmcp")
+    saved_handlers = logger.handlers[:]
+    saved_level = logger.level
+    yield
+    for handler in logger.handlers[:]:
+        if handler not in saved_handlers:
+            handler.close()
+    logger.handlers[:] = saved_handlers
+    logger.setLevel(saved_level)
+    server.configure.cache_clear()
 
 
 @pytest.fixture(scope="module")

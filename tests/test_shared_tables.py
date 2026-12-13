@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from autodesk_fusion_mcp import _canonical, _mutation_commands, _rules, hints
+from autodesk_fusion_mcp import _canonical, _mutation_commands, _rules, _token, hints
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -114,6 +114,13 @@ def test_rules_and_the_mutation_set_are_the_canonicals_objects():
     assert _mutation_commands.no_op_warning is mutations.no_op_warning
 
 
+def test_the_token_module_is_the_canonicals_objects():
+    """The filename and the comparison are one copy, not two that agree today."""
+    assert _token.read_token is _canonical.load("token").read_token
+    assert _token.presented_ok is _canonical.load("token").presented_ok
+    assert _token.TOKEN_FILENAME is _canonical.load("token").TOKEN_FILENAME
+
+
 def test_a_refusal_rules_builds_is_the_class_hints_classifies():
     """Two `Refusal` classes would send every refusal through the regex table."""
     refusal = _rules._hints.Refusal("INVALID_INPUT", "why")
@@ -138,7 +145,7 @@ def test_the_shim_keeps_its_own_identity_so_a_reload_reexecutes_it():
 
 
 def test_the_type_gate_is_configured_for_the_canonical_tables():
-    """`mypy_path`'s entry and the three shims' ``TYPE_CHECKING`` imports.
+    """`mypy_path`'s entry and the four shims' ``TYPE_CHECKING`` imports.
 
     That configuration is *sufficient* is the next test's job; this one pins what a
     future edit would have to keep in place for it to work at all.
@@ -150,6 +157,7 @@ def test_the_type_gate_is_configured_for_the_canonical_tables():
         "hints": "hints.py",
         "rules": "_rules.py",
         "mutation_commands": "_mutation_commands.py",
+        "token": "_token.py",
     }
     for name, filename in shims.items():
         path = REPO_ROOT / "src" / "autodesk_fusion_mcp" / filename
@@ -215,10 +223,23 @@ def test_a_shallow_package_dir_is_refused_the_same_way():
 
 def test_every_name_the_canonical_module_exports_is_the_shims_object():
     """A partial adoption would keep the suite green and lose most of a table."""
-    shims = {"hints": hints, "rules": _rules, "mutation_commands": _mutation_commands}
+    shims = {
+        "hints": hints,
+        "rules": _rules,
+        "mutation_commands": _mutation_commands,
+        "token": _token,
+    }
 
+    interpreter_owned = {"__builtins__", "__warningregistry__"}
     for name, shim in shims.items():
         for key, value in vars(_canonical.load(name)).items():
-            if key in _canonical._SKIP:
+            # ``_SKIP`` is the four names a shim keeps as its own.  The two named here
+            # are the interpreter's: ``__builtins__`` is in every module dict, and
+            # ``__warningregistry__`` appears the first time anything warns from a
+            # function defined in the module - so the same tree grows it on one
+            # platform and not another (macOS 3.15 grew it).  ``__file__`` and
+            # ``__doc__`` are deliberately *not* here: ``_canonical`` adopts them on
+            # purpose, and this walk is the only place that asserts it.
+            if key in _canonical._SKIP or key in interpreter_owned:
                 continue
             assert getattr(shim, key) is value, (name, key)

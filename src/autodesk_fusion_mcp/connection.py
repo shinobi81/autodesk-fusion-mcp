@@ -5,6 +5,11 @@ The add-in listens on 127.0.0.1:9876 by default and speaks
 newline-delimited JSON. Override via env vars FUSION_MCP_HOST /
 FUSION_MCP_PORT for cross-machine setups (e.g. MCP server on a
 Mac Mini connecting to Fusion running on a Windows PC).
+
+A cross-machine add-in requires the socket token (issue #253): when one is
+configured, ``connect`` presents it once per connection before any command.
+The token, its file and the comparison are the add-in's ``token.py``, adopted
+through ``_canonical`` - one copy, so the two ends cannot disagree.
 """
 
 import json
@@ -15,6 +20,7 @@ import time
 from contextlib import suppress
 from typing import Any
 
+from . import _token
 from .hints import classify as _classify
 from .mock import _MUTATION_MOCKS as _MUTATION_COMMANDS
 
@@ -89,9 +95,18 @@ class FusionError(RuntimeError):
 class FusionConnection:
     """Persistent TCP connection to the Fusion add-in socket server."""
 
-    def __init__(self, host: str = _DEFAULT_HOST, port: int = _DEFAULT_PORT):
+    def __init__(
+        self,
+        host: str = _DEFAULT_HOST,
+        port: int = _DEFAULT_PORT,
+        token: str | None = None,
+    ):
         self.host = host
         self.port = port
+        #: The secret to present, or None to resolve it at connect time from
+        #: ``FUSION_MCP_TOKEN`` and the token file.  Resolved per connection, not at
+        #: import: an ``--init-token`` run must be picked up by the next connect.
+        self.token = token
         self._sock: socket.socket | None = None
 
     # ------------------------------------------------------------------
@@ -99,19 +114,63 @@ class FusionConnection:
     # ------------------------------------------------------------------
 
     def connect(self) -> bool:
+        """Open the socket and present the token, if one is configured.
+
+        A token refusal is *raised*, not turned into ``False``: the add-in answered with
+        a typed ``UNAUTHORIZED`` envelope and the caller's next move is different from
+        "Fusion is not running", so it must keep the kind.  Every other failure stays a
+        ``False`` with the reason in the log, as before.
+        """
         if self._sock is not None:
             return True
+        s: socket.socket | None = None
         try:
             s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             s.settimeout(_PING_TIMEOUT)
             s.connect((self.host, self.port))
             self._sock = s
-            log.info("Connected to Fusion at %s:%s", self.host, self.port)
-            return True
+            self._handshake()
         except Exception as exc:
-            log.error("Failed to connect: %s", exc)
+            if s is not None:
+                with suppress(Exception):
+                    s.close()
             self._sock = None
+            if isinstance(exc, FusionError):
+                raise
+            log.error("Failed to connect: %s", exc)
             return False
+        log.info("Connected to Fusion at %s:%s", self.host, self.port)
+        return True
+
+    def _handshake(self) -> None:
+        """Present the token once, on this connection, before any command.
+
+        Nothing configured is the loopback path and sends nothing: a server that
+        requires no token dispatches the first frame as the command it is.  The reply is
+        read here rather than on the first command because the add-in answers the
+        handshake itself - the command behind it never reaches the bridge.
+        """
+        presented = self.token if self.token is not None else _token.read_token()
+        if presented is None:
+            return
+        self._send_frame({"type": "auth", "token": presented})
+        reply = self._recv_json()
+        if reply.get("status") != "error":
+            return
+        refusal = _token.token_refusal()
+        raise FusionError(
+            reply.get("message") or str(refusal),
+            error_kind=reply.get("error_kind") or refusal.error_kind,
+            hints=reply.get("hints") or list(refusal.hints),
+            traceback=reply.get("traceback") or "",
+        )
+
+    def _send_frame(self, frame: dict) -> None:
+        """Write one newline-delimited JSON frame."""
+        sock = self._sock
+        if sock is None:
+            raise ConnectionError("Connection closed by Fusion")
+        sock.sendall((json.dumps(frame) + "\n").encode("utf-8"))
 
     def disconnect(self):
         if self._sock:
@@ -186,23 +245,13 @@ class FusionConnection:
                 "Not connected to Fusion.  Make sure the add-in is running."
             )
 
-        payload = (
-            json.dumps(
-                {
-                    "type": command_type,
-                    "params": params or {},
-                }
-            )
-            + "\n"
-        )
-
         is_mutation = command_type in _MUTATION_COMMANDS
         sock = self._sock
         # connect() above either set a socket or raised, so this is a narrowing
         # for the type checker, not a second branch a caller can reach.
         assert sock is not None
         try:
-            sock.sendall(payload.encode("utf-8"))
+            self._send_frame({"type": command_type, "params": params or {}})
             sock.settimeout(timeout)
             response = self._recv_json()
         except (socket.timeout, OSError, ConnectionError) as exc:
@@ -240,6 +289,12 @@ class FusionConnection:
                 kind, classified_hints = _classify(message)
                 if hints is None:
                     hints = classified_hints
+            if kind == "UNAUTHORIZED":
+                # The add-in closed this connection after refusing it, so keeping the
+                # socket would make the *next* call look like a network fault.  Every
+                # other error leaves the connection usable, which is why this is here
+                # and not in the shared error path.
+                self.disconnect()
             raise FusionError(
                 message,
                 error_kind=kind,
