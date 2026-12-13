@@ -1,9 +1,9 @@
 """The secret in front of the add-in socket: where it lives, refusals, writing it.
 
-One shared secret for one trusted LAN (#253).  The module under test is canonical in the
-add-in (`addon/server/token.py`) and adopted by the package
-(`src/autodesk_fusion_mcp/token.py`), so these tests are the contract for both ends: the
-filename, the two environment variables, the comparison and the two refusals.
+One shared secret for one trusted LAN (#253).  The module under test is canonical in
+the add-in (`addon/server/token.py`) and adopted by the package
+(`src/autodesk_fusion_mcp/_token.py`), so these tests are the contract for both ends:
+the filename, the two environment variables, the comparison and the two refusals.
 
 The comparison is the security-relevant part, and the reasons it is a function rather
 than an ``==`` at the call site are all covered here: ``hmac.compare_digest`` raises on
@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import ast
 import inspect
-import logging
 import os
 import stat
 from pathlib import Path
@@ -291,6 +290,44 @@ def test_the_wire_refusal_takes_no_fault_to_distinguish():
 # ---------------------------------------------------------------------------
 
 
+class _OsProxy:
+    """The real ``os`` module, with the named attributes replaced.
+
+    ``token.os`` *is* ``os``, so patching an attribute on it changes that function for
+    everything running in the process - including the rest of the suite for the
+    duration of one test.  A proxy keeps the patch inside the module under test while
+    everything it does not override (``environ``, ``name``, the ``O_*`` flags) is the
+    real thing, so the test exercises production's own logic rather than a stub's.
+    """
+
+    def __init__(self, **overrides):
+        self._overrides = overrides
+
+    def __getattr__(self, name):
+        if name in self._overrides:
+            return self._overrides[name]
+        return getattr(os, name)
+
+
+def _token_os(monkeypatch, **overrides) -> None:
+    monkeypatch.setattr(token, "os", _OsProxy(**overrides))
+
+
+class _RefusingHandle:
+    """A file object whose write fails the way a full disk does."""
+
+    def __enter__(self) -> "_RefusingHandle":
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        # None, not False: a falsy answer lets the write's OSError reach
+        # ``write_token``, which is the arm this stand-in exists to drive.
+        return None
+
+    def write(self, _text: str) -> int:
+        raise OSError("no space left on device")
+
+
 def test_writing_creates_a_32_byte_hex_token(home):
     status, message = token.write_token()
 
@@ -329,24 +366,40 @@ def test_force_replaces_the_existing_token(home):
     assert path.read_text(encoding="utf-8") != _HEX
 
 
-def test_a_write_the_platform_refuses_is_reported(home, monkeypatch, tmp_path):
-    """``os.fdopen`` failing after the create answers a sentence, not a traceback.
+def test_a_platform_that_will_not_wrap_the_descriptor_is_reported(
+    home, monkeypatch, tmp_path
+):
+    """``os.fdopen`` raising after the create answers a sentence, not a traceback.
 
-    The create succeeded, so the file exists; a full disk or a vanished mount is what
-    this arm covers, and the answer is the same as every other write failure: status 1
-    and a sentence naming the path.
+    This is the arm where the descriptor is still ours: the stand-in below keeps
+    ``os.close`` real, so failing to wrap it would leak an fd as well as go
+    unreported.
     """
 
     def refuses(*args, **kwargs):
-        raise OSError("no space left on device")
+        raise OSError("too many open files")
 
-    monkeypatch.setattr(token.os, "fdopen", refuses)
+    _token_os(monkeypatch, fdopen=refuses)
 
     status, message = token.write_token(tmp_path / "token")
 
     assert status == 1
     assert "Cannot write" in message
     assert str(tmp_path / "token") in message
+
+
+def test_a_write_that_fails_after_the_open_is_reported(home, monkeypatch):
+    """The other arm: the file object owns the descriptor, so nothing re-closes it.
+
+    Reaching for ``os.close`` on this path would close a descriptor the ``with`` block
+    already closed - and, if another thread had opened a file in between, its file.
+    """
+    _token_os(monkeypatch, fdopen=lambda *args, **kwargs: _RefusingHandle())
+
+    status, message = token.write_token()
+
+    assert status == 1
+    assert "Cannot write" in message
 
 
 def test_a_mode_the_platform_refuses_is_logged_not_raised(home, monkeypatch, caplog):
@@ -359,7 +412,7 @@ def test_a_mode_the_platform_refuses_is_logged_not_raised(home, monkeypatch, cap
     def refuses(*args, **kwargs):
         raise OSError("operation not permitted")
 
-    monkeypatch.setattr(token.os, "chmod", refuses)
+    _token_os(monkeypatch, chmod=refuses)
 
     with caplog.at_level("WARNING", logger="autodeskfusionmcp.token"):
         status, _message = token.write_token()
@@ -432,7 +485,14 @@ class _RecordingUI:
         self.boxes.append(text)
 
 
-def test_run_refuses_a_public_bind_without_a_token(monkeypatch, tmp_path):
+#: What the recording constructor returns, so a construction is visible in the
+#: add-in's own global: ``None`` would leave ``_server`` None either way.
+_BUILT = object()
+
+
+def test_run_refuses_a_public_bind_without_a_token(
+    monkeypatch, tmp_path, clean_logging
+):
     """The refusal the operator sees, driven through ``run()`` rather than read.
 
     ``run()`` is importable outside Fusion by design, and the fake API supplies
@@ -440,37 +500,36 @@ def test_run_refuses_a_public_bind_without_a_token(monkeypatch, tmp_path):
     three things that matter: the message box carries the sentence naming the flag, no
     server is constructed (a refused start holds no port), and the add-in records no
     server at all.
+
+    ``run()`` writes its own globals, so they are ``monkeypatch``'d first and restored
+    whatever it leaves behind; ``clean_logging`` owns the handlers and the level
+    ``configure()`` installs.
     """
     from addon import AutodeskFusionMCP as addin
-    from addon.server import configure, fusion_api, socket_server
-    from tests.fakes.app import FakeApplication
+    from addon.server import fusion_api, socket_server
     from tests.fakes.runtime import fake_runtime
 
     ui = _RecordingUI()
     built: list[dict] = []
-    logger = logging.getLogger("autodeskfusionmcp")
-    saved_handlers = logger.handlers[:]
     monkeypatch.setattr("addon.server.LOG_PATH", str(tmp_path / "log"))
     monkeypatch.setenv("FUSION_MCP_HOST", "0.0.0.0")
     monkeypatch.delenv(token.TOKEN_ENV, raising=False)
     monkeypatch.setenv(token.TOKEN_FILE_ENV, str(tmp_path / "absent"))
+    for name in ("_app", "_ui", "_log", "_server"):
+        monkeypatch.setattr(addin, name, None)
     # A constructor that records instead of binding: the assertion is that it never
     # runs, which no listener on this machine could show.
     monkeypatch.setattr(
         socket_server,
         "AutodeskFusionMCPServer",
-        lambda *args, **kwargs: built.append(kwargs),
+        lambda *args, **kwargs: built.append(kwargs) or _BUILT,
     )
-    try:
-        with fake_runtime():
-            FakeApplication.reset()
-            fusion_api.core.Application.get().userInterface = ui
-            addin.run(None)
-    finally:
-        logger.handlers[:] = saved_handlers
-        configure.cache_clear()
+
+    with fake_runtime():
+        fusion_api.core.Application.get().userInterface = ui
+        addin.run(None)
 
     assert built == [], "a refused start must not construct a server"
-    assert addin._server is None
+    assert addin._server is None, "a construction would have left the sentinel here"
     assert len(ui.boxes) == 1, ui.boxes
     assert "--init-token" in ui.boxes[0]

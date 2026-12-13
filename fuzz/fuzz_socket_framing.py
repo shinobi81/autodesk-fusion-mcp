@@ -27,32 +27,30 @@ INVALID_JSON_REPLY = {"status": "error", "message": "Invalid JSON"}
 TIMEOUT_S = 2.0
 
 
-def _verdict(line: bytes) -> str:
-    """What ``_handle_client`` does with one stripped, non-blank line.
+def _verdict(line: bytes) -> tuple[str, object]:
+    """What ``_handle_client`` does with one stripped, non-blank line, and the frame.
 
-    ``"dispatch"`` is a well-formed frame. ``"invalid"`` is a syntax error,
-    which is answered with one ``Invalid JSON`` reply and the connection.
-    ``"not_text"`` is a line the parser refuses *without* a syntax error, so
-    the handler closes without replying: ``json.loads`` raises
-    ``UnicodeDecodeError`` for bytes it cannot decode, and ``RecursionError``
-    once nesting is deeper than it will descend, and neither is a
-    ``JSONDecodeError``. Both belong here because this arm asserts nothing
-    about replies -- it holds under the handler as it stands and under the
-    deferred answer-the-undecodable fix, and #11 is about what gets
-    *dispatched*.
+    ``"dispatch"`` is a well-formed frame, returned parsed so nothing parses the
+    same bytes twice. ``"invalid"`` is a syntax error, which is answered with one
+    ``Invalid JSON`` reply and the connection. ``"not_text"`` is a line the parser
+    refuses *without* a syntax error, so the handler closes without replying:
+    ``json.loads`` raises ``UnicodeDecodeError`` for bytes it cannot decode, and
+    ``RecursionError`` once nesting is deeper than it will descend, and neither is
+    a ``JSONDecodeError``. Both belong here because this arm asserts nothing about
+    replies -- it holds under the handler as it stands and under the deferred
+    answer-the-undecodable fix, and #11 is about what gets *dispatched*.
     """
     try:
-        json.loads(line)
+        return "dispatch", json.loads(line)
     except json.JSONDecodeError:
-        return "invalid"
+        return "invalid", None
     except ValueError:
-        return "not_text"
+        return "not_text", None
     except RecursionError:
-        return "not_text"
-    return "dispatch"
+        return "not_text", None
 
 
-def _frames(data: bytes) -> tuple[list[bytes], str | None]:
+def _frames(data: bytes) -> tuple[list[object], str | None]:
     """The frames the handler owes a dispatch, and how the first bad one fails.
 
     Only complete lines count, and counting stops at the first one the handler
@@ -62,27 +60,35 @@ def _frames(data: bytes) -> tuple[list[bytes], str | None]:
     ``b'{"type": "ping"}'`` are tolerable input that really does reach the
     bridge, and a count that left them out would report them as a crash.
     """
-    expected: list[bytes] = []
+    expected: list[object] = []
     bad = None
     for line in data.split(b"\n")[:-1]:  # complete lines only
         stripped = line.strip()  # the handler strips before it parses
         if not stripped:
             continue
-        bad = _verdict(stripped)
-        if bad != "dispatch":
+        verdict, frame = _verdict(stripped)
+        if verdict != "dispatch":
+            bad = verdict
             break
-        expected.append(stripped)
+        expected.append(frame)
     else:
         tail = data.rsplit(b"\n", 1)[-1].strip()
-        if tail and _verdict(tail) == "dispatch":
-            expected.append(tail)
-    return expected, None if bad == "dispatch" else bad
+        if tail:
+            verdict, frame = _verdict(tail)
+            if verdict == "dispatch":
+                expected.append(frame)
+    return expected, bad
 
 
 #: The token the guarded pass arms.  Any value would do; this one is the documented
-#: shape, and an input that happens to carry it is exempted from the assertion below
-#: because there the handshake really is the payload.
+#: shape, and a payload whose *first* frame is that handshake is exempted from the
+#: assertion below because there the handshake really is the command.
 _TOKEN = "a" * 64
+
+
+def _starts_with_handshake(expected: list[object]) -> bool:
+    """Whether the first frame dispatched is the handshake this target arms."""
+    return bool(expected) and expected[0] == {"type": "auth", "token": _TOKEN}
 
 
 def _exchange(data: bytes, *, token: str | None = None):
@@ -161,7 +167,7 @@ def check(data: bytes) -> None:
     # through json.dumps because a payload may carry NaN, which never equals
     # itself.
     dispatched = [json.dumps(command, sort_keys=True) for command in bridge.commands]
-    owed = [json.dumps(json.loads(line), sort_keys=True) for line in expected]
+    owed = [json.dumps(frame, sort_keys=True) for frame in expected]
     assert dispatched == owed, (bridge.commands, expected)
     if bad == "invalid":
         errors = [reply for reply in replies if reply == INVALID_JSON_REPLY]
@@ -174,9 +180,9 @@ def check(data: bytes) -> None:
 
     # The gate (#253) is the one branch that decides whether anything is dispatched at
     # all, so the same input is driven through a server that requires a token: nothing
-    # may reach the bridge, and nothing may be answered with success, unless the payload
-    # itself carries the token.
-    if _TOKEN.encode() not in data:
+    # may reach the bridge, and nothing may be answered with success, unless the
+    # handshake is what the payload leads with.
+    if not _starts_with_handshake(expected):
         guarded, guarded_replies = _exchange(data, token=_TOKEN)
         assert guarded.commands == [], guarded.commands
         assert not any(reply.get("status") == "success" for reply in guarded_replies), (

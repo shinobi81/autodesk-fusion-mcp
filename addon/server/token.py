@@ -8,7 +8,7 @@ frame is not it, and the MCP server presents it once per connection.
 
 This file is canonical — the addon is installed into Fusion's AddIns folder at deploy
 time and cannot import from the MCP server package, so
-``src/autodesk_fusion_mcp/token.py`` imports this file by path (see
+``src/autodesk_fusion_mcp/_token.py`` imports this file by path (see
 ``src/autodesk_fusion_mcp/_canonical.py``).  The filename, the two environment
 variables, the comparison and the refusals exist once, so the two ends cannot disagree
 about where the secret is.
@@ -28,6 +28,7 @@ import logging
 import os
 import secrets
 from collections.abc import Mapping
+from contextlib import suppress
 from pathlib import Path
 
 # ``_hints.Refusal``, not a by-name import: the add-in reloads its modules in place,
@@ -236,8 +237,17 @@ def write_token(
         return 1, f"{target} already exists - pass --force to replace it"
     except OSError as exc:
         return 1, f"Cannot write {target}: {exc}"
+    # Two arms, because they own the descriptor differently: a platform that will not
+    # wrap it leaves the fd ours to close, while a failed *write* is closed by the file
+    # object - closing it again there could close another thread's file.
     try:
-        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as handle:
+        handle = os.fdopen(descriptor, "w", encoding="utf-8", newline="\n")
+    except OSError as exc:
+        with suppress(OSError):
+            os.close(descriptor)
+        return 1, f"Cannot write {target}: {exc}"
+    try:
+        with handle:
             handle.write(token + "\n")
     except OSError as exc:
         return 1, f"Cannot write {target}: {exc}"

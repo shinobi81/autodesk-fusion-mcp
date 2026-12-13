@@ -886,6 +886,9 @@ def test_a_public_bind_with_no_token_refuses_to_listen(caplog):
 
     assert server._socket is None
     assert "--init-token" in caplog.text
+    # The hints are logged too, and only they name the file and the variable: the
+    # sentence names the flag.
+    assert addon_token.TOKEN_FILE_ENV in caplog.text
     assert server.is_running() is False
 
 
@@ -918,7 +921,28 @@ def test_the_gate_answers_accept_to_a_direct_call_with_no_token():
         client_end.close()
 
 
-@pytest.mark.skipif(not socket.has_ipv6, reason="this build has no IPv6")
+def _ipv6_loopback_is_bindable() -> bool:
+    """Whether ``::1`` can be bound *here*, not whether the build has IPv6.
+
+    ``socket.has_ipv6`` is a compile-time flag: a host with IPv6 disabled at runtime
+    (``ipv6.disable=1``) reports True and the bind then fails - a red test for a
+    capability the machine does not have.  The probe answers the question the test asks.
+    """
+    if not socket.has_ipv6:
+        return False
+    probe = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+    try:
+        probe.bind(("::1", 0))
+        return True
+    except OSError:
+        return False
+    finally:
+        probe.close()
+
+
+@pytest.mark.skipif(
+    not _ipv6_loopback_is_bindable(), reason="no bindable IPv6 loopback here"
+)
 def test_an_ipv6_loopback_host_binds():
     """``::1`` is in the token set, so it has to be bindable: AF_INET cannot bind it.
 

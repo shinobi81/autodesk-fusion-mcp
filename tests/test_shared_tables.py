@@ -145,7 +145,7 @@ def test_the_shim_keeps_its_own_identity_so_a_reload_reexecutes_it():
 
 
 def test_the_type_gate_is_configured_for_the_canonical_tables():
-    """`mypy_path`'s entry and the three shims' ``TYPE_CHECKING`` imports.
+    """`mypy_path`'s entry and the four shims' ``TYPE_CHECKING`` imports.
 
     That configuration is *sufficient* is the next test's job; this one pins what a
     future edit would have to keep in place for it to work at all.
@@ -232,12 +232,14 @@ def test_every_name_the_canonical_module_exports_is_the_shims_object():
 
     for name, shim in shims.items():
         for key, value in vars(_canonical.load(name)).items():
-            # ``_SKIP`` is the four names a shim keeps as its own; a dunder is the
-            # interpreter's, not the table's.  ``__warningregistry__`` is the one that
-            # bites: it appears in a module's namespace the first time anything warns
-            # from a function defined in it, so the same tree grows it on one platform
-            # and not another (macOS 3.15 grew it; the walk failed on a name no shim
-            # should copy).
-            if key in _canonical._SKIP or key.startswith("__"):
+            # ``_SKIP`` is the four names a shim keeps as its own.  The two named here
+            # are the interpreter's: ``__builtins__`` is in every module dict, and
+            # ``__warningregistry__`` appears the first time anything warns from a
+            # function defined in the module - so the same tree grows it on one
+            # platform and not another (macOS 3.15 grew it).  ``__file__`` and
+            # ``__doc__`` are deliberately *not* here: ``_canonical`` adopts them on
+            # purpose, and this walk is the only place that asserts it.
+            interpreter_owned = {"__builtins__", "__warningregistry__"}
+            if key in _canonical._SKIP or key in interpreter_owned:
                 continue
             assert getattr(shim, key) is value, (name, key)

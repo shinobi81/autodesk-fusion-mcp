@@ -50,7 +50,7 @@ explains most of the system's design:
 | `src/autodesk_fusion_mcp/_rules.py` | validation the add-in and mock mode share: refusals, and the sketch-plane `z` note (imported the same way) |
 | `src/autodesk_fusion_mcp/_token.py` | the socket token: filename, environment variables, comparison and refusals (imported the same way) |
 | `src/autodesk_fusion_mcp/mock.py` | `--mode mock` responses, so the envelope is testable without Fusion |
-| `src/autodesk_fusion_mcp/_canonical.py` | finds the add-in's `server/` directory and imports the three tables and the token module above through a private namespace package |
+| `src/autodesk_fusion_mcp/_canonical.py` | finds the add-in's `server/` directory and imports the four tables above through a private namespace package |
 | `addon/server/socket_server.py` | listener, per-client threads, framing, malformed-input handling, the token handshake |
 | `addon/server/token.py` | the socket token: filename, env names, constant-time comparison and both refusals (imported the same way) |
 | `addon/server/event_bridge.py` | CustomEvent bridge and the work queue |
