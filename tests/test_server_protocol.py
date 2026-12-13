@@ -395,12 +395,12 @@ class TestCliSurface:
 
         assert seen == [("mock", "1.2.3.4", 5555)]
 
-    def test_the_options_are_unchanged(self):
-        """`--install-addon` and `--addin-dir` are the install path; the three before
-        them are the server's, and their order is what `--help` shows."""
+    def test_the_options_match_the_cli_surface(self):
+        """Help lists the version, server options, then the installer options."""
         assert isinstance(server_module.main, click.Command)
         flags = [opt for param in server_module.main.params for opt in param.opts]
         assert flags == [
+            "--version",
             "--mode",
             "--host",
             "--port",

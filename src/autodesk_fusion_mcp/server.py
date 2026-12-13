@@ -661,6 +661,7 @@ def build_server(mode: str, host: str, port: int) -> Server:
 
 
 @click.command()
+@click.version_option(version=reporting.package_version())
 @click.option(
     "--mode",
     type=click.Choice(["socket", "mock"]),

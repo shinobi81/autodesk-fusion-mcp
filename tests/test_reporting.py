@@ -639,7 +639,7 @@ class TestTemplateUrl:
         assert set(reporting.PREFILLED_FIELDS) == ids - {"log"}
 
     def test_the_package_version_is_read_not_typed(self):
-        assert reporting._package_version() != ""
+        assert reporting.package_version() != ""
 
     def test_an_uninstalled_distribution_is_unknown_not_a_crash(self, monkeypatch):
         """A source run still imports the module; the distribution may not be there."""
@@ -650,7 +650,7 @@ class TestTemplateUrl:
 
         monkeypatch.setattr(importlib.metadata, "version", _missing)
 
-        assert reporting._package_version() == "unknown"
+        assert reporting.package_version() == "unknown"
 
 
 def _completed(returncode=0, stdout="", stderr=""):
