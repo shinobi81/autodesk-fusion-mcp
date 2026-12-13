@@ -20,7 +20,7 @@ question with a series nobody is on, when a workflow or a documented command syn
 a lock nobody checks, when no workflow syncs at all - or when one of the pages
 `SYNC_DOCUMENTS` names stops showing that command - or when the changelog opens at a
 release other than the one being cut, or when the CLI stops reporting the version
-the package declares.
+the package declares, or stops answering with `unknown` when there is none.
 """
 
 from __future__ import annotations
@@ -33,6 +33,7 @@ import subprocess
 import sys
 import tomllib
 from pathlib import Path
+from typing import NoReturn
 
 import pytest
 
@@ -2108,21 +2109,96 @@ def test_the_old_name_survives_only_where_it_names_someone_else():
     )
 
 
-def test_cli_reports_the_packaged_version_without_starting_fusion(monkeypatch):
-    """The release check needs a real CLI exit and the installed version."""
+# Both CLI guards live here, beside the artifact they report from, rather than with
+# `TestCliSurface` in `tests/test_server_protocol.py` - that file holds the option
+# surface and one `--version` run through `python -m`, while these pin the installed
+# distribution against `pyproject.toml` and the fallback that keeps `--version` from
+# raising when it can read no version.  `_pyproject()` lives here, and so does the habit
+# of running a real command: `scripts/install-addon.sh` is executed above, through
+# `_run_installer` against a fake HOME.  The review round on #260 declined the same
+# move.
+def test_cli_reports_the_packaged_version_without_starting_fusion(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """The release check reads two things from one command, so it makes two claims.
+
+    The first is click's rendered template, ``%(prog)s, version %(version)s``, carrying
+    the name production runs under.  The prog name is passed here rather than derived,
+    so what this pins is the template; the ``python -m`` entry point's own ``prog_name``
+    is pinned by ``test_module_version_uses_the_console_script_name``.  The second is
+    drift between the installed distribution and ``pyproject.toml``, which an un-synced
+    environment fails while the repository is consistent - kept separate from the
+    template, where it read as a version mismatch and said nothing about ``uv sync``.
+    """
     from click.testing import CliRunner
 
-    from autodesk_fusion_mcp import server
+    from autodesk_fusion_mcp import reporting, server
 
-    def unexpected_start(*args, **kwargs):
+    def unexpected_start(*args: object, **kwargs: object) -> NoReturn:
         pytest.fail("--version must not start the MCP server")
 
+    installed = reporting.package_version()
     monkeypatch.setattr(server, "build_server", unexpected_start)
     result = CliRunner().invoke(
         server.main, ["--version"], prog_name="autodesk-fusion-mcp"
     )
 
-    assert result.exit_code == 0, result.stderr
-    assert result.stdout == (
-        f"autodesk-fusion-mcp, version {_pyproject()['project']['version']}\n"
+    # A failure inside the command surfaces here: an unhandled exception is caught,
+    # with nothing written to stderr, so `exception` is the field that names it.
+    assert result.exception is None, result.exception
+    assert result.stdout == f"autodesk-fusion-mcp, version {installed}\n"
+    declared = _pyproject()["project"]["version"]
+    assert installed == declared, (
+        f"the installed distribution reports {installed} while pyproject.toml declares "
+        f"{declared}: the environment and the repository disagree, so the template "
+        "check above proved nothing - run `uv sync`"
     )
+
+
+def test_cli_answers_unknown_when_no_version_can_be_read(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """The half of ``--version`` that a comment alone was guarding.
+
+    ``reporting.package_version`` returning ``"unknown"`` is pinned in
+    ``test_reporting.py``; this is the other half - that the CLI prints it instead of
+    raising, which is why the decorator passes ``version=`` and not ``package_name=``.
+    Click raises when that name does not resolve, so the release check would fail
+    instead of reporting what it found.
+
+    ``server`` reads the version when it is imported, so the module is reloaded rather
+    than patched afterwards, and the real ``importlib.metadata.version`` is back in
+    place before a second reload so that no later test inherits a command answering
+    ``"unknown"``.  That reload rebinds ``server.main`` only: the console script runs
+    ``autodesk_fusion_mcp.main``, bound when the package is imported, which a reload of
+    ``server`` cannot reach.
+    """
+    import importlib.metadata
+
+    from click.testing import CliRunner
+
+    from autodesk_fusion_mcp import reporting, server
+
+    def missing(name: str) -> NoReturn:
+        raise importlib.metadata.PackageNotFoundError(name)
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(importlib.metadata, "version", missing)
+            importlib.reload(server)
+            result = CliRunner().invoke(
+                server.main, ["--version"], prog_name="autodesk-fusion-mcp"
+            )
+            assert result.exception is None, result.exception
+            assert result.stdout == "autodesk-fusion-mcp, version unknown\n"
+    finally:
+        # After the patch is undone, or this bakes "unknown" back in.
+        importlib.reload(server)
+
+    # The `finally` above is load-bearing, so it is asserted rather than trusted.
+    restored = CliRunner().invoke(
+        server.main, ["--version"], prog_name="autodesk-fusion-mcp"
+    )
+    assert restored.stdout == (
+        f"autodesk-fusion-mcp, version {reporting.package_version()}\n"
+    ), "the finally left server.main answering 'unknown'; later tests inherit it"
