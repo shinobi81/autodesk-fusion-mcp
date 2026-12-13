@@ -170,7 +170,9 @@ and still prints ok, so reload whenever you have pulled, not only when the check
 complains.
 
 What it cannot cover: `event_bridge.py` and `socket_server.py` are not reloaded, and that
-line is printed only by a reload - restart the add-in for those. The check also needs an
+line is printed only by a reload - restart the add-in for those. The socket token is the
+same kind of gap: the server captures it at construction, so a rotated token needs a
+restart too, and the script's line says so. The check also needs an
 **open document**, a precondition rather than a printed line: it rides on `execute_code`,
 which resolves the active design, so with none open it fails and says so instead of
 reporting.

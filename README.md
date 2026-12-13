@@ -199,12 +199,15 @@ refuses to start on a non-loopback host without a token, and waits for the conne
 present it before dispatching anything. Two environment variables override the file:
 `FUSION_MCP_TOKEN_FILE` points somewhere else, and `FUSION_MCP_TOKEN` supplies the value
 itself (containers). `--init-token` refuses to replace an existing token without
-`--force`, and the add-in reads the file once at start-up — restart it (or reload the
-add-in) after rotating.
+`--force`, and the add-in reads the file once at start-up, so **restart it** after
+rotating. Reloading the add-in is not enough: the socket server is not in the reload set,
+and a rotated value would leave clients presenting a token the running server does not
+hold.
 
-Loopback keeps working with no token: `127.0.0.1`, `localhost` and `::1` are the binds
-that need none. A token that exists is required even on loopback, though, so deleting the
-file is how you switch back. Still a trusted-LAN design — one shared secret, no TLS — so
+Loopback **requires** no token: any loopback address (`127.0.0.0/8`, `::1`) and the name
+`localhost`. A token that exists is required even there, though, so deleting the file is
+how you switch back — and the socket speaks the family its host names, so `::1` binds
+IPv6 and `127.0.0.1` IPv4. Still a trusted-LAN design — one shared secret, no TLS — so
 never bind `0.0.0.0` on a host reachable from the internet.
 
 ### Uninstall

@@ -676,7 +676,7 @@ def _start_addin(token_value=None):
 @pytest.fixture
 def no_token(tmp_path, monkeypatch):
     """Neither token source configured, whatever this machine holds."""
-    from autodesk_fusion_mcp import token
+    from autodesk_fusion_mcp import _token as token
 
     monkeypatch.delenv(token.TOKEN_ENV, raising=False)
     monkeypatch.setenv(token.TOKEN_FILE_ENV, str(tmp_path / "absent"))
@@ -719,7 +719,7 @@ def test_no_token_configured_presents_nothing(no_token):
 
 def test_the_token_is_presented_once_per_connection(no_token, monkeypatch):
     """On ``connect``, not on each command: the cost is once per connection."""
-    from autodesk_fusion_mcp import token
+    from autodesk_fusion_mcp import _token as token
 
     server, bridge, port = _start_addin(_HEX)
     frames = _spy_on_the_handshake(server)
@@ -745,7 +745,7 @@ def test_the_token_is_presented_once_per_connection(no_token, monkeypatch):
 
 def test_the_token_file_is_read_when_the_connection_opens(no_token, monkeypatch):
     """Resolved at connect, not at import: an ``--init-token`` run is picked up."""
-    from autodesk_fusion_mcp import token
+    from autodesk_fusion_mcp import _token as token
 
     path = no_token / "token"
     path.write_text(_HEX + "\n", encoding="utf-8")
@@ -766,7 +766,7 @@ def test_the_token_file_is_read_when_the_connection_opens(no_token, monkeypatch)
 
 def test_a_wrong_token_is_a_typed_refusal(no_token, monkeypatch):
     """The kind survives: ``UNAUTHORIZED`` is what the caller branches on."""
-    from autodesk_fusion_mcp import token
+    from autodesk_fusion_mcp import _token as token
 
     server, bridge, port = _start_addin(_HEX)
     monkeypatch.setenv(token.TOKEN_ENV, "b" * 64)

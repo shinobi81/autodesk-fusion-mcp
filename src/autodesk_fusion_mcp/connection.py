@@ -20,7 +20,7 @@ import time
 from contextlib import suppress
 from typing import Any
 
-from . import token as _token
+from . import _token
 from .hints import classify as _classify
 from .mock import _MUTATION_MOCKS as _MUTATION_COMMANDS
 

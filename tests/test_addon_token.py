@@ -13,6 +13,9 @@ client can frame.
 
 from __future__ import annotations
 
+import ast
+import inspect
+import logging
 import os
 import stat
 from pathlib import Path
@@ -22,10 +25,7 @@ from click.testing import CliRunner
 
 from addon.server import hints as addon_hints
 from addon.server import token
-from autodesk_fusion_mcp import token as package_token
 from autodesk_fusion_mcp.server import main
-
-REPO_ROOT = Path(__file__).resolve().parents[1]
 
 #: A token of the documented shape: 32 bytes, as hex.
 _HEX = "a" * 64
@@ -108,6 +108,22 @@ def test_a_missing_file_reads_as_not_configured(home):
     assert token.read_token() is None
 
 
+def test_a_file_that_is_not_utf8_reads_as_not_configured(home, caplog):
+    """UTF-16 with a byte-order mark is what a copied token file often is.
+
+    ``UnicodeDecodeError`` is a ``ValueError``, not an ``OSError``: uncaught it reached
+    the add-in's start-up handler as a codec traceback instead of the ``--init-token``
+    sentence - on loopback too, where the file is irrelevant - and the client's every
+    call answered "Make sure Fusion is running".
+    """
+    (home / token.TOKEN_FILENAME).write_bytes(b"\xff\xfea\x00b\x00")
+
+    with caplog.at_level("WARNING", logger="autodeskfusionmcp.token"):
+        assert token.read_token() is None
+
+    assert any("socket token file" in record.message for record in caplog.records)
+
+
 def test_an_unreadable_file_is_reported_and_reads_as_not_configured(home, caplog):
     """A directory where the token should be is a misconfiguration, not a secret."""
     (home / token.TOKEN_FILENAME).mkdir()
@@ -125,10 +141,21 @@ def test_an_unreadable_file_is_reported_and_reads_as_not_configured(home, caplog
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("host", ["127.0.0.1", "localhost", "::1", "LOCALHOST"])
+@pytest.mark.parametrize(
+    "host", ["127.0.0.1", "127.0.0.2", "localhost", "::1", "LOCALHOST"]
+)
 def test_loopback_needs_no_token(home, host):
-    """No existing single-machine install changes behaviour."""
+    """No existing single-machine install changes behaviour.
+
+    ``127.0.0.2`` is in the parametrize because the whole of ``127.0.0.0/8`` is
+    loopback: a set of literals would have refused to start a bind that worked before.
+    """
     assert token.bind_token(host) == (None, None)
+
+
+@pytest.mark.parametrize("host", ["0.0.0.0", "10.0.0.1", "example.com", ""])
+def test_a_name_that_is_not_local_is_not_loopback(home, host):
+    assert token.is_loopback(host) is False
 
 
 @pytest.mark.parametrize("host", ["0.0.0.0", "192.168.1.42", "fusion-box"])
@@ -211,11 +238,24 @@ def test_nothing_but_the_right_token_is_accepted(presented):
 
 
 def test_a_token_is_compared_in_constant_time():
-    """The reason this is a function: no ``==`` at the call site to regress."""
-    source = Path(token.__file__).read_text(encoding="utf-8")
+    """The reason this is a function: no ``==`` at the call site to regress.
 
+    Read from the AST rather than by searching for one spelling, because
+    ``expected == presented`` compares as badly as the other order.
+    """
+    source = Path(token.__file__).read_text(encoding="utf-8")
     assert "hmac.compare_digest" in source
-    assert "== expected" not in source
+
+    tree = ast.parse(source)
+    compared = {
+        ast.unparse(node)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Compare)
+        and any(isinstance(operator, ast.Eq) for operator in node.ops)
+        and {"presented", "expected"}
+        <= {name.id for name in ast.walk(node) if isinstance(name, ast.Name)}
+    }
+    assert compared == set(), compared
 
 
 # ---------------------------------------------------------------------------
@@ -236,13 +276,14 @@ def test_the_wire_refusal_names_the_file_the_variable_and_the_flag(home, monkeyp
     assert token.TOKEN_ENV in joined
 
 
-def test_the_wire_refusal_does_not_distinguish_missing_from_wrong():
+def test_the_wire_refusal_takes_no_fault_to_distinguish():
     """One sentence for every fault, so a probe learns nothing it did not know.
 
-    The refusal is built per connection with no argument, which is what makes that
-    structural rather than a promise: there is no fault flag to leak.
+    What makes that structural is the signature: there is no argument a caller could
+    use to ask for this fault or that one.  Asserting two calls agree would pass for
+    any implementation, including one that took a flag and ignored it here.
     """
-    assert str(token.token_refusal()) == str(token.token_refusal())
+    assert inspect.signature(token.token_refusal).parameters == {}
 
 
 # ---------------------------------------------------------------------------
@@ -286,6 +327,46 @@ def test_force_replaces_the_existing_token(home):
 
     assert status == 0
     assert path.read_text(encoding="utf-8") != _HEX
+
+
+def test_a_write_the_platform_refuses_is_reported(home, monkeypatch, tmp_path):
+    """``os.fdopen`` failing after the create answers a sentence, not a traceback.
+
+    The create succeeded, so the file exists; a full disk or a vanished mount is what
+    this arm covers, and the answer is the same as every other write failure: status 1
+    and a sentence naming the path.
+    """
+
+    def refuses(*args, **kwargs):
+        raise OSError("no space left on device")
+
+    monkeypatch.setattr(token.os, "fdopen", refuses)
+
+    status, message = token.write_token(tmp_path / "token")
+
+    assert status == 1
+    assert "Cannot write" in message
+    assert str(tmp_path / "token") in message
+
+
+def test_a_mode_the_platform_refuses_is_logged_not_raised(home, monkeypatch, caplog):
+    """Windows has no POSIX bits; a ``chmod`` that fails must not lose the token.
+
+    The file is already written and is the secret the operator asked for, so the refusal
+    is a warning: returning 1 would tell them the write failed when it did not.
+    """
+
+    def refuses(*args, **kwargs):
+        raise OSError("operation not permitted")
+
+    monkeypatch.setattr(token.os, "chmod", refuses)
+
+    with caplog.at_level("WARNING", logger="autodeskfusionmcp.token"):
+        status, _message = token.write_token()
+
+    assert status == 0
+    assert "Cannot set mode" in caplog.text
+    assert (home / token.TOKEN_FILENAME).is_file()
 
 
 def test_a_missing_directory_is_reported_rather_than_created(home):
@@ -337,33 +418,59 @@ def test_force_without_init_token_is_a_usage_error(home):
 
 
 # ---------------------------------------------------------------------------
-# One copy
+# The add-in's start-up refusal
 # ---------------------------------------------------------------------------
 
 
-def test_the_package_reads_the_add_ins_objects():
-    from autodesk_fusion_mcp import _canonical
+class _RecordingUI:
+    """Fusion's ``userInterface``, or the one method ``run()`` calls on it."""
 
-    canonical = _canonical.load("token")
+    def __init__(self):
+        self.boxes: list[str] = []
 
-    assert package_token.read_token is canonical.read_token
-    assert package_token.presented_ok is canonical.presented_ok
-    assert package_token.TOKEN_FILENAME is canonical.TOKEN_FILENAME
+    def messageBox(self, text: str) -> None:
+        self.boxes.append(text)
 
 
-def test_the_add_in_judges_the_bind_before_it_builds_a_server():
-    """The refusal branch returns before a server exists, so no port is held.
+def test_run_refuses_a_public_bind_without_a_token(monkeypatch, tmp_path):
+    """The refusal the operator sees, driven through ``run()`` rather than read.
 
-    ``run()`` needs Fusion, so this is a source read: the property is the ordering of
-    two statements - ``bind_token(host)`` judged first, and the refusal returning before
-    ``AutodeskFusionMCPServer`` is constructed with the token it resolved.
+    ``run()`` is importable outside Fusion by design, and the fake API supplies
+    ``userInterface``, so this branch is behaviour and not a source shape.  It pins the
+    three things that matter: the message box carries the sentence naming the flag, no
+    server is constructed (a refused start holds no port), and the add-in records no
+    server at all.
     """
-    source = (REPO_ROOT / "addon" / "AutodeskFusionMCP.py").read_text(encoding="utf-8")
-    judged = source.index("bind_token(host)")
-    built = source.index("AutodeskFusionMCPServer(")
+    from addon import AutodeskFusionMCP as addin
+    from addon.server import configure, fusion_api, socket_server
+    from tests.fakes.app import FakeApplication
+    from tests.fakes.runtime import fake_runtime
 
-    assert judged < built, "the bind must be judged before a server is built"
-    branch = source[judged:built]
-    assert "return" in branch, "a refused start must not reach the server"
-    assert "messageBox" in branch, "the operator reads it in a message box"
-    assert "token=socket_token" in source, "the resolved token arming the gate"
+    ui = _RecordingUI()
+    built: list[dict] = []
+    logger = logging.getLogger("autodeskfusionmcp")
+    saved_handlers = logger.handlers[:]
+    monkeypatch.setattr("addon.server.LOG_PATH", str(tmp_path / "log"))
+    monkeypatch.setenv("FUSION_MCP_HOST", "0.0.0.0")
+    monkeypatch.delenv(token.TOKEN_ENV, raising=False)
+    monkeypatch.setenv(token.TOKEN_FILE_ENV, str(tmp_path / "absent"))
+    # A constructor that records instead of binding: the assertion is that it never
+    # runs, which no listener on this machine could show.
+    monkeypatch.setattr(
+        socket_server,
+        "AutodeskFusionMCPServer",
+        lambda *args, **kwargs: built.append(kwargs),
+    )
+    try:
+        with fake_runtime():
+            FakeApplication.reset()
+            fusion_api.core.Application.get().userInterface = ui
+            addin.run(None)
+    finally:
+        logger.handlers[:] = saved_handlers
+        configure.cache_clear()
+
+    assert built == [], "a refused start must not construct a server"
+    assert addin._server is None
+    assert len(ui.boxes) == 1, ui.boxes
+    assert "--init-token" in ui.boxes[0]

@@ -244,7 +244,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"reloaded: {', '.join(RELOAD_ORDER)}")
             print(
                 "  not reloaded: event_bridge, socket_server "
-                "(restart the add-in for those)"
+                "(restart the add-in for those, and for a new socket token)"
             )
             # Read again: the comparison is against the class the reload produced, not
             # the one it replaced, which is the whole point of reloading first.

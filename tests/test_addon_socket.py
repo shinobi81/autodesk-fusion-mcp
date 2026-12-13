@@ -899,3 +899,41 @@ def test_a_started_server_with_a_token_serves_an_authenticated_peer():
             assert peer.reply()["status"] == "success"
     finally:
         server.stop()
+
+
+def test_the_gate_answers_accept_to_a_direct_call_with_no_token():
+    """The one guard the handlers cannot reach is still the right answer.
+
+    ``_authenticate`` is only called while a connection is unauthenticated, and that
+    state cannot exist without a token - so this branch is reached here and nowhere
+    else.  It is kept because the method answers a question about *this server*, not
+    about its callers: with no token armed, there is nothing to authenticate.
+    """
+    server = AutodeskFusionMCPServer(_RecordingBridge())
+    addin_end, client_end = socket.socketpair()
+    try:
+        assert server._authenticate(client_end, {"type": "ping"}) is True
+    finally:
+        addin_end.close()
+        client_end.close()
+
+
+@pytest.mark.skipif(not socket.has_ipv6, reason="this build has no IPv6")
+def test_an_ipv6_loopback_host_binds():
+    """``::1`` is in the token set, so it has to be bindable: AF_INET cannot bind it.
+
+    A host that ``start()`` approves and the accept loop then fails to bind is the
+    worst of both — a start-up log naming an address nothing listens on.
+    """
+    server = AutodeskFusionMCPServer(_RecordingBridge(), host="::1", port=0)
+    assert server.start() is True
+    try:
+        deadline = time.monotonic() + _TIMEOUT
+        while server._socket is None:
+            assert time.monotonic() < deadline, "the listener never bound ::1"
+            time.sleep(0.005)
+        with _Peer(server) as peer:
+            peer.send('{"type": "ping"}\n')
+            assert peer.reply()["status"] == "success"
+    finally:
+        server.stop()

@@ -157,8 +157,9 @@ def test_a_peer_that_closed_first_is_still_end_of_input(monkeypatch):
 
     # Without this the test would keep passing if the target stopped signalling
     # end-of-input altogether - a green run proving nothing, since the stub would
-    # simply never fire.
-    assert signalled == [socket.SHUT_WR]
+    # simply never fire.  Two signals for the two connections the target opens: the
+    # ungated pass and the token-armed one, since this payload cannot carry the token.
+    assert signalled == [socket.SHUT_WR, socket.SHUT_WR]
 
 
 def test_a_partial_frame_that_parses_is_dispatched_once():

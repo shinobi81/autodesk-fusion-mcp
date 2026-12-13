@@ -93,7 +93,7 @@ pythonVersion = "3.14"
 
 # Run by `uv run mypy src` in the `test` CI job: a checker nothing invokes reports
 # nothing.  `src/` only — `addon/` reaches Fusion's `adsk`, which no checker can
-# resolve, and the suite covers it instead.  The three canonical tables are reached
+# resolve, and the suite covers it instead.  The four canonical tables are reached
 # through those src modules' imports and are therefore checked too; `exclude` keeps
 # `addon/` out of the files the command names, not out of the imports it follows.
 # `check_untyped_defs` is left off, so a body with no annotations is not analysed:

@@ -14,14 +14,16 @@ variables, the comparison and the refusals exist once, so the two ends cannot di
 about where the secret is.
 
 I/O is here on purpose: ``rules.py`` is pure because the handler calls it on Fusion's
-main thread, while this module is touched at start-up and at connect time.  The two
-functions that decide *policy* — :func:`bind_token` and :func:`presented_ok` — are still
-judged from their arguments alone, so both are testable without a socket.
+main thread, while this module is touched at start-up and at connect time.  Both policy
+functions are still judged without a socket: :func:`presented_ok` from its two
+arguments, :func:`bind_token` from the host and either the mapping it is handed or the
+environment it reads.
 """
 
 from __future__ import annotations
 
 import hmac
+import ipaddress
 import logging
 import os
 import secrets
@@ -50,10 +52,12 @@ TOKEN_BYTES = 32
 #: The mode the file is created with: its owner reads it, nobody else does.
 TOKEN_MODE = 0o600
 
-#: The hosts that are this machine.  Exact literals, not a resolver: "localhost" on
-#: Windows resolves to ::1 first and the socket is AF_INET, but the whole point of the
-#: set is that a name the operator *believes* is local is treated as local.
-LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+#: The host *names* that are this machine.  "localhost" on Windows resolves to ::1
+#: first; the name is accepted for the token decision whatever it resolves to, because
+#: the point of the set is that a host the operator *believes* is local is treated as
+#: local.  Addresses are not listed here: :func:`is_loopback` asks ``ipaddress``, so
+#: every loopback address counts, not just the one literal this file could name.
+LOOPBACK_HOSTS = frozenset({"localhost"})
 
 
 def token_path() -> Path:
@@ -75,13 +79,19 @@ def _read_token_file() -> str | None:
     A file that cannot be read is logged and treated as absent: the consequence is the
     safe one (a non-loopback bind refuses to start), and start-up is where someone is
     looking.  An empty or whitespace-only file is not a secret.
+
+    ``UnicodeDecodeError`` is caught with ``OSError`` because it is what a token copied
+    through ``Set-Content`` or ``echo >`` produces — UTF-16 with a byte-order mark —
+    and it is a ``ValueError``, not an ``OSError``: uncaught it reached the add-in's
+    start-up handler as a codec traceback instead of the ``--init-token`` sentence,
+    on loopback too, where the file is irrelevant.
     """
     path = token_path()
     try:
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
         return None
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         log.warning("Cannot read the socket token file %s: %s", path, exc)
         return None
     return text.strip() or None
@@ -100,8 +110,22 @@ def read_token() -> str | None:
 
 
 def is_loopback(host: str) -> bool:
-    """Whether *host* is one of :data:`LOOPBACK_HOSTS`, case-insensitively."""
-    return (host or "").strip().lower() in LOOPBACK_HOSTS
+    """Whether *host* is this machine: a loopback address, or one of the names.
+
+    ``ipaddress`` rather than a set of literals, so ``127.0.0.2`` — the whole of
+    ``127.0.0.0/8`` is loopback, on Windows and on Linux — and ``::1`` are local
+    without this file having to list every address that could be written.  A host
+    name that is not in :data:`LOOPBACK_HOSTS` needs a token even when it resolves to
+    loopback: whether a DNS answer still points at this machine when the check runs is
+    not something a start-up refusal should depend on.
+    """
+    name = (host or "").strip().lower()
+    if name in LOOPBACK_HOSTS:
+        return True
+    try:
+        return ipaddress.ip_address(name).is_loopback
+    except ValueError:
+        return False
 
 
 def bind_token(

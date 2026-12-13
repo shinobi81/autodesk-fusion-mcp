@@ -19,9 +19,8 @@ import mcp.types as types
 from mcp.server.lowlevel import Server
 from pydantic import AnyUrl
 
-from . import addon_install, reporting
+from . import _token, addon_install, reporting
 from . import hints as _hints
-from . import token as _token
 from .connection import (
     _DEFAULT_HOST,
     _DEFAULT_PORT,

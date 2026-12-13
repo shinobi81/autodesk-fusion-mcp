@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from autodesk_fusion_mcp import _canonical, _mutation_commands, _rules, hints, token
+from autodesk_fusion_mcp import _canonical, _mutation_commands, _rules, _token, hints
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -116,9 +116,9 @@ def test_rules_and_the_mutation_set_are_the_canonicals_objects():
 
 def test_the_token_module_is_the_canonicals_objects():
     """The filename and the comparison are one copy, not two that agree today."""
-    assert token.read_token is _canonical.load("token").read_token
-    assert token.presented_ok is _canonical.load("token").presented_ok
-    assert token.TOKEN_FILENAME is _canonical.load("token").TOKEN_FILENAME
+    assert _token.read_token is _canonical.load("token").read_token
+    assert _token.presented_ok is _canonical.load("token").presented_ok
+    assert _token.TOKEN_FILENAME is _canonical.load("token").TOKEN_FILENAME
 
 
 def test_a_refusal_rules_builds_is_the_class_hints_classifies():
@@ -157,7 +157,7 @@ def test_the_type_gate_is_configured_for_the_canonical_tables():
         "hints": "hints.py",
         "rules": "_rules.py",
         "mutation_commands": "_mutation_commands.py",
-        "token": "token.py",
+        "token": "_token.py",
     }
     for name, filename in shims.items():
         path = REPO_ROOT / "src" / "autodesk_fusion_mcp" / filename
@@ -227,7 +227,7 @@ def test_every_name_the_canonical_module_exports_is_the_shims_object():
         "hints": hints,
         "rules": _rules,
         "mutation_commands": _mutation_commands,
-        "token": token,
+        "token": _token,
     }
 
     for name, shim in shims.items():

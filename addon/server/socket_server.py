@@ -44,7 +44,9 @@ class AutodeskFusionMCPServer:
         self.port = port
         #: The secret this socket requires, or None for the loopback, unchanged path.
         #: Captured at construction: the add-in reads the file once at start-up, so a
-        #: rotated token needs a reload - what ``scripts/reload_addin.py`` does.
+        #: rotated token needs the add-in **restarted**.  ``scripts/reload_addin.py``
+        #: cannot do it - it does not reload this module, and even a reload would leave
+        #: this string as it was.
         self.token = token
         self._bridge = event_bridge
         self._running = False
@@ -61,11 +63,17 @@ class AutodeskFusionMCPServer:
         if self._running:
             return False
         # The add-in refuses this before it builds the server, with a message box; this
-        # is the same rule for a caller that builds one directly.  ``bind_token`` is not
-        # consulted here: a token the environment offers is one this server was not
-        # given, and requiring it would answer with a socket nobody can use.
+        # is the same rule for a caller that builds one directly.  ``self.token`` is
+        # authoritative and ``bind_token`` is not consulted: ``run()`` resolves the
+        # environment and the file once, at start-up, and a server armed from a second
+        # read here could require a value the caller never decided on.  So a caller
+        # that exported ``FUSION_MCP_TOKEN`` and built the server without ``token=``
+        # gets this refusal, not a listener the environment quietly protects.
         if self.token is None and not _token.is_loopback(self.host):
-            log.error("%s", _token.bind_refusal(self.host))
+            refusal = _token.bind_refusal(self.host)
+            log.error("%s", refusal)
+            for hint in refusal.hints:
+                log.error("  %s", hint)
             return False
 
         self._running = True
@@ -103,7 +111,10 @@ class AutodeskFusionMCPServer:
         """Create, bind, and listen.  Returns True on success."""
         self._close_socket()
         try:
-            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            # The family the host names, so ``FUSION_MCP_HOST=::1`` binds instead of
+            # failing ten restarts deep: an IPv6 literal cannot be bound by AF_INET.
+            family = socket.AF_INET6 if ":" in self.host else socket.AF_INET
+            s = socket.socket(family, socket.SOCK_STREAM)
             s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             s.settimeout(1.0)
             s.bind((self.host, self.port))

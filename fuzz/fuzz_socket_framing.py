@@ -79,17 +79,16 @@ def _frames(data: bytes) -> tuple[list[bytes], str | None]:
     return expected, None if bad == "dispatch" else bad
 
 
-def check(data: bytes) -> None:
-    # Out of range for the job -- libFuzzer's default max_len is 4096 -- and the
-    # cheap way to keep the "cannot hang, cannot leak" claim true: past this
-    # size the sendall below could fill both socket-pair buffers and block, and
-    # the handler's own 16 MB _MAX_BUFFER_BYTES break would stop it reading the
-    # frames this model counts. Neither is what the target pins.
-    if len(data) > 1 << 16:
-        return
+#: The token the guarded pass arms.  Any value would do; this one is the documented
+#: shape, and an input that happens to carry it is exempted from the assertion below
+#: because there the handshake really is the payload.
+_TOKEN = "a" * 64
 
+
+def _exchange(data: bytes, *, token: str | None = None):
+    """Push *data* through one ``_handle_client`` and collect its bridge and replies."""
     bridge = RecordingBridge()
-    server = AutodeskFusionMCPServer(bridge)
+    server = AutodeskFusionMCPServer(bridge, token=token)
     # _handle_client loops on this flag, but the peer closing its write side is
     # what actually ends the loop; nothing runs at all while it is False.
     server._running = True
@@ -135,8 +134,20 @@ def check(data: bytes) -> None:
             with suppress(OSError):
                 addin.close()
             thread.join(TIMEOUT_S)
+    return bridge, replies
+
+
+def check(data: bytes) -> None:
+    # Out of range for the job -- libFuzzer's default max_len is 4096 -- and the
+    # cheap way to keep the "cannot hang, cannot leak" claim true: past this
+    # size the sendall below could fill both socket-pair buffers and block, and
+    # the handler's own 16 MB _MAX_BUFFER_BYTES break would stop it reading the
+    # frames this model counts. Neither is what the target pins.
+    if len(data) > 1 << 16:
+        return
 
     expected, bad = _frames(data)
+    bridge, replies = _exchange(data)
     # Nothing after a refused line was dispatched -- the handler returns on it --
     # and that list is the whole claim for "not_text" too. Its reply is
     # undecided: undecodable bytes are closed silently today because
@@ -160,6 +171,17 @@ def check(data: bytes) -> None:
         assert replies and replies[-1] == INVALID_JSON_REPLY
     elif bad is None:
         assert all(reply.get("status") == "success" for reply in replies), replies
+
+    # The gate (#253) is the one branch that decides whether anything is dispatched at
+    # all, so the same input is driven through a server that requires a token: nothing
+    # may reach the bridge, and nothing may be answered with success, unless the payload
+    # itself carries the token.
+    if _TOKEN.encode() not in data:
+        guarded, guarded_replies = _exchange(data, token=_TOKEN)
+        assert guarded.commands == [], guarded.commands
+        assert not any(reply.get("status") == "success" for reply in guarded_replies), (
+            guarded_replies
+        )
 
 
 def main(argv: list[str]) -> None:
