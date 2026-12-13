@@ -2114,8 +2114,9 @@ def test_the_old_name_survives_only_where_it_names_someone_else():
 # surface and one `--version` run through `python -m`, while these pin the installed
 # distribution against `pyproject.toml` and the fallback that keeps `--version` from
 # raising when it can read no version.  `_pyproject()` lives here, and so does the habit
-# of running a real command: `scripts/install-addon.sh` is executed below against a
-# fake HOME.  The review round on #260 declined the same move.
+# of running a real command: `scripts/install-addon.sh` is executed above, through
+# `_run_installer` against a fake HOME.  The review round on #260 declined the same
+# move.
 def test_cli_reports_the_packaged_version_without_starting_fusion(
     monkeypatch: pytest.MonkeyPatch,
 ):
@@ -2142,8 +2143,8 @@ def test_cli_reports_the_packaged_version_without_starting_fusion(
         server.main, ["--version"], prog_name="autodesk-fusion-mcp"
     )
 
-    # The exception, not `exit_code, result.stderr`: a version that cannot be read
-    # raises through this command, and click leaves the captured stderr empty.
+    # A failure inside the command surfaces here, and click leaves the captured stderr
+    # empty for a caught exception - so `exception` is the field that names it.
     assert result.exception is None, result.exception
     assert result.stdout == f"autodesk-fusion-mcp, version {installed}\n"
     declared = _pyproject()["project"]["version"]
