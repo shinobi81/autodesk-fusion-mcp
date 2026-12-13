@@ -20,7 +20,7 @@ question with a series nobody is on, when a workflow or a documented command syn
 a lock nobody checks, when no workflow syncs at all - or when one of the pages
 `SYNC_DOCUMENTS` names stops showing that command - or when the changelog opens at a
 release other than the one being cut, or when the CLI stops reporting the version
-the package declares.
+the package declares, installed or not.
 """
 
 from __future__ import annotations
@@ -2112,7 +2112,7 @@ def test_cli_reports_the_packaged_version_without_starting_fusion(monkeypatch):
     """The release check needs a real CLI exit and the installed version."""
     from click.testing import CliRunner
 
-    from autodesk_fusion_mcp import server
+    from autodesk_fusion_mcp import reporting, server
 
     def unexpected_start(*args, **kwargs):
         pytest.fail("--version must not start the MCP server")
@@ -2123,6 +2123,46 @@ def test_cli_reports_the_packaged_version_without_starting_fusion(monkeypatch):
     )
 
     assert result.exit_code == 0, result.stderr
+    # Two jobs, so two failures. Fused, a stale virtualenv reports itself as a version
+    # mismatch and says nothing about the remedy.
     assert result.stdout == (
-        f"autodesk-fusion-mcp, version {_pyproject()['project']['version']}\n"
+        f"autodesk-fusion-mcp, version {reporting.package_version()}\n"
     )
+    assert reporting.package_version() == _pyproject()["project"]["version"]
+
+
+def test_cli_answers_unknown_when_the_distribution_is_not_installed():
+    """The half of ``--version`` that a comment alone was guarding.
+
+    ``reporting.package_version`` returning ``"unknown"`` is pinned in
+    ``test_reporting.py``; this is the other half - that the CLI prints it instead of
+    raising, which is why the decorator passes ``version=`` and not ``package_name=``.
+    Click raises when that name does not resolve, so the release check would fail
+    instead of reporting what it found.  ``server`` reads the version when it is
+    imported, so the module is reloaded with metadata missing rather than patched
+    after the decorator has already run.
+    """
+    import importlib
+    import importlib.metadata
+
+    from click.testing import CliRunner
+
+    from autodesk_fusion_mcp import server
+
+    def missing(name):
+        raise importlib.metadata.PackageNotFoundError(name)
+
+    installed = importlib.metadata.version
+    try:
+        importlib.metadata.version = missing
+        importlib.reload(server)
+        result = CliRunner().invoke(
+            server.main, ["--version"], prog_name="autodesk-fusion-mcp"
+        )
+        assert result.exit_code == 0, result.stderr
+        assert result.stdout == "autodesk-fusion-mcp, version unknown\n"
+    finally:
+        # Read the real version back in before restoring, or every later test in the
+        # session inherits a command that answers "unknown".
+        importlib.metadata.version = installed
+        importlib.reload(server)
