@@ -197,7 +197,16 @@ def main(argv: list[str] | None = None) -> int:
             if value is not None
         }
     )
-    if not connection.connect():
+    try:
+        connected = connection.connect()
+    except FusionError as refused:
+        # A token refusal (#253) arrives here rather than as "not connected": the socket
+        # answered, so the report names the kind and the hints instead of Fusion.
+        print(f"{refused.error_kind}: {refused}", file=sys.stderr)
+        for hint in refused.hints:
+            print(f"  {hint}", file=sys.stderr)
+        return 1
+    if not connected:
         print(
             "not connected: is the AutodeskFusionMCP add-in running?", file=sys.stderr
         )

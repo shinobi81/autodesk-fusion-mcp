@@ -33,7 +33,7 @@ import json
 import sys
 from pathlib import Path
 
-from autodesk_fusion_mcp.connection import FusionConnection
+from autodesk_fusion_mcp.connection import FusionConnection, FusionError
 
 SERVER = Path(__file__).resolve().parent.parent / "addon" / "server"
 
@@ -71,7 +71,16 @@ def _audit(host: str | None, port: int | None) -> tuple[int, dict | None]:
         connection = FusionConnection(port=port)
     else:
         connection = FusionConnection()
-    if not connection.connect():
+    try:
+        connected = connection.connect()
+    except FusionError as refused:
+        # The add-in refused the token (#253), which is not "not connected": naming the
+        # kind and the hints is what tells the operator which file to look at.
+        print(f"{refused.error_kind}: {refused}", file=sys.stderr)
+        for hint in refused.hints:
+            print(f"  {hint}", file=sys.stderr)
+        return 1, None
+    if not connected:
         print(
             "not connected: is the AutodeskFusionMCP add-in running?", file=sys.stderr
         )
