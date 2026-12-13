@@ -28,6 +28,7 @@ KNOWN_KINDS = frozenset(
         "SELF_INTERSECTION",
         "SKETCH_NOT_FOUND",
         "TIMEOUT",
+        "UNAUTHORIZED",
         "UNKNOWN_COMMAND",
         "UNKNOWN",
         "WORKSPACE_UNAVAILABLE",

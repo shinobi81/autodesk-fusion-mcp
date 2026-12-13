@@ -212,15 +212,24 @@ def test_a_module_without_a_command_class_is_refused(one_command_module):
 class FakeConnection:
     """Stands in for ``FusionConnection``: records calls, replays one reply."""
 
-    def __init__(self, methods: list[str], file: str = "handler.py", raises=None):
+    def __init__(
+        self,
+        methods: list[str],
+        file: str = "handler.py",
+        raises=None,
+        connect_raises=None,
+    ):
         self.methods = methods
         self.file = file
         self.raises = raises
+        self.connect_raises = connect_raises
         self.sent: list[str] = []
         self.params: dict = {}
         self.connected = False
 
     def connect(self) -> bool:
+        if self.connect_raises is not None:
+            raise self.connect_raises
         self.connected = True
         return True
 
@@ -266,6 +275,25 @@ def test_loaded_class_unwraps_execute_codes_envelope(monkeypatch):
 
     assert loaded == {"file": "C:/x/command_handler.py", "methods": ["extract"]}
     assert connection.sent == ["execute_code"]
+
+
+def test_a_token_refusal_is_reported_rather_than_raised(monkeypatch, capsys):
+    """A socket that answers and refuses the token is not "not connected" (#253)."""
+    module = _script()
+    refusal = module.FusionError(
+        "The Fusion add-in requires a socket token",
+        error_kind="UNAUTHORIZED",
+        hints=["run --init-token"],
+    )
+    # ``_patched`` loads the script again, so the module it returns is the patched one.
+    module = _patched(monkeypatch, FakeConnection([], connect_raises=refusal))
+
+    assert module.main([]) == 1
+
+    captured = capsys.readouterr()
+    assert "UNAUTHORIZED" in captured.err
+    assert "run --init-token" in captured.err
+    assert "not connected" not in captured.err
 
 
 def test_main_exits_1_when_the_running_class_lags_the_file(monkeypatch, capsys):

@@ -19,7 +19,7 @@ import mcp.types as types
 from mcp.server.lowlevel import Server
 from pydantic import AnyUrl
 
-from . import addon_install, reporting
+from . import _token, addon_install, reporting
 from . import hints as _hints
 from .connection import (
     _DEFAULT_HOST,
@@ -693,11 +693,26 @@ def build_server(mode: str, host: str, port: int) -> Server:
     default=None,
     help="Override the AddIns directory.",
 )
+@click.option(
+    "--init-token",
+    is_flag=True,
+    help=(
+        "Create the add-in socket token (mode 0600) and exit. Required for any bind "
+        "other than loopback; both ends read the same file."
+    ),
+)
+@click.option(
+    "--force",
+    is_flag=True,
+    help="With --init-token: replace an existing token file.",
+)
 @click.pass_context
 def main(
     ctx: click.Context,
     install_addon: bool,
     addin_dir: Path | None,
+    init_token: bool,
+    force: bool,
     mode: str,
     host: str,
     port: int,
@@ -710,10 +725,21 @@ def main(
             "--addin-dir is only used by --install-addon: drop it to start the server, "
             "or pass --install-addon to copy the add-in into that folder"
         )
+    if force and not init_token:
+        raise click.UsageError(
+            "--force is only used by --init-token: drop it to start the server, or "
+            "pass --init-token to replace the token file"
+        )
     # `ctx.exit`, not `return`: a standalone command's return value is not its exit
-    # status, and the install's answer is the exit status the shell reads.
+    # status, and each answer below is the exit status the shell reads.  The token
+    # writer's own status is 0 written, 1 refused - so `--force` is the only way to
+    # rotate a secret by accident, and it is spelled out.
     if install_addon:
         ctx.exit(addon_install.install_addon(addin_dir=addin_dir))
+    if init_token:
+        status, message = _token.write_token(force=force)
+        click.echo(message)
+        ctx.exit(status)
     app = build_server(mode, host, port)
 
     # ── run ──────────────────────────────────────────────────────────

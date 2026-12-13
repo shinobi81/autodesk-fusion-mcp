@@ -6,9 +6,12 @@ A TCP socket server (daemon thread) accepts JSON commands and dispatches
 them through an EventBridge.
 
 Host/port override via env vars FUSION_MCP_HOST and FUSION_MCP_PORT.
-Set FUSION_MCP_HOST=0.0.0.0 to expose the add-in on all interfaces
-for cross-machine setups (MCP server on a different host). Only do
-this on a trusted LAN — the socket has no authentication.
+Set FUSION_MCP_HOST=0.0.0.0 to expose the add-in on all interfaces for
+cross-machine setups (MCP server on a different host).  Any host other than
+loopback requires a socket token: the add-in refuses to start without one, and
+every connection must present it before a command is dispatched (#253).  Create
+it with `autodesk-fusion-mcp --init-token`; the file is
+`~/.autodesk-fusion-mcp-token` unless FUSION_MCP_TOKEN_FILE says otherwise.
 """
 
 import os
@@ -32,6 +35,7 @@ def run(context) -> None:
         # handlers - both moved out of module scope so the add-in can be imported
         # outside Fusion (by the test suite).
         from .server import LOG_PATH, configure, fusion_api, get_logger
+        from .server import token as _token
         from .server.command_handler import CommandHandler
         from .server.event_bridge import EventBridge
         from .server.socket_server import AutodeskFusionMCPServer
@@ -60,9 +64,24 @@ def run(context) -> None:
             )
             port = 9876
 
+        # Read once, here.  ``bind_token`` judges the host and the environment before a
+        # socket exists, so a misconfigured start holds no port and builds no server -
+        # and a loopback bind with no token configured answers (None, None), which is
+        # every existing single-machine install, unchanged.
+        socket_token, refusal = _token.bind_token(host)
+        if refusal is not None:
+            _log.error("%s", refusal)
+            for hint in refusal.hints:
+                _log.error("  %s", hint)
+            if _ui:
+                _ui.messageBox(f"AutodeskFusionMCP failed to start:\n\n{refusal}")
+            return
+
         _handler = CommandHandler()
         _bridge = EventBridge(_app, _handler)
-        _server = AutodeskFusionMCPServer(_bridge, host=host, port=port)
+        _server = AutodeskFusionMCPServer(
+            _bridge, host=host, port=port, token=socket_token
+        )
         _server.start()
 
         _log.info(
@@ -71,12 +90,10 @@ def run(context) -> None:
             port,
             LOG_PATH,
         )
-        if host not in ("localhost", "127.0.0.1"):
-            _log.warning(
-                "Listening on non-loopback host %s — "
-                "ensure this is a trusted LAN (no auth).",
-                host,
-            )
+        if socket_token is not None:
+            _log.info("Socket token required on every connection")
+        else:
+            _log.info("Loopback bind - no socket token required")
 
     except Exception:
         msg = traceback.format_exc()

@@ -43,11 +43,19 @@ class FakeConnection:
     """What the script needs from a connection, with the reply chosen per test."""
 
     def __init__(
-        self, *, reply=None, raises=None, connects=True, record=None, **kwargs
+        self,
+        *,
+        reply=None,
+        raises=None,
+        connects=True,
+        connect_raises=None,
+        record=None,
+        **kwargs,
     ):
         self.reply = GOOD if reply is None else reply
         self.raises = raises
         self.connects = connects
+        self.connect_raises = connect_raises
         self.kwargs = kwargs
         # The script's "nothing listening" message names them.
         self.host = kwargs.get("host", "127.0.0.1")
@@ -57,6 +65,10 @@ class FakeConnection:
             record.append(kwargs)
 
     def connect(self) -> bool:
+        # A token refusal is raised out of connect (#253), not answered as False: the
+        # socket is up and the credential is what failed, which is a third report.
+        if self.connect_raises is not None:
+            raise self.connect_raises
         return self.connects
 
     def health(self, timeout: float):
@@ -123,6 +135,24 @@ def test_a_missing_command_says_to_reload(connection_factory, capsys):
     assert "did not answer" not in err, (
         "UNKNOWN_COMMAND was answered by the main thread; a wedge hint here is false"
     )
+
+
+def test_a_token_refusal_is_exit_one_with_its_hints(connection_factory, capsys):
+    """A refusal is not "nothing listening": the socket answered, the token did not."""
+    refusal = FusionError(
+        "The Fusion add-in requires a socket token",
+        error_kind="UNAUTHORIZED",
+        hints=["run --init-token", "both ends read the file"],
+    )
+    connection_factory(connect_raises=refusal)
+
+    assert CHECK.main([]) == 1
+
+    captured = capsys.readouterr()
+    assert "UNAUTHORIZED" in captured.err
+    assert "run --init-token" in captured.err
+    assert "both ends read the file" in captured.err
+    assert "no add-in listening" not in captured.err
 
 
 def test_nothing_listening_is_exit_two(connection_factory):

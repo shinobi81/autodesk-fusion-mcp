@@ -24,11 +24,12 @@ per-item `threading.Event` until the main thread completes it. Details:
 ```bash
 uv sync --locked               # install deps into .venv; refuses a stale lock
 uv run python scripts/check_fusion_api.py  # every adsk name under addon/server,
-                               # checked against the running Fusion. Exit 1 for four
+                               # checked against the running Fusion. Exit 1 for five
                                # reasons: a name Fusion does not have, no connection,
-                               # an audit that could not run (the usual cause: no
-                               # document open), or a report it could not read - that
-                               # last one prints nothing at all
+                               # the socket refusing its token, an audit that could
+                               # not run (the usual cause: no document open), or a
+                               # report it could not read - that last one prints
+                               # nothing at all
 uv run pytest -q               # suite runs without Fusion
 uv run pytest -q --no-cov tests/test_tools.py   # subset: the coverage floor
                                                 # applies to the whole suite
@@ -106,6 +107,17 @@ documented exception: a tool with its own client-side bound (`health`) needs a m
   candidate, never answered for whichever came first.
 - **All lengths are centimetres** — Fusion's internal unit. Not millimetres.
 - Wire format is newline-delimited JSON over TCP; `ping` never touches the Fusion API.
+- **A bind other than loopback requires the socket token**; a loopback address
+  (`127.0.0.0/8`, `::1`) or `localhost` requires none unless a token is configured, in
+  which case both ends must present it. One secret, both ends:
+  `autodesk-fusion-mcp --init-token` writes 64 hex characters to
+  `~/.autodesk-fusion-mcp-token` (mode `0o600`) with `FUSION_MCP_TOKEN_FILE` overriding
+  the path and `FUSION_MCP_TOKEN` the value. The
+  add-in refuses to start on any other host without one, the first frame of every
+  connection must be `{"type": "auth", "token": ...}` (compared with
+  `hmac.compare_digest`), and anything else is one `UNAUTHORIZED` envelope followed by a
+  close. The filename, the two variables, the comparison and both refusals live once, in
+  `addon/server/token.py`, which `src/autodesk_fusion_mcp/_token.py` imports by path.
 - Errors are data (`ok: false`, `error_kind`, `hints`), never raised across the wire. A
   new failure mode gets a rule in `addon/server/hints.py` — the canonical table, which
   `src/autodesk_fusion_mcp/hints.py` imports by path rather than copying.
@@ -242,12 +254,12 @@ exception: `ok: false`, `error_kind`, `error_message`, `hints`, `traceback`.
 `AXIS_OUT_OF_PLANE`,
 `INVALID_INPUT`, `NO_ACTIVE_DESIGN`, `DESIGN_TYPE_MISMATCH`, `NOT_ENTITLED`, `TIMEOUT`,
 `UNKNOWN_COMMAND`, `NAME_NOT_FOUND`, `GEOMETRY_UNSUPPORTED`, `FUSION_REFUSED`,
-`WORKSPACE_UNAVAILABLE`, `SCRIPT_ERROR`, `INTERNAL_ERROR`, `UNKNOWN`. `NOT_ENTITLED` is
-Fusion refusing the API for this account (seen on `auto_constrain`: "not available since
-user is restricted") — not a parameter problem, so use an approach that does not need that
-API.
+`WORKSPACE_UNAVAILABLE`, `SCRIPT_ERROR`, `INTERNAL_ERROR`, `UNAUTHORIZED`, `UNKNOWN`.
+`NOT_ENTITLED` is Fusion refusing the API for this account (seen on `auto_constrain`:
+"not available since user is restricted") — not a parameter problem, so use an approach
+that does not need that API.
 
-Seven of these say what the caller's next move is:
+Eight of these say what the caller's next move is:
 
 - `NAME_NOT_FOUND` — enumerate the design (`get_scene_info`, `list_components`), then retry
   by name; for a CAM name, `cam_list_setups` then `cam_list_operations`, since no scene
@@ -264,6 +276,9 @@ Seven of these say what the caller's next move is:
   library, the Data Panel), once.
 - `SCRIPT_ERROR` — fix the script `execute_code` was handed.
 - `INTERNAL_ERROR` — a bug in the add-in; report it.
+- `UNAUTHORIZED` — the socket requires the token and this connection did not present it:
+  run `autodesk-fusion-mcp --init-token` (once), then restart the add-in. Nothing was
+  dispatched, so no design state changed.
 
 Six measured behaviours, worth reading instead of guessing:
 

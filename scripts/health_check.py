@@ -120,7 +120,17 @@ def main(argv: list[str] | None = None) -> int:
             if value is not None
         }
     )
-    if not connection.connect():
+    try:
+        connected = connection.connect()
+    except FusionError as refused:
+        # The add-in answered and refused (#253): the socket is up and the token is
+        # not, which is a different report from "nothing is listening" and carries the
+        # sentence and the hints that fix it.
+        print(f"{refused.error_kind}: {refused}", file=sys.stderr)
+        for hint in refused.hints:
+            print(f"  {hint}", file=sys.stderr)
+        return 1
+    if not connected:
         print(
             f"no add-in listening on {connection.host}:{connection.port}",
             file=sys.stderr,

@@ -2153,3 +2153,28 @@ def test_a_non_string_strategy_is_refused_rather_than_raising():
     assert refused is not None
     assert refused.error_kind == "INVALID_INPUT"
     assert "must be a string" in str(refused)
+
+
+def test_the_socket_refusal_is_the_one_sentence_that_owns_it():
+    """The token refusal, compared the way every row here compares two answers (#253).
+
+    Mock mode cannot answer this one, and the reason is structural rather than an
+    omission: ``--mode mock`` never opens a socket, so it has no connection to refuse.
+    The transport is the one place the add-in is not mirrored by a mock.
+
+    What *is* answerable - and what this pins - is that the wire envelope is built from
+    ``token.token_refusal()`` rather than from a second literal at the socket.  A copy
+    would drift the moment the flag or the file path changed, and this row is what turns
+    that into a red test instead of a refusal that names a file nobody has.
+    """
+    from addon.server import token as addon_token
+    from addon.server.socket_server import AutodeskFusionMCPServer
+
+    envelope = AutodeskFusionMCPServer._refusal_envelope()
+    refusal = addon_token.token_refusal()
+
+    assert envelope["status"] == "error"
+    assert envelope["error_kind"] == refusal.error_kind
+    assert envelope["error_kind"] in addon_hints._KNOWN_KINDS
+    assert envelope["message"] == str(refusal)
+    assert envelope["hints"] == list(refusal.hints)

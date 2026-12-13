@@ -31,6 +31,12 @@ explains most of the system's design:
   the item is cancelled and the client gets a structured `TIMEOUT`.
 - **mutations are never retried** — the client cannot know whether the cancelled item
   ran.
+- **a non-loopback bind requires a token** — the socket is the one entry point to those
+  tools, so a machine that binds past loopback has to prove it holds a secret. The first
+  frame on every connection is `{"type": "auth", "token": ...}`, answered by the socket
+  thread and never queued; anything else gets one `UNAUTHORIZED` envelope and a close.
+  A loopback address or `localhost` requires none, which is what keeps every existing
+  single-machine install unchanged; a token that exists is required there too.
 
 ## Where the pieces live
 
@@ -42,9 +48,11 @@ explains most of the system's design:
 | `src/autodesk_fusion_mcp/hints.py` | error-kind table, imported from the add-in's file by `_canonical.py` |
 | `src/autodesk_fusion_mcp/_mutation_commands.py` | mutation set, the no-op exemptions and their judgement (imported the same way) |
 | `src/autodesk_fusion_mcp/_rules.py` | validation the add-in and mock mode share: refusals, and the sketch-plane `z` note (imported the same way) |
+| `src/autodesk_fusion_mcp/_token.py` | the socket token: filename, environment variables, comparison and refusals (imported the same way) |
 | `src/autodesk_fusion_mcp/mock.py` | `--mode mock` responses, so the envelope is testable without Fusion |
-| `src/autodesk_fusion_mcp/_canonical.py` | finds the add-in's `server/` directory and imports the three tables above through a private namespace package |
-| `addon/server/socket_server.py` | listener, per-client threads, framing, malformed-input handling |
+| `src/autodesk_fusion_mcp/_canonical.py` | finds the add-in's `server/` directory and imports the four tables above through a private namespace package |
+| `addon/server/socket_server.py` | listener, per-client threads, framing, malformed-input handling, the token handshake |
+| `addon/server/token.py` | the socket token: filename, env names, constant-time comparison and both refusals (imported the same way) |
 | `addon/server/event_bridge.py` | CustomEvent bridge and the work queue |
 | `addon/server/command_handler.py` | the composed `CommandHandler`: `HandlerBase` plus one class per domain, declaring no command itself |
 | `addon/server/handler_base.py` | dispatch (`__init__`, `execute_command`), the attribute tables, and every helper two domains call |
@@ -54,9 +62,12 @@ explains most of the system's design:
 `addon/` and `src/` are separate installables: the add-in is copied into Fusion's AddIns
 directory and cannot import from the package, so `src/autodesk_fusion_mcp/_canonical.py`
 finds
-the add-in's `server/` directory and imports the three tables through it — beside the
+the add-in's `server/` directory and imports the four tables through it — beside the
 package inside a wheel, beside `src/` in a checkout. They are one object, not a copy,
 and `tests/test_shared_tables.py` fails if the two ever become two objects.
+`token.py` is the fourth file imported that way: the client and the add-in must agree on
+the filename, the two environment variables and the comparison, and only one copy can
+guarantee that.
 
 ## The error envelope
 
