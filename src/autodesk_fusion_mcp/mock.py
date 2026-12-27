@@ -24,6 +24,7 @@ from ._rules import (
     CAM_NO_TOOL_WARNING,
     CAM_STOCK_MODES,
     DEFAULT_PROGRAM_NUMBER,
+    FACE_SELECTIONS,
     as_built_geometry_refusal,
     body_name_refusal,
     cam_geometry_refusal,
@@ -514,6 +515,9 @@ def _face_selector_error(p: dict) -> dict | None:
     path; the range check needs the live body.  As with ``_edge_selector_error`` the
     combination fires inside the handler after a body lookup for most tools, so mock
     has no bodies to look up and a bad body plus a bad selector reports the selector.
+    The unknown-selection check in ``draft_faces``/``offset_faces`` fires after the
+    body lookup too, so a bad body plus an unknown selection answers BODY_NOT_FOUND
+    live and INVALID_INPUT here.
     """
     refusal = face_selector_refusal(p)
     return None if refusal is None else _refusal_error(refusal)
@@ -559,7 +563,6 @@ def _chamfer(p: dict) -> dict:
 
 
 _SHELL_SELECTIONS = ("top", "bottom")
-_FACE_SELECTIONS = ("all", "top", "bottom", "vertical")
 
 
 def _shell(p: dict) -> dict:
@@ -1440,13 +1443,14 @@ def _draft_faces(p: dict) -> dict:
         selection = p.get("face_selection")
         if selection is None:
             selection = "vertical"
-        if selection not in _FACE_SELECTIONS:
+        if selection not in FACE_SELECTIONS:
             return _mock_error(
                 f"Unknown face_selection '{selection}' — use all/top/bottom/vertical"
             )
     return {
         "body_name": p.get("body_name", "Body1"),
         "angle": p.get("angle", 5),
+        # A coarse selection has no body to count; 4 is the placeholder, as before.
         "face_count": (
             len(dict.fromkeys(face_indices)) if face_indices is not None else 4
         ),
@@ -1497,7 +1501,7 @@ def _offset_faces(p: dict) -> dict:
         selection = p.get("face_selection")
         if selection is None:
             selection = "top"
-        if selection not in _FACE_SELECTIONS:
+        if selection not in FACE_SELECTIONS:
             return _mock_error(
                 f"Unknown face_selection '{selection}' — use all/top/bottom/vertical"
             )

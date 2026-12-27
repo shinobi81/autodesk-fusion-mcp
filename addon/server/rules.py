@@ -38,6 +38,12 @@ from . import hints as _hints
 #: set: a fifth selector is one edit here plus the branch that handles it.
 EDGE_SELECTIONS = ("all", "top", "bottom", "vertical")
 
+#: The four face selectors ``_select_faces`` accepts for ``draft_faces`` and
+#: ``offset_faces``; ``shell`` takes top/bottom only.  ``tools.py`` advertises this
+#: tuple as the schema enum for both tools, and ``test_schema_gate`` pins them to it,
+#: so the gate and the refusal message name one set.
+FACE_SELECTIONS = ("all", "top", "bottom", "vertical")
+
 #: The formats ``export`` dispatches to, in the order ``tools.py`` advertises them.
 #: ``stp`` is STEP's other extension; ``test_schema_gate`` pins the schema enum to this
 #: tuple, so the gate and the validator refuse one set, not two.

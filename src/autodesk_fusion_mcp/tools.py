@@ -16,6 +16,7 @@ from ._rules import (
     CAM_STOCK_MODES,
     CAM_STRATEGIES,
     EDGE_SELECTIONS,
+    FACE_SELECTIONS,
     JOINT_KEY_POINTS,
     JOINT_QUADRANTS,
     JOINT_TYPES,
@@ -1625,7 +1626,7 @@ TOOLS: list[dict] = [
         },
         face_selection={
             "type": "string",
-            "enum": ["all", "top", "bottom", "vertical"],
+            "enum": list(FACE_SELECTIONS),
             "default": "vertical",
             "description": "Which faces to draft",
         },
@@ -1709,7 +1710,7 @@ TOOLS: list[dict] = [
         },
         face_selection={
             "type": "string",
-            "enum": ["all", "top", "bottom"],
+            "enum": list(FACE_SELECTIONS),
             "default": "top",
             "description": "Which faces to offset",
         },
