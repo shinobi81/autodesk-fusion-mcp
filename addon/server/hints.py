@@ -235,14 +235,39 @@ _RULES: list[tuple[str, str, list[str]]] = [
         ],
     ),
     (
-        # Point selection can fail three ways, and every one of them names the
-        # measurement the caller needs to fix it rather than "no edges matched".
-        r"no edge within .* cm of|equally close to edges|has no edges, so no point"
-        r"|edge point needs three coordinates",
+        # A point on a body with no edges cannot select one, and the point is
+        # usable: the *body* lacks the geometry.  The raise site types the same
+        # sentence GEOMETRY_UNSUPPORTED, so the table must agree when it is met as
+        # an untyped message.  Split out of the point rule below so the point's own
+        # mistakes stay INVALID_INPUT.
+        r"has no edges, so no point",
+        "GEOMETRY_UNSUPPORTED",
+        [
+            "That body has no edges a point can select; nothing was written.",
+            "Choose a body that has edges, or check it with list_edges.",
+        ],
+    ),
+    (
+        # A point that misses every edge, or sits equally close to two, is an
+        # argument mistake; it names the measurement the caller needs to fix it
+        # rather than "no edges matched".  The malformed point has its own shape
+        # rule below.
+        r"no edge within .* cm of|equally close to edges",
         "INVALID_INPUT",
         [
             "No single edge matched that point; nothing was written.",
             "Call list_edges and select by edge_indices, or raise edge_tolerance.",
+        ],
+    ),
+    (
+        # A malformed point is a shape mistake, not a failed match: no edge was
+        # ever compared to it.  Its own rule keeps the match-failure hints from
+        # telling the caller to raise edge_tolerance for a malformed point.
+        r"edge point needs three coordinates",
+        "INVALID_INPUT",
+        [
+            "Each edge point is [x, y, z] in centimetres; nothing was written.",
+            "Pass edge_points as a list of [x, y, z] triples, or use edge_indices.",
         ],
     ),
     (
@@ -312,11 +337,15 @@ _RULES: list[tuple[str, str, list[str]]] = [
         # given - measured on a revolved cone, whose apex produces degenerate
         # edges (isDegenerate true, no geometry). It classified UNKNOWN with no
         # hints, so the caller learned nothing about why nothing was rounded.
+        # GEOMETRY_UNSUPPORTED, the kind its twin "has no edges that can be
+        # rounded" rule answers: the edges given cannot take the fillet.  The
+        # cause may be a degenerate edge (pick another edge) or an edge shorter
+        # than the radius (use a smaller radius); the hints name both moves.
         r"fillet_no_edge_found|no fillet edge found",
-        "INVALID_INPUT",
+        "GEOMETRY_UNSUPPORTED",
         [
             "Fusion found no edge it can round among those given; nothing was written.",
-            "Check list_edges for is_degenerate.",
+            "Check list_edges for is_degenerate and pick another edge.",
             "Use a smaller radius: an edge shorter than the radius cannot take it.",
         ],
     ),
@@ -564,9 +593,10 @@ _RULES: list[tuple[str, str, list[str]]] = [
         # caller as `axis_world: [0, 0, 0]` and picked an arbitrary JointDirections
         # member. Anchored on "geometry's ... axis is zero-length" so it does NOT
         # capture the revolve message ("revolve axis direction is zero-length"),
-        # which is a caller error with its own generic hints.
+        # which is a caller error with its own generic hints.  A degenerate face
+        # frame wants a different face, so the kind is GEOMETRY_UNSUPPORTED.
         r"geometry's .* axis is zero-length",
-        "INVALID_INPUT",
+        "GEOMETRY_UNSUPPORTED",
         [
             "The face reports no usable axis, so no direction can be resolved.",
             "Build the joint from a different face: the geometry is the problem.",

@@ -512,16 +512,22 @@ def test_a_fillet_with_nothing_to_round_is_classified():
     """Fusion's own refusal, measured on a revolved cone's degenerate edges.
 
     It used to classify as UNKNOWN with no hints, so a caller learned nothing
-    about why nothing was rounded.
+    about why nothing was rounded. The kind is GEOMETRY_UNSUPPORTED, the twin
+    ``has no edges that can be rounded`` rule's kind: nothing among the edges
+    given can be rounded, so another edge is the fix.
     """
     message = (
         "3 : Fillet2 / Compute Failed // FILLET_NO_EDGE_FOUND - No fillet edge found."
     )
 
-    kind, hints = classify(message)
-
-    assert kind == "INVALID_INPUT"
-    assert any("is_degenerate" in hint for hint in hints), hints
+    assert classify(message) == (
+        "GEOMETRY_UNSUPPORTED",
+        [
+            "Fusion found no edge it can round among those given; nothing was written.",
+            "Check list_edges for is_degenerate and pick another edge.",
+            "Use a smaller radius: an edge shorter than the radius cannot take it.",
+        ],
+    )
 
 
 class TestFusionRefusals:

@@ -376,9 +376,16 @@ def test_a_zero_length_axis_is_refused_instead_of_reported(joint):
     with pytest.raises(RuntimeError) as raised:
         joint(axis="y", frame=degenerate)
 
-    kind, hints = classify(raised.value)
-    assert kind == "INVALID_INPUT"
-    assert hints
+    # A degenerate face frame wants another face, so the taxonomy's kind is
+    # GEOMETRY_UNSUPPORTED rather than INVALID_INPUT.
+    assert classify(raised.value) == (
+        "GEOMETRY_UNSUPPORTED",
+        [
+            "The face reports no usable axis, so no direction can be resolved.",
+            "Build the joint from a different face: the geometry is the problem.",
+            "Use list_faces to find another face whose surface_type is Cylinder.",
+        ],
+    )
     assert "zero-length" in str(raised.value)
 
 
@@ -399,7 +406,14 @@ def test_a_frame_with_no_axes_at_all_is_refused(joint):
         joint(axis="z", frame=empty)
 
     assert "zero-length" in str(raised.value)
-    assert classify(raised.value)[0] == "INVALID_INPUT"
+    assert classify(raised.value) == (
+        "GEOMETRY_UNSUPPORTED",
+        [
+            "The face reports no usable axis, so no direction can be resolved.",
+            "Build the joint from a different face: the geometry is the problem.",
+            "Use list_faces to find another face whose surface_type is Cylinder.",
+        ],
+    )
 
 
 def test_a_rigid_joint_does_not_need_a_usable_frame(bound_handler):

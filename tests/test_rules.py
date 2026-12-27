@@ -484,6 +484,20 @@ def test_the_point_shape_refusal_names_the_count_it_found():
         "INVALID_INPUT",
         "Each edge point needs three coordinates, got 3",
     )
+    # The table answer too, so the malformed point cannot lose its own shape rule
+    # without a failure; classify(short) (what the add-in's refusal path calls) and
+    # mock mode carry the same full list.
+    expected_hints = [
+        "Each edge point is [x, y, z] in centimetres; nothing was written.",
+        "Pass edge_points as a list of [x, y, z] triples, or use edge_indices.",
+    ]
+    assert addon_hints.classify(short) == ("INVALID_INPUT", expected_hints)
+    # The bare-string path proves the table's kind, which classify(short) takes
+    # from the Refusal without consulting the rules.
+    assert addon_hints.classify(str(short)) == ("INVALID_INPUT", expected_hints)
+    refused = mock.mock_command("fillet", {"radius": 0.1, "edge_points": [[0, 0]]})
+    assert refused["error_kind"] == "INVALID_INPUT"
+    assert refused["hints"] == expected_hints
 
 
 @pytest.mark.parametrize(
