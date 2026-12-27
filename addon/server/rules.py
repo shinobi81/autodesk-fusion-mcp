@@ -338,14 +338,14 @@ MOCK_DIVERGENCES: dict[str, str] = {
         "answers ok for an axis leaving the sketch plane where the add-in "
         "refuses AXIS_OUT_OF_PLANE"
     ),
-    "no_op_warning_never_fires": (
+    "no_op_warning_shape": (
         "the synthetic deltas mock attaches to ordinary mutations always report a "
         "body added, so the add-in's 'nothing changed in the snapshot' warning "
         "never fires for them even when the real call moved nothing measurable; "
         "execute_code is the reverse case: mock answers its own unchanged scene's "
-        "deltas and raises the warning for any script that may write, where the "
-        "add-in raises it only when the snapshot really did not move (a read-only "
-        "script gets neither on either side)"
+        "deltas and raises the warning for any script that may write and parses, "
+        "where the add-in raises it only when the snapshot really did not move (a "
+        "read-only script gets neither on either side)"
     ),
 }
 
@@ -1492,9 +1492,11 @@ def revolve_axis_refusal(params: Mapping[str, Any]) -> _hints.Refusal | None:
     handler's own defaults. Each value must be a number in Fusion's range and
     finite - a numeric string, an int too large for ``float()`` (``10**400`` is a
     valid JSON number) or NaN/Infinity would otherwise reach the handler's
-    arithmetic as an untyped error and mock mode as a crash or a NaN reply. A zero
-    direction has no axis to revolve about; the handler refuses it before it builds
-    the construction line, and mock mode answers the same sentence rather than
+    arithmetic as an untyped error and mock mode as a crash or a NaN reply. A
+    direction whose length overflows (two components near DBL_MAX) is refused
+    with its own sentence and a hint to scale it down. A zero direction has no
+    axis to revolve about; the handler refuses it before it builds the
+    construction line, and mock mode answers the same sentence rather than
     inventing a fallback axis.
     """
     values: dict[str, float] = {}
@@ -1531,11 +1533,16 @@ def revolve_axis_refusal(params: Mapping[str, Any]) -> _hints.Refusal | None:
         values["axis_direction_z"],
     )
     # Two components near DBL_MAX overflow hypot to inf, which would normalise to a
-    # zero unit vector; that is outside any length Fusion can store.
+    # zero unit vector; the components themselves are storable, their length is not.
     if not math.isfinite(math.hypot(*direction)):
         return _hints.Refusal(
             "INVALID_INPUT",
-            "Invalid input: axis_direction_x/y/z is outside the range Fusion can store",
+            "Invalid input: axis_direction_x/y/z length overflows — scale the "
+            "direction down",
+            hints=(
+                "Scale axis_direction_x/y/z down: only the direction matters, not "
+                "the magnitude.",
+            ),
         )
     if any(direction):
         return None

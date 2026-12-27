@@ -458,9 +458,13 @@ def test_two_near_dbl_max_axis_components_are_refused(bound_handler):
 
     assert refused["ok"] is False
     assert refused["error_kind"] == raised.value.error_kind == "INVALID_INPUT"
-    assert "outside the range Fusion can store" in refused["error_message"]
+    assert "length overflows" in refused["error_message"]
     assert refused["error_message"] == str(raised.value)
     assert refused["hints"] == addon_hints.classify(raised.value)[1]
+    assert refused["hints"] == [
+        "Scale axis_direction_x/y/z down: only the direction matters, not the "
+        "magnitude."
+    ]
 
 
 def test_a_zero_axis_is_judged_before_the_sketch_lookup(bound_handler):
@@ -1859,7 +1863,7 @@ _DIVERGENCES = {
     "import_path_not_checked",
     "mock_object_info_shape",
     "no_design_model",
-    "no_op_warning_never_fires",
+    "no_op_warning_shape",
     "operation_not_judged",
     "parameters_failed",
     "revolve_axis_snap",
