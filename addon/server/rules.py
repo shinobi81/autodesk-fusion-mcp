@@ -331,10 +331,10 @@ MOCK_DIVERGENCES: dict[str, str] = {
         "ok for a stale index"
     ),
     "revolve_axis_snap": (
-        "mock's revolve answers the on-plane axis report only: the add-in adds "
-        "axis_snapped_to_sketch_plane and note when the requested origin is off "
-        "the profile's sketch plane, which depends on the sketch's frame - mock "
-        "has no sketch model to snap against"
+        "mock echoes the requested axis; the add-in snaps it to the profile's "
+        "sketch plane and adds axis_snapped_to_sketch_plane and note when the "
+        "requested origin is off that plane, which depends on the sketch's frame - "
+        "mock has no sketch model to snap against"
     ),
 }
 
@@ -1482,12 +1482,19 @@ def revolve_axis_refusal(params: Mapping[str, Any]) -> _hints.Refusal | None:
     builds the construction line, and mock mode answers the same sentence rather
     than inventing a fallback axis.
     """
-    direction = (
+    raw = (
         params.get("axis_direction_x", 1),
         params.get("axis_direction_y", 0),
         params.get("axis_direction_z", 0),
     )
-    if any(component for component in direction):
+    try:
+        direction = tuple(float(component) for component in raw)
+    except (TypeError, ValueError):
+        return _hints.Refusal(
+            "INVALID_INPUT",
+            f"Invalid input: axis_direction_x/y/z must be numbers, got {list(raw)!r}",
+        )
+    if any(direction):
         return None
     return _hints.Refusal(
         "INVALID_INPUT",

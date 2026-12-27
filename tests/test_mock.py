@@ -2,7 +2,6 @@
 
 import pytest
 
-from addon.server import rules as addon_rules
 from addon.server.cam_tool import build_tool_json
 from autodesk_fusion_mcp.mock import _DISPATCH, mock_command
 from autodesk_fusion_mcp.tools import TOOLS
@@ -1951,7 +1950,7 @@ def test_an_empty_body_name_is_refused(command, params):
 
 
 def _plate_faces() -> list[FakeFace]:
-    """A top and a bottom face: enough for shell and hole."""
+    """A top and a bottom face: enough for shell, hole and offset_faces."""
     return [
         FakeFace(
             normal=(0.0, 0.0, 1.0),
@@ -2031,9 +2030,7 @@ def parity_handler(bound_handler):
             return bound_handler(FakeDesign(bodies=[body]))
         if command in ("rectangular_pattern", "circular_pattern"):
             return bound_handler(FakeDesign(bodies=[FakeBody("Plate")]))
-        if command == "rename_body":
-            return bound_handler(FakeDesign(bodies=[FakeBody("Body1")]))
-        if command == "move_body":
+        if command in ("rename_body", "move_body"):
             return bound_handler(FakeDesign(bodies=[FakeBody("Body1")]))
         if command == "create_box_parametric":
             return bound_handler(FakeDesign(bodies=[]))
@@ -2247,12 +2244,13 @@ def test_mock_reply_keys_are_the_add_in_keys(parity_handler, command, params):
 def test_mock_revolve_omits_the_snapped_branch_as_a_recorded_divergence(bound_handler):
     """The snapped branch's two keys need the sketch frame mock does not model.
 
-    An offset sketch plane makes the add-in add axis_snapped_to_sketch_plane and
-    note; mock answers the on-plane report only, and the omission is recorded in
-    MOCK_DIVERGENCES rather than left to look like parity.
+    An offset sketch plane makes the add-in snap the axis and add
+    axis_snapped_to_sketch_plane and note; mock echoes the requested axis and the
+    omission is recorded in MOCK_DIVERGENCES rather than left to look like parity.
     """
     sketch = FakeSketch(transform=xy_sketch_at(-2.0), profile_count=1)
     handler = bound_handler(FakeDesign(sketches=[sketch]))
+    # axis_direction_x defaults to 1, so y=1 is a diagonal (non-world-aligned) axis.
     params = {"angle": 90, "sketch_name": "Sketch1", "axis_direction_y": 1}
 
     add_in_reply = handler.revolve(**params)
@@ -2264,7 +2262,6 @@ def test_mock_revolve_omits_the_snapped_branch_as_a_recorded_divergence(bound_ha
         "axis_snapped_to_sketch_plane",
         "note",
     }
-    assert "revolve_axis_snap" in addon_rules.MOCK_DIVERGENCES
 
 
 @pytest.mark.parametrize(

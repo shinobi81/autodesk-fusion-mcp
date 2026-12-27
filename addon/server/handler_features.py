@@ -526,6 +526,17 @@ class FeatureCommands(_Contract):
         root = self._root()
         # The operation first: a mistyped one invalidates everything after it.
         feature_operation = self._operation_type(operation)
+        # The direction is second because it too is judged from the parameters
+        # alone: a bad direction and a missing sketch should report the direction,
+        # and mock mode has no sketch to look up.
+        if refusal := _rules.revolve_axis_refusal(
+            {
+                "axis_direction_x": axis_direction_x,
+                "axis_direction_y": axis_direction_y,
+                "axis_direction_z": axis_direction_z,
+            }
+        ):
+            raise refusal
         sketch = self._sketch(sketch_name)
         if sketch.profiles.count == 0:
             raise RuntimeError("No profiles in sketch")
@@ -593,15 +604,6 @@ class FeatureCommands(_Contract):
         left it unrotated on a yz/xz sketch.
         """
         dx, dy, dz = direction
-        refusal = _rules.revolve_axis_refusal(
-            {
-                "axis_direction_x": dx,
-                "axis_direction_y": dy,
-                "axis_direction_z": dz,
-            }
-        )
-        if refusal is not None:
-            raise refusal
         length = math.sqrt(dx * dx + dy * dy + dz * dz)
         # A 10 cm probe along the unit direction: long enough to be visible in
         # the sketch, and independent of the magnitude the caller passed.

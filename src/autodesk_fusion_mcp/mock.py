@@ -476,11 +476,13 @@ def _extrude(p: dict) -> dict:
 
 
 def _revolve(p: dict) -> dict:
+    # The direction is judged before the target body, as the handler judges it:
+    # both are parameter-only, and the direction is the earlier check there.
+    if refusal := revolve_axis_refusal(p):
+        return _refusal_error(refusal)
     refused = _target_body_error(p)
     if refused is not None:
         return refused
-    if refusal := revolve_axis_refusal(p):
-        return _refusal_error(refusal)
     origin = [
         float(p.get("axis_origin_x", 0)),
         float(p.get("axis_origin_y", 0)),
@@ -499,10 +501,10 @@ def _revolve(p: dict) -> dict:
         "angle": p.get("angle", 360),
         "operation": p.get("operation", "new_body"),
         "target_body": p.get("target_body"),
-        # The add-in's on-plane axis report: the requested axis in model space.
-        # The snapped branch's axis_snapped_to_sketch_plane and note are omitted -
-        # that depends on the sketch's frame, which mock has no model of
-        # (MOCK_DIVERGENCES["revolve_axis_snap"]).
+        # The requested axis in model space. The add-in also snaps it to the
+        # profile's sketch plane and adds axis_snapped_to_sketch_plane and note
+        # when the origin is off that plane; that depends on the sketch's frame,
+        # which mock has no model of (MOCK_DIVERGENCES["revolve_axis_snap"]).
         "axis_model_start": origin,
         "axis_model_end": [o + u * 10 for o, u in zip(origin, unit, strict=True)],
     }

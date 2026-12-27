@@ -403,14 +403,70 @@ def test_the_handler_and_the_mock_refuse_a_zero_revolve_axis_alike(bound_handler
     assert refused["hints"] == addon_hints.classify(raised.value)[1]
 
 
+@pytest.mark.parametrize("direction", ["0", None, [0], {"x": 0}])
+def test_a_non_number_revolve_axis_direction_is_refused(bound_handler, direction):
+    """A raw socket caller is not the schema: non-numbers are refused, not crashed."""
+    sketch = FakeSketch(name="Sketch1", profile_count=1)
+    handler = bound_handler(FakeDesign(sketches=[sketch]))
+    params = {
+        "angle": 90,
+        "sketch_name": "Sketch1",
+        "axis_direction_x": direction,
+        "axis_direction_y": 0,
+        "axis_direction_z": 0,
+    }
+
+    with pytest.raises(addon_hints.Refusal) as raised:
+        handler.revolve(**params)
+
+    refused = mock.mock_command("revolve", params)
+
+    assert refused["ok"] is False
+    assert refused["error_kind"] == raised.value.error_kind == "INVALID_INPUT"
+    assert refused["error_message"] == str(raised.value)
+    assert refused["hints"] == addon_hints.classify(raised.value)[1]
+
+
+def test_a_zero_axis_is_judged_before_the_sketch_lookup(bound_handler):
+    """A bad direction and a missing sketch reports the direction on both sides."""
+    handler = bound_handler(FakeDesign(bodies=[FakeBody("Body1")]))
+    params = {
+        "angle": 90,
+        "sketch_name": "NoSuchSketch",
+        "axis_direction_x": 0,
+        "axis_direction_y": 0,
+        "axis_direction_z": 0,
+    }
+
+    with pytest.raises(addon_hints.Refusal) as raised:
+        handler.revolve(**params)
+
+    refused = mock.mock_command("revolve", params)
+
+    assert "zero-length" in str(raised.value)
+    assert refused["error_kind"] == raised.value.error_kind
+    assert refused["error_message"] == str(raised.value)
+
+
 @pytest.mark.parametrize(
-    "direction",
-    [{}, {"axis_direction_x": 0, "axis_direction_y": 1}, {"axis_direction_z": 2}],
+    ("direction", "end"),
+    [
+        ({}, [10.0, 0.0, 0.0]),
+        (
+            {"axis_direction_x": 0, "axis_direction_y": 1},
+            [0.0, 10.0, 0.0],
+        ),
+        (
+            {"axis_direction_x": 0, "axis_direction_y": 0, "axis_direction_z": 2},
+            [0.0, 0.0, 10.0],
+        ),
+    ],
 )
-def test_a_usable_revolve_axis_direction_passes_the_shared_rule(direction):
+def test_a_usable_revolve_axis_direction_passes_the_shared_rule(direction, end):
     assert rules.revolve_axis_refusal(direction) is None
     answered = mock._revolve({"angle": 90, **direction})
     assert "error_kind" not in answered
+    assert answered["axis_model_end"] == end
 
 
 @pytest.mark.parametrize("direction", ["symmetric", "positive", "negative"])
