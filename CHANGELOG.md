@@ -7,6 +7,48 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 Versions before 0.3.0 use the shared date 2026-11-01, the day this project was tagged
 and published; they are the fork history.
 
+## [0.18.0] - 2026-12-27
+
+A **minor**: two tools are added (`import_step`, `move_component`), the
+`CONTRIBUTING.md` "a tool added" row; the face-selector additions and refusals in
+the same range would be patches on their own.
+
+### Added
+
+- **`import_step`**, a native STEP import (#270). `import_step(file_path,
+  component_name=None)` imports a `.step`/`.stp` file into the target component
+  (root by default) and returns the created `component` and `occurrence`, its
+  `bodies`, `body_count` and `bounding_box` in cm; the STEP's own units survive (a
+  20×10×5 mm box lands as 2×1×0.5 cm). It joins `MUTATION_COMMANDS`, so `body_count`,
+  `mass_g` and `bbox` move in `deltas`. A `.step`/`.stp` path passed to `import_mesh`
+  is refused with a hint naming `import_step`; a missing path is `INVALID_INPUT`, and
+  Fusion's `InternalValidationError : pResult` on a corrupt file is `FUSION_REFUSED`
+  with import-specific hints. Measured on Fusion `2707.1.23`.
+- **`move_component`**, rigid placement of a component occurrence (#271).
+  `move_component(component_name, x=0, y=0, z=0, rotation_axis="z",
+  rotation_angle=0)` rotates about the named world axis through the origin (degrees)
+  then translates (cm) every body the occurrence holds, nested occurrences
+  included, as one parametric Move feature (`Move1` in the timeline).
+  `component_name` takes an occurrence label or a unique component name; a name held
+  by two occurrences is refused listing every label. Measured on Fusion `2707.1.23`:
+  `Occurrence.transform2` and `Component.transformOccurrences` are reset to identity
+  by every design recompute and `MoveFeatures` refuses an `Occurrence`, which is why
+  the tool moves the bodies with a Move feature that persists across `computeAll`. It
+  joins `MUTATION_COMMANDS` and `NO_OP_EXEMPT`.
+- **`face_indices` on `shell` and `draft_faces`**, beside the existing
+  `face_selection`, taking indices from `list_faces` (#268). All four face tools
+  (`shell`, `draft_faces`, `offset_faces`, `split_face`) share one selector rule.
+
+### Fixed
+
+- **`offset_faces` no longer ignores `face_selection` when `face_indices` is given**:
+  the two selectors together are refused with one sentence, identical in mock mode
+  (#268).
+- **An empty `face_indices` list on `split_face` is refused**, and any out-of-range
+  index names the body, its face count, the valid range and `list_faces` instead of
+  Fusion's raw sentence; a non-whole or boolean index is refused from the parameters
+  alone (#268).
+
 ## [0.17.0] - 2026-12-13
 
 A **minor**, not the patch the `--version` fix alone would take: the token makes an
@@ -1644,6 +1686,7 @@ reporting a result it had only echoed back.
 - First tagged release: the MCP server, the Fusion add-in, 90+ tools, mock mode, and
   the structured error envelope (`ok`, `error_kind`, `hints`, `traceback`).
 
+[0.18.0]: https://github.com/shinobi81/autodesk-fusion-mcp/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/shinobi81/autodesk-fusion-mcp/compare/v0.16.1...v0.17.0
 [0.16.1]: https://github.com/shinobi81/autodesk-fusion-mcp/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/shinobi81/autodesk-fusion-mcp/compare/v0.15.0...v0.16.0
