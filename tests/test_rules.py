@@ -1946,11 +1946,13 @@ def test_the_handler_and_the_mock_refuse_a_bad_thickness_alike(
 ):
     """A thickness no feature can build is one sentence on both sides.
 
-    ``10**400`` is the issue #242 case: a valid JSON number whose ``float()`` raises
-    ``OverflowError``, which no hints rule matches, so real mode answered ``UNKNOWN``
-    while mock rehearsed ``ok: true``.  The body name does not exist on purpose - the
-    rule is judged before the lookup, so a handler that moved it below
-    ``_body_by_name`` would answer BODY_NOT_FOUND here instead of the rule's sentence.
+    ``10**400`` is the issue #242 case: a valid JSON number whose float conversion
+    raises ``OverflowError``, which no hints rule matches, so real mode answered
+    ``UNKNOWN`` while mock rehearsed ``ok: true``.  The body name does not exist on
+    purpose - the rule is judged before the lookup, so a handler that moved it below
+    the body lookup (``_body_or_index`` for ``shell``; ``_body_by_name`` for
+    ``thicken_surface``) would answer BODY_NOT_FOUND here instead of the rule's
+    sentence.
     """
     call = {"body_name": "NoSuchBody", "thickness": thickness}
     design = FakeDesign(bodies=[FakeBody("Body1")])

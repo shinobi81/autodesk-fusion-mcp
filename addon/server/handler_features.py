@@ -820,7 +820,7 @@ class FeatureCommands(_Contract):
         # caller's value, not the design's problem.  The rule is shared with
         # thicken_surface, so every value no feature can build answers one sentence on
         # both sides - including a 10**400 int, which the old type guard admitted and
-        # float() could not convert, classifying UNKNOWN while mock rehearsed success.
+        # whose float conversion raised OverflowError (UNKNOWN, mock said ok).
         # NaN and infinity are deliverable over the socket (json.loads accepts both),
         # and Fusion answers a wall of zero or less with "3 : Some input argument is
         # invalid." (measured on 2706).  The neighbouring "2 :

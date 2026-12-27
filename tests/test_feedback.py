@@ -538,7 +538,7 @@ class TestFusionRefusals:
     """Fusion's own opaque refusals must still reach the caller with advice.
 
     Both once arrived unclassified: the first is Fusion rejecting the
-    input's state, the second is a wall thickness a shell cannot honour. Neither
+    input's state, the second is a wall thickness a feature cannot honour. Neither
     matched a rule, so both arrived as ``UNKNOWN`` with no hints - the failure mode
     every rule in the table exists to stop.
     """
@@ -584,6 +584,10 @@ class TestFusionRefusals:
         assert hints, "an opaque Fusion refusal still needs a next step"
 
     def test_a_non_positive_thickness_is_advice_not_unknown(self):
+        """The table classifies the legacy sentence neutrally for both features.
+
+        The active path uses ``thickness_refusal``'s own hints.
+        """
         kind, hints = classify("thickness must be positive, got 0.0 cm")
 
         assert kind == "INVALID_INPUT"
