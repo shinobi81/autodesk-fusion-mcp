@@ -24,6 +24,7 @@ import click
 import pytest
 from mcp.client import Client
 
+from autodesk_fusion_mcp import reporting
 from autodesk_fusion_mcp import server as server_module
 from autodesk_fusion_mcp.connection import reset_connection
 from autodesk_fusion_mcp.tools import TOOLS
@@ -192,6 +193,19 @@ class TestToolWiring:
         result = drive("mock", check)
         assert result.is_error is True
         assert "no_such_tool" in result.content[0].text
+
+
+class TestHandshake:
+    def test_the_handshake_reports_the_package_version(self):
+        """v2 reports an empty version unless one is passed: the SDK's version is
+        not ours, so the server names its own."""
+
+        async def check(session):
+            return session.server_info
+
+        info = drive("mock", check)
+        assert info.name == "autodesk-fusion-mcp"
+        assert info.version == reporting.package_version()
 
 
 class TestResources:

@@ -712,7 +712,9 @@ def build_server(mode: str, host: str, port: int) -> Server:
         **_register_templates(),
         **_register_prompts(),
     }
-    return Server("autodesk-fusion-mcp", **handlers)
+    return Server(
+        "autodesk-fusion-mcp", version=reporting.package_version(), **handlers
+    )
 
 
 @click.command()
