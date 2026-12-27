@@ -418,6 +418,8 @@ def test_the_handler_and_the_mock_refuse_a_zero_revolve_axis_alike(bound_handler
         ("axis_origin_x", 10**400, "outside the range Fusion can store"),
         ("axis_direction_x", float("nan"), "must be finite"),
         ("axis_origin_y", float("inf"), "must be finite"),
+        ("axis_origin_z", None, "must be a number"),
+        ("axis_direction_z", 10**400, "outside the range Fusion can store"),
     ],
 )
 def test_a_bad_revolve_axis_value_is_refused_on_both_sides(
@@ -479,6 +481,39 @@ def test_a_usable_revolve_axis_direction_passes_the_shared_rule(direction, end):
     answered = mock._revolve({"angle": 90, **direction})
     assert "error_kind" not in answered
     assert answered["axis_model_end"] == end
+
+
+@pytest.mark.parametrize(
+    ("direction", "end"),
+    [
+        ({"axis_direction_x": 1e-200}, [10.0, 0.0, 0.0]),
+        (
+            {"axis_direction_x": 1e-200, "axis_direction_y": 1e-200},
+            [10 / 2**0.5, 10 / 2**0.5, 0.0],
+        ),
+        (
+            {"axis_direction_x": 10**200, "axis_direction_y": 10**200},
+            [10 / 2**0.5, 10 / 2**0.5, 0.0],
+        ),
+        (
+            {"axis_direction_x": 1e200, "axis_direction_y": 1e200},
+            [10 / 2**0.5, 10 / 2**0.5, 0.0],
+        ),
+    ],
+)
+def test_extreme_finite_axis_magnitudes_normalise_on_both_sides(
+    bound_handler, direction, end
+):
+    """A tiny or huge finite direction normalises, not underflows or crashes."""
+    sketch = FakeSketch(name="Sketch1", profile_count=1)
+    handler = bound_handler(FakeDesign(sketches=[sketch]))
+    params = {"angle": 90, "sketch_name": "Sketch1", **direction}
+
+    add_in_reply = handler.revolve(**params)
+    answered = mock.mock_command("revolve", params)
+
+    assert add_in_reply["axis_model_end"] == pytest.approx(end)
+    assert answered["axis_model_end"] == pytest.approx(end)
 
 
 @pytest.mark.parametrize("direction", ["symmetric", "positive", "negative"])

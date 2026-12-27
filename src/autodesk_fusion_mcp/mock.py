@@ -493,7 +493,9 @@ def _revolve(p: dict) -> dict:
         float(p.get("axis_direction_y", 0)),
         float(p.get("axis_direction_z", 0)),
     ]
-    length = math.sqrt(sum(component * component for component in direction))
+    # hypot scales before squaring, so extreme finite magnitudes (1e-200, 1e200)
+    # normalise without underflow, overflow or a zero division.
+    length = math.hypot(*direction)
     unit = [component / length for component in direction]
     return {
         "feature_name": "Revolve1",

@@ -526,9 +526,9 @@ class FeatureCommands(_Contract):
         root = self._root()
         # The operation first: a mistyped one invalidates everything after it.
         feature_operation = self._operation_type(operation)
-        # The direction is second because it too is judged from the parameters
-        # alone: a bad direction and a missing sketch should report the direction,
-        # and mock mode has no sketch to look up.
+        # The axis values are second because they too are judged from the parameters
+        # alone: a bad axis and a missing sketch should report the axis, and mock
+        # mode has no sketch to look up.
         if refusal := _rules.revolve_axis_refusal(
             {
                 "axis_origin_x": axis_origin_x,
@@ -607,7 +607,9 @@ class FeatureCommands(_Contract):
         left it unrotated on a yz/xz sketch.
         """
         dx, dy, dz = direction
-        length = math.sqrt(dx * dx + dy * dy + dz * dz)
+        # hypot scales before squaring, so 1e-200 does not underflow to a zero
+        # length and 10**200 does not overflow the squares.
+        length = math.hypot(dx, dy, dz)
         # A 10 cm probe along the unit direction: long enough to be visible in
         # the sketch, and independent of the magnitude the caller passed.
         ux, uy, uz = dx / length, dy / length, dz / length

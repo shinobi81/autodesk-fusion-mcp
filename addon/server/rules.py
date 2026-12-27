@@ -339,9 +339,11 @@ MOCK_DIVERGENCES: dict[str, str] = {
         "refuses AXIS_OUT_OF_PLANE"
     ),
     "no_op_warning_never_fires": (
-        "mock's synthetic deltas always report a body added, so the add-in's "
-        "'nothing changed in the snapshot' warning never fires in mock, even for "
-        "a call whose real snapshot would be identical"
+        "the synthetic deltas mock attaches to ordinary mutations always report a "
+        "body added, so the add-in's 'nothing changed in the snapshot' warning "
+        "never fires for them even when the real call moved nothing measurable; "
+        "execute_code is the reverse case, answering unchanged deltas and raising "
+        "the warning in mock as it does live"
     ),
 }
 
