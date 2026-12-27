@@ -22,6 +22,7 @@ from autodesk_fusion_mcp import _rules, mock
 from tests.fakes.bodies import FakeBody, FakeFace, body_with_edges
 from tests.fakes.collection import FakeCollection
 from tests.fakes.design import FakeComponent, FakeDesign, FakeOccurrence
+from tests.fakes.sketch import FakeSketch
 
 #: Refused from the parameters alone, so no body is ever touched.
 BAD_EDGE_SELECTORS = [
@@ -377,6 +378,39 @@ def test_the_handler_and_the_mock_refuse_an_unknown_direction_alike(bound_handle
 
     assert refused["error_kind"] == raised.value.error_kind
     assert refused["error_message"] == str(raised.value)
+
+
+def test_the_handler_and_the_mock_refuse_a_zero_revolve_axis_alike(bound_handler):
+    """A zero direction has no axis; the shared rule says so on both sides."""
+    sketch = FakeSketch(name="Sketch1", profile_count=1)
+    handler = bound_handler(FakeDesign(sketches=[sketch]))
+    params = {
+        "angle": 90,
+        "sketch_name": "Sketch1",
+        "axis_direction_x": 0,
+        "axis_direction_y": 0,
+        "axis_direction_z": 0,
+    }
+
+    with pytest.raises(addon_hints.Refusal) as raised:
+        handler.revolve(**params)
+
+    refused = mock.mock_command("revolve", params)
+
+    assert refused["ok"] is False
+    assert refused["error_kind"] == raised.value.error_kind == "INVALID_INPUT"
+    assert refused["error_message"] == str(raised.value)
+    assert refused["hints"] == addon_hints.classify(raised.value)[1]
+
+
+@pytest.mark.parametrize(
+    "direction",
+    [{}, {"axis_direction_x": 0, "axis_direction_y": 1}, {"axis_direction_z": 2}],
+)
+def test_a_usable_revolve_axis_direction_passes_the_shared_rule(direction):
+    assert rules.revolve_axis_refusal(direction) is None
+    answered = mock._revolve({"angle": 90, **direction})
+    assert "error_kind" not in answered
 
 
 @pytest.mark.parametrize("direction", ["symmetric", "positive", "negative"])
@@ -1702,6 +1736,7 @@ _DIVERGENCES = {
     "no_design_model",
     "operation_not_judged",
     "parameters_failed",
+    "revolve_axis_snap",
     "save_document_state",
     "trim_keep_cells_default",
 }

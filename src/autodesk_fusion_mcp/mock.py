@@ -58,6 +58,7 @@ from ._rules import (
     offset_distance_refusal,
     perpendicular_axis_refusal,
     point3d_refusal,
+    revolve_axis_refusal,
     rigid_group_size_refusal,
     rule_type_refusal,
     script_may_write,
@@ -478,27 +479,30 @@ def _revolve(p: dict) -> dict:
     refused = _target_body_error(p)
     if refused is not None:
         return refused
+    if refusal := revolve_axis_refusal(p):
+        return _refusal_error(refusal)
     origin = [
-        p.get("axis_origin_x", 0),
-        p.get("axis_origin_y", 0),
-        p.get("axis_origin_z", 0),
+        float(p.get("axis_origin_x", 0)),
+        float(p.get("axis_origin_y", 0)),
+        float(p.get("axis_origin_z", 0)),
     ]
     direction = [
-        p.get("axis_direction_x", 1),
-        p.get("axis_direction_y", 0),
-        p.get("axis_direction_z", 0),
+        float(p.get("axis_direction_x", 1)),
+        float(p.get("axis_direction_y", 0)),
+        float(p.get("axis_direction_z", 0)),
     ]
     length = math.sqrt(sum(component * component for component in direction))
-    unit = [component / length if length else 0.0 for component in direction]
+    unit = [component / length for component in direction]
     return {
         "feature_name": "Revolve1",
         "sketch": p.get("sketch_name") or "Sketch_mock_xy",
         "angle": p.get("angle", 360),
         "operation": p.get("operation", "new_body"),
         "target_body": p.get("target_body"),
-        # The add-in's axis report: where the line it built runs, in model space.
-        # The snap keys are omitted: they depend on the live sketch plane, which
-        # mock has no frame for.
+        # The add-in's on-plane axis report: the requested axis in model space.
+        # The snapped branch's axis_snapped_to_sketch_plane and note are omitted -
+        # that depends on the sketch's frame, which mock has no model of
+        # (MOCK_DIVERGENCES["revolve_axis_snap"]).
         "axis_model_start": origin,
         "axis_model_end": [o + u * 10 for o, u in zip(origin, unit, strict=True)],
     }
@@ -613,7 +617,6 @@ def _shell(p: dict) -> dict:
 
     face_indices = p.get("face_indices")
     if face_indices is not None:
-        selection = None
         faces_removed = len(dict.fromkeys(face_indices))
     else:
         selection = p.get("face_selection")
@@ -624,7 +627,7 @@ def _shell(p: dict) -> dict:
         faces_removed = 1
     return {
         "feature_name": "Shell1",
-        "thickness": p.get("thickness", 0.1),
+        "thickness": thickness,
         "faces_removed": faces_removed,
     }
 
@@ -872,10 +875,11 @@ def _draw_arc(p: dict) -> dict:
 def _create_hole(p: dict) -> dict:
     diameter = p.get("diameter", 0.5)
     return {
-        "feature_name": "Hole_mock",
+        "feature_name": "Hole1",
         "diameter": diameter,
         "depth": p.get("depth", 1),
         "actual_diameter": diameter,
+        # z is mock's placeholder, not solved from the chosen face as the add-in does.
         "resolved_center": [p.get("center_x", 0), p.get("center_y", 0), 0.0],
     }
 
@@ -2042,7 +2046,7 @@ def _unsuppress_feature(p: dict) -> dict:
 
 def _patch_surface(p: dict) -> dict:
     return {
-        "feature_name": "Patch1",
+        "feature_name": "SurfacePatch1",
         "continuity": p.get("continuity", "connected"),
     }
 
@@ -2053,7 +2057,7 @@ def _stitch_surfaces(p: dict) -> dict:
         if refused := _body_name_error({"body_name": name}):
             return refused
     return {
-        "feature_name": "Stitch1",
+        "feature_name": "SurfaceStitch1",
         "body_count": len(p.get("body_names") or []),
     }
 
@@ -2086,7 +2090,7 @@ def _ruled_surface(p: dict) -> dict:
     if refusal is not None:
         return _refusal_error(refusal)
     return {
-        "feature_name": "Ruled Surface1",
+        "feature_name": "SurfaceRuled1",
         "distance": p.get("distance", 1.0),
         "rule_type": rule_type,
     }

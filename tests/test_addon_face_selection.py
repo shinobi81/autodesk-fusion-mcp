@@ -490,7 +490,7 @@ def test_every_face_selection_value_is_accepted_and_one_outside_is_refused(
     assert refused["error_message"] == str(raised.value)
 
 
-def test_mock_shell_removes_the_faces_the_selection_named():
+def test_mock_shell_counts_the_faces_the_selection_named():
     default = mock_command("shell", {"thickness": 0.2, "body_name": "Box"})
     by_index = mock_command(
         "shell", {"thickness": 0.2, "body_name": "Box", "face_indices": [0, 0]}

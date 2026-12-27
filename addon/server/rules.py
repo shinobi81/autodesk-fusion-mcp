@@ -326,8 +326,15 @@ MOCK_DIVERGENCES: dict[str, str] = {
         "mock has no design, body, face or setup, so a name it is handed is echoed "
         "rather than resolved - a name that exists nowhere still answers ok, and a "
         "bare name several components share answers ok where the add-in refuses it "
-        "as BODY_AMBIGUOUS (that takes the live bodies to see); an index range "
-        "(edge or face) needs the live body too, so mock answers ok for a stale index"
+        "as BODY_AMBIGUOUS (that takes the live bodies to see); an index range or "
+        "body_index (edge, face or body) needs the live body too, so mock answers "
+        "ok for a stale index"
+    ),
+    "revolve_axis_snap": (
+        "mock's revolve answers the on-plane axis report only: the add-in adds "
+        "axis_snapped_to_sketch_plane and note when the requested origin is off "
+        "the profile's sketch plane, which depends on the sketch's frame - mock "
+        "has no sketch model to snap against"
     ),
 }
 
@@ -1464,6 +1471,28 @@ def direction_refusal(direction: str) -> _hints.Refusal | None:
         "INVALID_INPUT",
         f"Unknown direction {direction!r} - use 'positive', 'negative' or "
         "'symmetric'",
+    )
+
+
+def revolve_axis_refusal(params: Mapping[str, Any]) -> _hints.Refusal | None:
+    """The refusal a zero-length revolve axis direction earns, or None.
+
+    ``axis_direction_x/y/z`` default to (1, 0, 0), the handler's own defaults. A
+    zero vector has no axis to revolve about; the handler refuses it before it
+    builds the construction line, and mock mode answers the same sentence rather
+    than inventing a fallback axis.
+    """
+    direction = (
+        params.get("axis_direction_x", 1),
+        params.get("axis_direction_y", 0),
+        params.get("axis_direction_z", 0),
+    )
+    if any(component for component in direction):
+        return None
+    return _hints.Refusal(
+        "INVALID_INPUT",
+        "Invalid input: revolve axis direction is zero-length — pass "
+        "axis_direction_x/y/z",
     )
 
 

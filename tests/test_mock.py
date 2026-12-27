@@ -2,6 +2,7 @@
 
 import pytest
 
+from addon.server import rules as addon_rules
 from addon.server.cam_tool import build_tool_json
 from autodesk_fusion_mcp.mock import _DISPATCH, mock_command
 from autodesk_fusion_mcp.tools import TOOLS
@@ -15,7 +16,7 @@ from tests.fakes.collection import FakeCollection
 from tests.fakes.design import FakeDesign
 from tests.fakes.features import FakeBRepCell, FakeThreadInfo
 from tests.fakes.runtime import FakePoint3D
-from tests.fakes.sketch import FakeSketch
+from tests.fakes.sketch import FakeSketch, xy_sketch_at
 
 #: The three keys stripped from a successful mock reply to compare the tool's own.
 _ENVELOPE_KEYS = frozenset({"ok", "deltas", "mode"})
@@ -287,6 +288,37 @@ class TestMockFeatures:
     def test_revolve(self):
         result = mock_command("revolve", {"angle": 180})
         assert result["angle"] == 180
+        assert result["axis_model_start"] == [0.0, 0.0, 0.0]
+        assert result["axis_model_end"] == [10.0, 0.0, 0.0]
+
+    def test_revolve_normalises_the_direction_to_ten_centimetres(self):
+        result = mock_command(
+            "revolve",
+            {
+                "angle": 180,
+                "axis_origin_x": 1.0,
+                "axis_origin_y": 2.0,
+                "axis_origin_z": 3.0,
+                "axis_direction_x": 0,
+                "axis_direction_y": 5,
+            },
+        )
+        assert result["axis_model_start"] == [1.0, 2.0, 3.0]
+        assert result["axis_model_end"] == [1.0, 12.0, 3.0]
+
+    def test_revolve_refuses_a_zero_length_axis_direction(self):
+        result = mock_command(
+            "revolve",
+            {
+                "angle": 90,
+                "axis_direction_x": 0,
+                "axis_direction_y": 0,
+                "axis_direction_z": 0,
+            },
+        )
+        assert result["ok"] is False
+        assert result["error_kind"] == "INVALID_INPUT"
+        assert "zero-length" in result["error_message"]
 
     def test_fillet(self):
         result = mock_command("fillet", {"radius": 0.5, "body_name": "Box"})
@@ -333,7 +365,7 @@ class TestMockFeatures:
         # answer to "did it cut?" is the envelope's deltas.
         assert "cut_bodies" not in result
 
-    def test_create_hole_takes_body_index_without_answering_a_body_name(self):
+    def test_create_hole_answers_no_body_name(self):
         result = mock_command("create_hole", {"diameter": 0.5, "body_index": 1})
         assert result["ok"] is True
         assert "body_name" not in result
@@ -486,7 +518,7 @@ class TestMockNewGeometry:
         )
         assert result["diameter"] == 0.5
         assert result["depth"] == 2
-        assert result["feature_name"] == "Hole_mock"
+        assert result["feature_name"] == "Hole1"
 
     def test_rectangular_pattern(self):
         result = mock_command(
@@ -1347,7 +1379,7 @@ class TestMockTimelineControl:
 class TestMockSurfaceOps:
     def test_patch_surface(self):
         result = mock_command("patch_surface", {"sketch_name": "Boundary1"})
-        assert result["feature_name"] == "Patch1"
+        assert result["feature_name"] == "SurfacePatch1"
         assert result["continuity"] == "connected"
 
     def test_stitch_surfaces(self):
@@ -1357,7 +1389,7 @@ class TestMockSurfaceOps:
                 "body_names": ["Surf1", "Surf2"],
             },
         )
-        assert result["feature_name"] == "Stitch1"
+        assert result["feature_name"] == "SurfaceStitch1"
         assert result["body_count"] == 2
 
     def test_thicken_surface(self):
@@ -1400,7 +1432,7 @@ class TestMockSurfaceOps:
         )
         assert result["distance"] == 1.5
         assert result["rule_type"] == "normal"
-        assert result["feature_name"] == "Ruled Surface1"
+        assert result["feature_name"] == "SurfaceRuled1"
         assert "edge_index" not in result
         assert "result_body" not in result
 
@@ -1919,7 +1951,7 @@ def test_an_empty_body_name_is_refused(command, params):
 
 
 def _plate_faces() -> list[FakeFace]:
-    """A top and a bottom face: enough for shell, hole and thicken."""
+    """A top and a bottom face: enough for shell and hole."""
     return [
         FakeFace(
             normal=(0.0, 0.0, 1.0),
@@ -1932,7 +1964,7 @@ def _plate_faces() -> list[FakeFace]:
     ]
 
 
-def _sheet_metal_design() -> FakeDesign:
+def _parity_sheet_metal_design() -> FakeDesign:
     """A strip with a bend wall first, two flat faces, and a bend-line sketch."""
     faces = [FakeFace(planar=False), FakeFace(planar=True), FakeFace(planar=True)]
     body = FakeBody("Bracket", faces=FakeCollection(faces))
@@ -1984,13 +2016,27 @@ def parity_handler(bound_handler):
                 ],
             )
             return bound_handler(FakeDesign(bodies=[body]))
-        if command in ("shell", "create_hole", "thicken_surface"):
-            name = "Surface" if command == "thicken_surface" else "Plate"
+        if command in ("shell", "create_hole"):
             faces = _plate_faces()
-            if command == "thicken_surface":
-                faces = [FakeFace(planar=True), FakeFace(planar=False)]
-            body = FakeBody(name, faces=FakeCollection(faces))
+            body = FakeBody("Plate", faces=FakeCollection(faces))
             return bound_handler(FakeDesign(bodies=[FakeBody("DecoyBody"), body]))
+        if command == "thicken_surface":
+            body = FakeBody(
+                "Surface",
+                faces=FakeCollection([FakeFace(planar=True), FakeFace(planar=False)]),
+            )
+            return bound_handler(FakeDesign(bodies=[FakeBody("DecoyBody"), body]))
+        if command == "offset_faces":
+            body = FakeBody("Box", faces=FakeCollection(_plate_faces()))
+            return bound_handler(FakeDesign(bodies=[body]))
+        if command in ("rectangular_pattern", "circular_pattern"):
+            return bound_handler(FakeDesign(bodies=[FakeBody("Plate")]))
+        if command == "rename_body":
+            return bound_handler(FakeDesign(bodies=[FakeBody("Body1")]))
+        if command == "move_body":
+            return bound_handler(FakeDesign(bodies=[FakeBody("Body1")]))
+        if command == "create_box_parametric":
+            return bound_handler(FakeDesign(bodies=[]))
         if command in ("mirror", "scale_body"):
             return bound_handler(FakeDesign(bodies=[FakeBody("Bracket")]))
         if command == "create_thread":
@@ -2045,7 +2091,7 @@ def parity_handler(bound_handler):
             )
             return bound_handler(FakeDesign(bodies=[FakeBody("DecoyBody"), body]))
         if command in ("create_bend", "flat_pattern", "unfold"):
-            return bound_handler(_sheet_metal_design())
+            return bound_handler(_parity_sheet_metal_design())
         if command in (
             "create_box",
             "create_cylinder",
@@ -2157,6 +2203,27 @@ def parity_handler(bound_handler):
         ("unfold", {"body_name": "Bracket", "bend_indices": [2]}),
         ("suppress_feature", {"feature_name": "Feature1"}),
         ("unsuppress_feature", {"feature_name": "Feature1"}),
+        (
+            "offset_faces",
+            {"body_name": "Box", "distance": 0.2, "face_selection": "top"},
+        ),
+        (
+            "rectangular_pattern",
+            {
+                "body_name": "Plate",
+                "x_count": 2,
+                "x_spacing": 1.0,
+                "y_count": 2,
+                "y_spacing": 1.0,
+            },
+        ),
+        (
+            "circular_pattern",
+            {"body_name": "Plate", "count": 3, "axis": "z", "total_angle": 360},
+        ),
+        ("rename_body", {"body_name": "Body1", "new_name": "Renamed"}),
+        ("move_body", {"body_name": "Body1", "x": 1.0, "y": 2.0, "z": 3.0}),
+        ("create_box_parametric", {"length": 2.0, "width": 1.0, "height": 0.5}),
         ("create_box", {"length": 10, "width": 5, "height": 3}),
         ("create_cylinder", {"radius": 2, "height": 8}),
         ("create_sphere", {"radius": 3}),
@@ -2164,7 +2231,7 @@ def parity_handler(bound_handler):
     ],
 )
 def test_mock_reply_keys_are_the_add_in_keys(parity_handler, command, params):
-    """Every feature, surface and primitive mock answers the add-in's key set.
+    """Each feature, surface and primitive mock reply answers the add-in's keys.
 
     The key set is read off the handler, not from a literal mock could share: the
     handler runs against a fake design and mock runs the same params, so a renamed
@@ -2175,6 +2242,29 @@ def test_mock_reply_keys_are_the_add_in_keys(parity_handler, command, params):
     mock_reply = mock_command(command, params)
 
     assert set(mock_reply) - _ENVELOPE_KEYS == set(add_in_reply)
+
+
+def test_mock_revolve_omits_the_snapped_branch_as_a_recorded_divergence(bound_handler):
+    """The snapped branch's two keys need the sketch frame mock does not model.
+
+    An offset sketch plane makes the add-in add axis_snapped_to_sketch_plane and
+    note; mock answers the on-plane report only, and the omission is recorded in
+    MOCK_DIVERGENCES rather than left to look like parity.
+    """
+    sketch = FakeSketch(transform=xy_sketch_at(-2.0), profile_count=1)
+    handler = bound_handler(FakeDesign(sketches=[sketch]))
+    params = {"angle": 90, "sketch_name": "Sketch1", "axis_direction_y": 1}
+
+    add_in_reply = handler.revolve(**params)
+    mock_reply = mock_command("revolve", params)
+
+    assert "axis_snapped_to_sketch_plane" in add_in_reply
+    assert "note" in add_in_reply
+    assert set(mock_reply) - _ENVELOPE_KEYS == set(add_in_reply) - {
+        "axis_snapped_to_sketch_plane",
+        "note",
+    }
+    assert "revolve_axis_snap" in addon_rules.MOCK_DIVERGENCES
 
 
 @pytest.mark.parametrize(

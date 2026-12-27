@@ -593,12 +593,16 @@ class FeatureCommands(_Contract):
         left it unrotated on a yz/xz sketch.
         """
         dx, dy, dz = direction
+        refusal = _rules.revolve_axis_refusal(
+            {
+                "axis_direction_x": dx,
+                "axis_direction_y": dy,
+                "axis_direction_z": dz,
+            }
+        )
+        if refusal is not None:
+            raise refusal
         length = math.sqrt(dx * dx + dy * dy + dz * dz)
-        if length == 0:
-            raise RuntimeError(
-                "Invalid input: revolve axis direction is zero-length — pass "
-                "axis_direction_x/y/z"
-            )
         # A 10 cm probe along the unit direction: long enough to be visible in
         # the sketch, and independent of the magnitude the caller passed.
         ux, uy, uz = dx / length, dy / length, dz / length
