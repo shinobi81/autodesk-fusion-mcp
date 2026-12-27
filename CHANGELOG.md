@@ -7,6 +7,51 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 Versions before 0.3.0 use the shared date 2026-11-01, the day this project was tagged
 and published; they are the fork history.
 
+## [0.20.0] - 2026-12-27
+
+A **minor**: the reply keys mock answers are renamed or dropped in #281, so a client
+reading the old mock keys must update; #276 (dev dependency bumps) and #266 (CI action
+pins) would be a patch and none on their own.
+
+### Changed
+
+- **Every feature, surface and primitive mock reply answers the add-in's exact key set**
+  (#278, #281). Mock mode answered `body_name`, mock-only counts and echoed parameters
+  where the add-in answers `feature_name` and the feature's own fields, so a rehearsal
+  read keys that never come back live:
+  - `extrude`, `revolve`, `sweep`, `loft`: `feature_name` instead of `body_name`;
+    `loft` reports `profile_count` instead of `profile_sketch_names`; `sweep` drops
+    `path_sketch_name`; `revolve` adds `axis_model_start`/`axis_model_end`.
+  - `fillet`, `chamfer`, `shell`, `mirror`, `boolean_operation`, `scale_body`: the
+    add-in's keys, including both uniform and non-uniform `scale_body` branches
+    (`anchor` and `reference_sketch` added; `target_body`/`tool_body` become
+    `target`/`tool` and `result_body` is dropped).
+  - `create_hole` drops `body_name`; `create_thread` drops `body_name`, `face_index`,
+    `is_modeled` and `note`, adds `face_diameter_cm` and `thread_diameter_cm` (both
+    `null` - mock has no face to measure).
+  - `patch_surface`, `stitch_surfaces`, `thicken_surface`, `ruled_surface` answer the
+    add-in's keys; `trim_surface` answers `feature_name`, `body_name`, `kept_cells` and
+    `cells` only.
+  - sheet metal `create_flange`, `create_bend`, `flat_pattern`, `unfold` answer
+    `feature_name`; the direct primitives `create_box`, `create_cylinder`,
+    `create_sphere`, `create_torus` answer `created` plus their dimensions instead of
+    `body_name`.
+  - `suppress_feature`/`unsuppress_feature` answer `{suppressed|unsuppressed, feature}`.
+  - The reply-key parity test added in #277 now covers 39 cases across the 36 feature,
+    surface and primitive tools; `MOCK_DIVERGENCES` gains `revolve_axis_snap` (the
+    snapped branch and the unjudged out-of-plane refusal need the sketch frame mock has
+    no model of) and `no_op_warning_shape` (the envelope no-op warning differs in both
+    directions), and `no_design_model` names `body_index`.
+- **`revolve` refuses a bad axis value through the shared `rules.revolve_axis_refusal`**
+  (#281). A zero-length `axis_direction_x/y/z`, a non-number or bool, NaN/Infinity, an
+  int too large for a float (`10**400`) or a direction whose length overflows float
+  arithmetic all answer `INVALID_INPUT` on both sides, judged before the sketch lookup
+  like `extrude`'s direction. The direction length is computed with `math.hypot`, so
+  extreme finite magnitudes normalise instead of underflowing or overflowing.
+- **Dev dependencies** (#276): hypothesis 6.170.27 -> 6.177.1, mypy 2.4.1 -> 2.5.0,
+  ruff 0.17.6 -> 0.17.8, and mypy's new transitive `librt` 0.16.0 -> 0.17.0. CI action
+  pins are refreshed (#266).
+
 ## [0.19.0] - 2026-12-27
 
 A **minor**: the mock reply keys renamed or dropped in #277, and three refusal rules
@@ -1715,6 +1760,7 @@ reporting a result it had only echoed back.
 - First tagged release: the MCP server, the Fusion add-in, 90+ tools, mock mode, and
   the structured error envelope (`ok`, `error_kind`, `hints`, `traceback`).
 
+[0.20.0]: https://github.com/shinobi81/autodesk-fusion-mcp/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/shinobi81/autodesk-fusion-mcp/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/shinobi81/autodesk-fusion-mcp/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/shinobi81/autodesk-fusion-mcp/compare/v0.16.1...v0.17.0
