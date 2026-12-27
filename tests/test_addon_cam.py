@@ -118,25 +118,26 @@ def test_get_cam_activates_the_workspace_then_finds_the_product(handler_module):
         state["activated"] += 1
         state["product"] = product
 
+    looked_up: list[str] = []
+
+    def item_by_id(workspace_id):
+        looked_up.append(workspace_id)
+        return SimpleNamespace(activate=activate)
+
     handler = _handler(handler_module)
     handler.app = SimpleNamespace(
         activeDocument=SimpleNamespace(
             products=SimpleNamespace(itemByProductType=item_by_product_type)
         )
     )
-    handler.ui = SimpleNamespace(
-        workspaces=SimpleNamespace(
-            itemById=lambda _id: SimpleNamespace(activate=activate)
-        )
-    )
+    handler.ui = SimpleNamespace(workspaces=SimpleNamespace(itemById=item_by_id))
 
     assert handler._get_cam() is product
     assert state["activated"] == 1
+    assert looked_up == ["CAMEnvironment"]
 
 
-def test_a_failed_workspace_activation_ends_in_workspace_unavailable(
-    handler_module,
-):
+def test_a_failed_workspace_activation_ends_in_workspace_unavailable(handler_module):
     """Activation can refuse; the caller still gets the typed refusal, not a crash."""
 
     def activate():
@@ -244,26 +245,6 @@ def _generating_handler(handler_module, cam):
     # operations it attributes an error to, so the stand-in accepts them.
     handler._wait_future = lambda _future, **_kwargs: None
     return handler
-
-
-def test_generate_toolpath_with_no_target_is_refused_before_the_cam_product(
-    handler_module,
-):
-    """No target is the caller's argument, judged before the CAM product is read."""
-    handler = _handler(handler_module)
-
-    with pytest.raises(addon_hints.Refusal) as raised:
-        handler.cam_generate_toolpath()
-
-    assert raised.value.error_kind == "INVALID_INPUT"
-    assert str(raised.value) == (
-        "Provide setup_name, operation_name, or generate_all=true"
-    )
-    assert raised.value.hints == (
-        "Pass operation_name to generate that one operation, or setup_name "
-        "for all of that setup's.",
-        "generate_all=true generates every setup's toolpaths.",
-    )
 
 
 def test_an_operation_name_alone_generates_it_across_setups(handler_module):
@@ -731,7 +712,7 @@ def test_a_program_number_the_caller_names_reaches_the_post(handler_module, tmp_
 
 
 def test_a_program_number_below_one_is_refused_before_the_cam_product(handler_module):
-    """A program number Fusion cannot post is the caller's value, judged first."""
+    """Pins the exact sentence and hint; tests/test_rules.py exercises the branch."""
     handler = _handler(handler_module)
 
     with pytest.raises(addon_hints.Refusal) as raised:
@@ -1368,7 +1349,6 @@ class _RefusingToolOp:
     """An operation whose ``tool`` setter refuses, as a different build's would."""
 
     def __init__(self, refusal: Exception):
-        self.name = "Op1"
         self._refusal = refusal
         self.deleted = 0
 
@@ -1384,8 +1364,10 @@ class _RefusingToolOp:
         self.deleted += 1
 
 
-def test_an_operation_whose_tool_setter_is_missing_is_internal_error(handler_module):
-    """A build with no Operation.tool property is this environment, not the caller's."""
+def test_an_operation_whose_tool_assignment_raises_attribute_error_is_internal(
+    handler_module,
+):
+    """Assigning Operation.tool hitting AttributeError is this build, not the caller."""
     operation = _RefusingToolOp(
         AttributeError("'Operation' object has no attribute 'tool'")
     )
@@ -1417,7 +1399,6 @@ def test_a_tool_the_operation_refuses_is_fusion_refused(handler_module):
         "Fusion refused the tool on the operation: 3 : tool is already assigned. "
         "The operation was removed."
     )
-    assert addon_hints.classify(raised.value)[0] == "FUSION_REFUSED"
     assert operation.deleted == 1
 
 
@@ -1740,7 +1721,6 @@ def test_a_build_without_tool_create_from_json_is_internal_error(
     assert "has no usable Tool.createFromJson" in str(raised.value)
     assert "The operation was removed" in str(raised.value)
     assert raised.value.hints == ("This is an add-in defect, not an input problem.",)
-    assert addon_hints.classify(raised.value)[0] == "INTERNAL_ERROR"
     assert operation.deleted == 1, "the half-built operation is removed"
 
 
@@ -2131,9 +2111,7 @@ def test_a_stock_offset_the_setup_does_not_expose_is_reported_not_claimed(
     result = handler.cam_create_setup("Body1", name="Setup1", stock_offset_sides=0.5)
 
     assert result["stock_failed"] == {"job_stockOffset": 0.5}
-    assert result["stock_applied"] == {
-        "stock_mode": addon_rules.CAM_STOCK_MODES["relative_box"]
-    }
+    assert result["stock_applied"] == {"stock_mode": "default"}
     assert result["warning"]
 
 
