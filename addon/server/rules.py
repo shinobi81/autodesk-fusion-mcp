@@ -1061,6 +1061,28 @@ def perpendicular_axis_refusal(params: Mapping[str, Any]) -> _hints.Refusal | No
     )
 
 
+#: The bind guard's advice: an unknown or missing argument is a caller mistake.
+SIGNATURE_REFUSAL_HINTS = (
+    "An argument is missing, or is not one this tool declares.",
+    "Compare the call against the tool's inputSchema "
+    "(list_tools) or its row in docs/TOOLS.md.",
+)
+
+
+def missing_argument_refusal(command: str, argument: str) -> _hints.Refusal:
+    """The bind guard's refusal for a required argument the caller omitted.
+
+    ``execute_command`` refuses an absent argument through
+    ``inspect.signature(...).bind``; mock mode has no signature bind, so a direct
+    mock call that skips the schema gate answers the same sentence.
+    """
+    return _hints.Refusal(
+        "INVALID_INPUT",
+        f"{command}: missing a required argument: '{argument}'",
+        hints=SIGNATURE_REFUSAL_HINTS,
+    )
+
+
 def body_name_required_refusal(params: Mapping[str, Any]) -> _hints.Refusal | None:
     """The refusal a body-naming call with no name earns, or None when one was given.
 

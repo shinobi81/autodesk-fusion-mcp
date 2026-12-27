@@ -271,6 +271,43 @@ def test_unknown_face_selection_is_the_same_sentence_on_both_sides(
     assert any("all / top / bottom / vertical" in h for h in refused["hints"])
 
 
+@pytest.mark.parametrize(
+    ("command", "params"),
+    [
+        (
+            "draft_faces",
+            {
+                "body_name": "Block",
+                "angle": 2,
+                "face_selection": "all",
+                "pull_direction_plane": "zz",
+            },
+        ),
+        ("split_body", {"body_name": "Block", "splitting_plane": "zz"}),
+        ("split_body", {"body_name": "Block", "splitting_body": "Tool/"}),
+        ("split_face", {"body_name": "Block", "splitting_plane": "zz"}),
+    ],
+    ids=["draft-plane", "split-plane", "split-body-name", "split-face-plane"],
+)
+def test_plane_and_splitting_body_refusals_match_the_handler(
+    bound_handler, command, params
+):
+    """The plane rule and splitting_body lookup answer the same sentence as mock."""
+    body = FakeBody("Block", faces=FakeCollection([FakeFace()]))
+    tool = FakeBody("Tool", faces=FakeCollection([FakeFace()]))
+    handler = bound_handler(FakeDesign(bodies=[body, tool]))
+
+    with pytest.raises(addon_hints.Refusal) as raised:
+        getattr(handler, command)(**params)
+
+    refused = mock.mock_command(command, params)
+
+    assert refused["ok"] is False
+    assert refused["error_kind"] == raised.value.error_kind
+    assert refused["error_message"] == str(raised.value)
+    assert refused["hints"] == addon_hints.classify(raised.value)[1]
+
+
 def test_the_handler_and_the_mock_refuse_a_target_body_on_a_new_body(bare_handler):
     with pytest.raises(addon_hints.Refusal) as raised:
         bare_handler._resolve_target_body("Body1", "new_body")
@@ -1582,6 +1619,27 @@ def test_a_missing_offset_distance_is_refused_not_defaulted():
     """
     assert rules.offset_distance_refusal({}) is not None
     assert mock._offset_faces({})["error_kind"] == "INVALID_INPUT"
+
+
+def test_a_missing_draft_angle_is_refused_like_the_bind_guard(bound_handler):
+    """A direct mock call without the required angle answers the bind rejection.
+
+    ``angle`` is required and has no handler default; ``execute_command``'s bind
+    guard refuses it (the schema gate does so on the shipped path), so mock must
+    answer that refusal rather than invent a number.
+    """
+    handler = bound_handler(FakeDesign(bodies=[]))
+
+    add_in = handler.execute_command(
+        {"type": "draft_faces", "params": {"body_name": "Block"}}
+    )["result"]
+
+    refused = mock._draft_faces({"body_name": "Block"})
+
+    assert refused["ok"] is False
+    assert refused["error_kind"] == add_in["error_kind"]
+    assert refused["error_message"] == add_in["error_message"]
+    assert refused["hints"] == add_in["hints"]
 
 
 @pytest.mark.parametrize("distance", [0.5, -0.25, 3])

@@ -53,6 +53,7 @@ from ._rules import (
     joint_geometry_refusal,
     joint_selector_refusal,
     keep_cells_refusal,
+    missing_argument_refusal,
     move_component_refusal,
     offset_distance_refusal,
     perpendicular_axis_refusal,
@@ -1489,6 +1490,10 @@ def _draft_faces(p: dict) -> dict:
     # The add-in's keys (handler_features.py::draft_faces): the feature it created,
     # not the body it was handed.  The name is fabricated because mock resolves no
     # features, the same shape as _move_body's Move1.
+    if "angle" not in p:
+        # Required by the schema and with no handler default: a direct mock call
+        # that omits it gets the bind guard's refusal instead of an invented angle.
+        return _refusal_error(missing_argument_refusal("draft_faces", "angle"))
     if refused := _body_name_error(p):
         return refused
     if refused := _face_selector_error(p):
@@ -1507,8 +1512,6 @@ def _draft_faces(p: dict) -> dict:
         return _refusal_error(plane_refusal)
     return {
         "feature_name": "Draft1",
-        # Required by the schema and with no handler default, so there is no number
-        # to invent for a direct call that omits it.
         "angle": p.get("angle"),
         # Mock resolves no faces for a coarse selection, so 4 is still the placeholder.
         "face_count": (
