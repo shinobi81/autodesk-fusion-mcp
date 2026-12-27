@@ -1486,11 +1486,9 @@ def _create_thread(p: dict) -> dict:
 
 
 def _draft_faces(p: dict) -> dict:
-    # Replies ``body_name`` where the add-in answers ``feature_name``.  By
-    # ``MOCK_DIVERGENCES``' own criterion that belongs in the table, with the issue
-    # that removes it - #240, which also covers ``split_body`` and ``split_face``
-    # below.  The comment stands in until it lands rather than claiming the table does
-    # not apply.
+    # The add-in's keys (handler_features.py::draft_faces): the feature it created,
+    # not the body it was handed.  The name is fabricated because mock resolves no
+    # features, the same shape as _move_body's Move1.
     if refused := _body_name_error(p):
         return refused
     if refused := _face_selector_error(p):
@@ -1505,7 +1503,7 @@ def _draft_faces(p: dict) -> dict:
                 f"Unknown face_selection '{selection}' — use all/top/bottom/vertical"
             )
     return {
-        "body_name": p.get("body_name", "Body1"),
+        "feature_name": "Draft1",
         "angle": p.get("angle", 5),
         # A coarse selection has no body to count; 4 is the placeholder, as before.
         "face_count": (
@@ -1516,29 +1514,32 @@ def _draft_faces(p: dict) -> dict:
 
 def _split_body(p: dict) -> dict:
     # ``splitting_body`` is guarded in the handler: empty means "cut with a plane".
-    # The reply is drift (#240): the add-in answers ``feature_name`` with
-    # ``splitting_plane`` or ``splitting_body``, and never ``result_bodies``.
+    # The add-in's keys: it answers the feature it created plus whichever of
+    # ``splitting_plane`` or ``splitting_body`` was used.
     if refused := _body_name_error(p):
         return refused
+    splitting_body = p.get("splitting_body")
+    if splitting_body:
+        return {
+            "feature_name": "Split1",
+            "splitting_body": splitting_body,
+        }
     return {
-        "body_name": p.get("body_name", "Body1"),
-        "result_bodies": ["Body1", "Body1_split"],
+        "feature_name": "Split1",
+        "splitting_plane": p.get("splitting_plane", "xy"),
     }
 
 
 def _split_face(p: dict) -> dict:
-    # The reply is drift (#240): the add-in answers ``feature_name`` only, where this
-    # answers ``body_name`` and a ``faces_split`` count the add-in never sends.
+    # The add-in answers ``feature_name`` only; the name is fabricated because mock
+    # resolves no features, the same shape as _move_body's Move1.
     if refused := _body_name_error(p):
         return refused
     # No face_selection argument on this tool, so a stray key must not earn the
     # conflict sentence the handler's bind would refuse as undeclared.
     if refused := _face_selector_error({"face_indices": p.get("face_indices")}):
         return refused
-    return {
-        "body_name": p.get("body_name", "Body1"),
-        "faces_split": 2,
-    }
+    return {"feature_name": "SplitFace1"}
 
 
 def _offset_faces(p: dict) -> dict:

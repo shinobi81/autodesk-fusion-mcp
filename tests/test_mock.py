@@ -879,9 +879,17 @@ class TestMockAdvancedFeatures:
                 "angle": 3,
             },
         )
-        assert result["body_name"] == "Housing"
+        # The add-in's keys (handler_features.py::draft_faces, :1220): the feature
+        # it created, not the body it was handed.  The name is mock's own, the
+        # shape of a name it cannot resolve.
+        assert result["feature_name"] == "Draft1"
         assert result["angle"] == 3
         assert result["face_count"] == 4
+        assert set(result) - {"ok", "deltas", "mode"} == {
+            "feature_name",
+            "angle",
+            "face_count",
+        }
 
     def test_draft_faces_counts_the_named_faces(self):
         result = mock_command(
@@ -892,13 +900,33 @@ class TestMockAdvancedFeatures:
 
     def test_split_body(self):
         result = mock_command("split_body", {"body_name": "Block"})
-        assert result["body_name"] == "Block"
-        assert len(result["result_bodies"]) == 2
+        # The add-in's keys (handler_features.py::split_body, :1243): the plane
+        # branch answers feature_name and the plane, never result_bodies.
+        assert result["feature_name"] == "Split1"
+        assert result["splitting_plane"] == "xy"
+        assert set(result) - {"ok", "deltas", "mode"} == {
+            "feature_name",
+            "splitting_plane",
+        }
+
+    def test_split_body_by_body(self):
+        result = mock_command(
+            "split_body", {"body_name": "Block", "splitting_body": "Tool"}
+        )
+        # The other branch (:1242) answers splitting_body instead of the plane.
+        assert result["feature_name"] == "Split1"
+        assert result["splitting_body"] == "Tool"
+        assert set(result) - {"ok", "deltas", "mode"} == {
+            "feature_name",
+            "splitting_body",
+        }
 
     def test_split_face(self):
         result = mock_command("split_face", {"body_name": "Block"})
-        assert result["body_name"] == "Block"
-        assert result["faces_split"] > 0
+        # The add-in answers feature_name only (handler_features.py::split_face,
+        # :1264) - not body_name or a faces_split count it never computes.
+        assert result["feature_name"] == "SplitFace1"
+        assert set(result) - {"ok", "deltas", "mode"} == {"feature_name"}
 
     def test_offset_faces(self):
         result = mock_command(
