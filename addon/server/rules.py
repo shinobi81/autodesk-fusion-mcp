@@ -342,8 +342,10 @@ MOCK_DIVERGENCES: dict[str, str] = {
         "the synthetic deltas mock attaches to ordinary mutations always report a "
         "body added, so the add-in's 'nothing changed in the snapshot' warning "
         "never fires for them even when the real call moved nothing measurable; "
-        "execute_code is the reverse case, answering unchanged deltas and raising "
-        "the warning in mock as it does live"
+        "execute_code is the reverse case: mock answers its own unchanged scene's "
+        "deltas and raises the warning for any script that may write, where the "
+        "add-in raises it only when the snapshot really did not move (a read-only "
+        "script gets neither on either side)"
     ),
 }
 
@@ -1528,6 +1530,13 @@ def revolve_axis_refusal(params: Mapping[str, Any]) -> _hints.Refusal | None:
         values["axis_direction_y"],
         values["axis_direction_z"],
     )
+    # Two components near DBL_MAX overflow hypot to inf, which would normalise to a
+    # zero unit vector; that is outside any length Fusion can store.
+    if not math.isfinite(math.hypot(*direction)):
+        return _hints.Refusal(
+            "INVALID_INPUT",
+            "Invalid input: axis_direction_x/y/z is outside the range Fusion can store",
+        )
     if any(direction):
         return None
     return _hints.Refusal(

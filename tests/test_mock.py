@@ -937,7 +937,7 @@ class TestMockAdvancedFeatures:
                 "angle": 3,
             },
         )
-        # The add-in's keys (handler_features.py::draft_faces, :1220): the feature
+        # The add-in's keys (handler_features.py::draft_faces, :1231): the feature
         # it created, not the body it was handed.  The value is mock's own - it
         # resolves no features.
         assert result["feature_name"] == "Draft1"
@@ -959,7 +959,7 @@ class TestMockAdvancedFeatures:
 
     def test_split_body(self):
         result = mock_command("split_body", {"body_name": "Block"})
-        # The add-in's keys (handler_features.py::split_body, :1243): the plane
+        # The add-in's keys (handler_features.py::split_body, :1254): the plane
         # branch answers feature_name and the plane; the old mock answered body_name
         # and result_bodies, a key the add-in never sends.
         assert result["feature_name"] == "Split1"
@@ -979,7 +979,7 @@ class TestMockAdvancedFeatures:
         result = mock_command(
             "split_body", {"body_name": "Block", "splitting_body": "Tool"}
         )
-        # The other branch (:1242) answers splitting_body instead of the plane.
+        # The other branch (:1253) answers splitting_body instead of the plane.
         assert result["feature_name"] == "Split1"
         assert result["splitting_body"] == "Tool"
         assert set(result) - _ENVELOPE_KEYS == {
@@ -1001,7 +1001,7 @@ class TestMockAdvancedFeatures:
     def test_split_face(self):
         result = mock_command("split_face", {"body_name": "Block"})
         # The add-in answers feature_name only (handler_features.py::split_face,
-        # :1264) — the old mock answered body_name and a faces_split count the
+        # :1275) — the old mock answered body_name and a faces_split count the
         # add-in never sends.
         assert result["feature_name"] == "SplitFace1"
         assert set(result) - _ENVELOPE_KEYS == {"feature_name"}

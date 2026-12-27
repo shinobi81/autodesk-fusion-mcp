@@ -441,6 +441,28 @@ def test_a_bad_revolve_axis_value_is_refused_on_both_sides(
     assert refused["hints"] == addon_hints.classify(raised.value)[1]
 
 
+def test_two_near_dbl_max_axis_components_are_refused(bound_handler):
+    """Two components near DBL_MAX overflow hypot to inf: refused, not zero."""
+    handler = bound_handler(FakeDesign())
+    params = {
+        "angle": 90,
+        "sketch_name": "Sketch1",
+        "axis_direction_x": 1.5e308,
+        "axis_direction_y": 1.5e308,
+    }
+
+    with pytest.raises(addon_hints.Refusal) as raised:
+        handler.revolve(**params)
+
+    refused = mock.mock_command("revolve", params)
+
+    assert refused["ok"] is False
+    assert refused["error_kind"] == raised.value.error_kind == "INVALID_INPUT"
+    assert "outside the range Fusion can store" in refused["error_message"]
+    assert refused["error_message"] == str(raised.value)
+    assert refused["hints"] == addon_hints.classify(raised.value)[1]
+
+
 def test_a_zero_axis_is_judged_before_the_sketch_lookup(bound_handler):
     """A bad direction and a missing sketch reports the direction on both sides."""
     handler = bound_handler(FakeDesign(bodies=[FakeBody("Body1")]))
