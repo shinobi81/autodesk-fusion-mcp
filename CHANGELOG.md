@@ -7,6 +7,23 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 Versions before 0.3.0 use the shared date 2026-11-01, the day this project was tagged
 and published; they are the fork history.
 
+## [0.20.1] - 2026-12-27
+
+A **patch**: #286 refuses a thickness no feature can build, replacing a wrong
+success and an `UNKNOWN` refusal with `INVALID_INPUT` and no contract change; the
+release PR touches only version files and this entry.
+
+### Fixed
+
+- **`shell` and `thicken_surface` refuse a thickness no feature can build**
+  (#242, #286). `thickness` of `10**400` was admitted by `shell`'s type guard and
+  unjudged by `thicken_surface`, so real mode raised an `OverflowError` that matched
+  no hints rule and classified `UNKNOWN`, while mock answered `ok: true`. The shared
+  `rules.thickness_refusal` now answers `INVALID_INPUT` - one sentence and its own
+  hints per shape (not a number, too large for a float, not finite, zero or less) -
+  raised by both handlers before the body lookup and answered by mock; mock no
+  longer defaults a missing thickness to 0.1.
+
 ## [0.20.0] - 2026-12-27
 
 A **minor**: the reply keys mock answers are renamed or dropped in #281, so a client
@@ -1760,6 +1777,7 @@ reporting a result it had only echoed back.
 - First tagged release: the MCP server, the Fusion add-in, 90+ tools, mock mode, and
   the structured error envelope (`ok`, `error_kind`, `hints`, `traceback`).
 
+[0.20.1]: https://github.com/shinobi81/autodesk-fusion-mcp/compare/v0.20.0...v0.20.1
 [0.20.0]: https://github.com/shinobi81/autodesk-fusion-mcp/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/shinobi81/autodesk-fusion-mcp/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/shinobi81/autodesk-fusion-mcp/compare/v0.17.0...v0.18.0

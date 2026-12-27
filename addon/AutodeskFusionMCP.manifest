@@ -6,7 +6,7 @@
   "description": {
     "": "Autodesk Fusion MCP Server"
   },
-  "version": "0.20.0",
+  "version": "0.20.1",
   "runOnStartup": false,
   "supportedOS": "windows|mac",
   "editEnabled": true
