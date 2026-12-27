@@ -403,18 +403,29 @@ def test_the_handler_and_the_mock_refuse_a_zero_revolve_axis_alike(bound_handler
     assert refused["hints"] == addon_hints.classify(raised.value)[1]
 
 
-@pytest.mark.parametrize("direction", ["0", None, [0], {"x": 0}])
-def test_a_non_number_revolve_axis_direction_is_refused(bound_handler, direction):
-    """A raw socket caller is not the schema: non-numbers are refused, not crashed."""
-    sketch = FakeSketch(name="Sketch1", profile_count=1)
-    handler = bound_handler(FakeDesign(sketches=[sketch]))
-    params = {
-        "angle": 90,
-        "sketch_name": "Sketch1",
-        "axis_direction_x": direction,
-        "axis_direction_y": 0,
-        "axis_direction_z": 0,
-    }
+@pytest.mark.parametrize(
+    ("field", "value", "fragment"),
+    [
+        # A numeric string is not a number: the handler would crash on dx * dx.
+        ("axis_direction_x", "1", "must be a number"),
+        ("axis_direction_x", None, "must be a number"),
+        ("axis_direction_y", [0], "must be a number"),
+        ("axis_origin_x", {"x": 0}, "must be a number"),
+        ("axis_origin_x", True, "must be a number"),
+        ("axis_direction_x", "0", "must be a number"),
+        # 10**400 is a valid JSON number whose float() raises OverflowError.
+        ("axis_direction_x", 10**400, "outside the range Fusion can store"),
+        ("axis_origin_x", 10**400, "outside the range Fusion can store"),
+        ("axis_direction_x", float("nan"), "must be finite"),
+        ("axis_origin_y", float("inf"), "must be finite"),
+    ],
+)
+def test_a_bad_revolve_axis_value_is_refused_on_both_sides(
+    bound_handler, field, value, fragment
+):
+    """A raw socket caller is not the schema: bad values are refused, not crashed."""
+    handler = bound_handler(FakeDesign())
+    params = {"angle": 90, "sketch_name": "Sketch1", field: value}
 
     with pytest.raises(addon_hints.Refusal) as raised:
         handler.revolve(**params)
@@ -423,6 +434,7 @@ def test_a_non_number_revolve_axis_direction_is_refused(bound_handler, direction
 
     assert refused["ok"] is False
     assert refused["error_kind"] == raised.value.error_kind == "INVALID_INPUT"
+    assert fragment in refused["error_message"]
     assert refused["error_message"] == str(raised.value)
     assert refused["hints"] == addon_hints.classify(raised.value)[1]
 
@@ -1790,6 +1802,7 @@ _DIVERGENCES = {
     "import_path_not_checked",
     "mock_object_info_shape",
     "no_design_model",
+    "no_op_warning_never_fires",
     "operation_not_judged",
     "parameters_failed",
     "revolve_axis_snap",

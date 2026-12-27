@@ -334,7 +334,14 @@ MOCK_DIVERGENCES: dict[str, str] = {
         "mock echoes the requested axis; the add-in snaps it to the profile's "
         "sketch plane and adds axis_snapped_to_sketch_plane and note when the "
         "requested origin is off that plane, which depends on the sketch's frame - "
-        "mock has no sketch model to snap against"
+        "mock has no sketch model to snap against; for the same reason mock "
+        "answers ok for an axis leaving the sketch plane where the add-in "
+        "refuses AXIS_OUT_OF_PLANE"
+    ),
+    "no_op_warning_never_fires": (
+        "mock's synthetic deltas always report a body added, so the add-in's "
+        "'nothing changed in the snapshot' warning never fires in mock, even for "
+        "a call whose real snapshot would be identical"
     ),
 }
 
@@ -1475,25 +1482,50 @@ def direction_refusal(direction: str) -> _hints.Refusal | None:
 
 
 def revolve_axis_refusal(params: Mapping[str, Any]) -> _hints.Refusal | None:
-    """The refusal a zero-length revolve axis direction earns, or None.
+    """The refusal a revolve axis value earns, or None.
 
-    ``axis_direction_x/y/z`` default to (1, 0, 0), the handler's own defaults. A
-    zero vector has no axis to revolve about; the handler refuses it before it
-    builds the construction line, and mock mode answers the same sentence rather
-    than inventing a fallback axis.
+    ``axis_origin_*`` default to 0 and ``axis_direction_*`` to (1, 0, 0), the
+    handler's own defaults. Each value must be a number in Fusion's range and
+    finite - a numeric string, an int too large for ``float()`` (``10**400`` is a
+    valid JSON number) or NaN/Infinity would otherwise reach the handler's
+    arithmetic as an untyped error and mock mode as a crash or a NaN reply. A zero
+    direction has no axis to revolve about; the handler refuses it before it builds
+    the construction line, and mock mode answers the same sentence rather than
+    inventing a fallback axis.
     """
-    raw = (
-        params.get("axis_direction_x", 1),
-        params.get("axis_direction_y", 0),
-        params.get("axis_direction_z", 0),
+    values: dict[str, float] = {}
+    for field, default in (
+        ("axis_origin_x", 0),
+        ("axis_origin_y", 0),
+        ("axis_origin_z", 0),
+        ("axis_direction_x", 1),
+        ("axis_direction_y", 0),
+        ("axis_direction_z", 0),
+    ):
+        value = params.get(field, default)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return _hints.Refusal(
+                "INVALID_INPUT",
+                f"Invalid input: {field} must be a number, got {value!r}",
+            )
+        try:
+            magnitude = float(value)
+        except OverflowError:
+            return _hints.Refusal(
+                "INVALID_INPUT",
+                f"Invalid input: {field} is outside the range Fusion can store",
+            )
+        if not math.isfinite(magnitude):
+            return _hints.Refusal(
+                "INVALID_INPUT",
+                f"Invalid input: {field} must be finite, got {value!r}",
+            )
+        values[field] = magnitude
+    direction = (
+        values["axis_direction_x"],
+        values["axis_direction_y"],
+        values["axis_direction_z"],
     )
-    try:
-        direction = tuple(float(component) for component in raw)
-    except (TypeError, ValueError):
-        return _hints.Refusal(
-            "INVALID_INPUT",
-            f"Invalid input: axis_direction_x/y/z must be numbers, got {list(raw)!r}",
-        )
     if any(direction):
         return None
     return _hints.Refusal(

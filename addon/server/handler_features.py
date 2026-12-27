@@ -531,6 +531,9 @@ class FeatureCommands(_Contract):
         # and mock mode has no sketch to look up.
         if refusal := _rules.revolve_axis_refusal(
             {
+                "axis_origin_x": axis_origin_x,
+                "axis_origin_y": axis_origin_y,
+                "axis_origin_z": axis_origin_z,
                 "axis_direction_x": axis_direction_x,
                 "axis_direction_y": axis_direction_y,
                 "axis_direction_z": axis_direction_z,

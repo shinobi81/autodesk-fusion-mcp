@@ -255,7 +255,7 @@ at all is refused instead — `INVALID_INPUT`, where Fusion's own message is
 | Tool | Use cases | AutodeskFusion version | Description |
 | ---- | ---- | ---- | ---- |
 | `extrude` | ✅ cut a 15.7 g void from a box<br>✅ extruded a 3x3 rectangle 1 cm three ways — `positive`, `negative` and `symmetric` — each on the side it named (2707.1.23) (#232)<br>✅ cut 0.5 cm deep on the negative side from a 24 cm³ box (2707.1.23) (#232)<br>❌ `direction` `"both"` or `"Negative"` — refused as `INVALID_INPUT`: the value cannot be read, and defaulting it would build on the positive side and answer `ok: true` (2707.1.23) (#232) | 2707.1.23 | Extrude a sketch profile; `direction` (`positive`/`negative`/`symmetric`) picks the side, and `target_body` limits a cut/join/intersect |
-| `revolve` | ✅ revolved a 2x4 cm rectangle 360 deg<br>❌ axis out of the sketch plane — refused as `AXIS_OUT_OF_PLANE`: the axis left the profile's sketch plane, so Fusion never saw the call (2706.1.17)<br>❌ `axis_direction_x/y/z` all 0 — refused as `INVALID_INPUT`, "Invalid input: revolve axis direction is zero-length — pass axis_direction_x/y/z" (2707.1.23) (#281) | 2707.1.23 | Revolve about a model-space axis (must be coplanar with the profile); `target_body` limits a cut/join/intersect |
+| `revolve` | ✅ revolved a 2x4 cm rectangle 360 deg<br>✅ revolved a 2x2 cm rectangle on a z=25 sketch 90 deg about y — `axis_model_start` (0,0,25), `axis_model_end` (0,10,25), `body_count` 24 -> 25 (2707.1.23) (#281)<br>❌ axis out of the sketch plane — refused as `AXIS_OUT_OF_PLANE`: the axis left the profile's sketch plane, so Fusion never saw the call (2706.1.17)<br>❌ `axis_direction_x/y/z` all 0 — refused as `INVALID_INPUT`, "Invalid input: revolve axis direction is zero-length — pass axis_direction_x/y/z" (2707.1.23) (#281) | 2707.1.23 | Revolve about a model-space axis (must be coplanar with the profile); `target_body` limits a cut/join/intersect |
 | `sweep` | ✅ swept a circle on xz along a line on xy | 2706.1.17 | Sweep a profile along a path; `target_body` limits a cut/join/intersect |
 | `loft` | ✅ lofted a square at z=0 to a circle at z=10 | 2706.1.17 | Loft between two or more profiles; `target_body` limits a cut/join/intersect |
 | `fillet` | ✅ filleted the four top edges at r=0.3<br>❌ radius above half an edge — `3 : Fillet1 / Compute Failed // ASM_BL_SETBACK_TOO_LARGE -   The fillet/chamfer could not be created where edges meet at a corner.` — `radius=50` on a 10 cm box, 2706.1.17 (#191) | 2706.1.17 | Round edges: all/top/bottom/vertical, or `edge_indices` / `edge_points` |
@@ -290,6 +290,12 @@ a 1x1 cut 0.5 cm deep on the negative side removed 3.925 g from a 24 cm³ box.
 **`revolve`** — 2026-11-28, `2706.1.17`, #164: revolved a 2x4 cm rectangle 360 deg about
 the vertical model axis at x=10: `body_count` 1 -> 2, `axis_model_start` (10,0,0),
 `axis_model_end` (10,10,0)
+
+**`revolve` on a z=25 sketch** — 2026-12-27, `2707.1.23`, #281: on `Sketch20` (a 2x2 cm
+rectangle at `origin_x=1` on a plane offset to z=25), `revolve(angle=90,
+axis_origin_z=25.0, axis_direction_x=0, axis_direction_y=1)` answered `Revolve3`,
+`axis_model_start` [0.0, 0.0, 25.0], `axis_model_end` [0.0, 10.0, 25.0], `deltas`
+body_count 24 -> 25, mass_g 1779.52 -> 1878.16
 
 **`revolve` zero-length axis** — 2026-12-27, `2707.1.23`, #281:
 `revolve(angle=90, axis_direction_x=0, axis_direction_y=0, axis_direction_z=0)`
@@ -334,8 +340,8 @@ spacing: `body_count` 2 -> 3, `R-Pattern1`
 `body_count` 3 -> 5, `C-Pattern1`
 
 **`create_thread`** — 2026-11-28, `2706.1.17`, #164: cut an M10x1.5 6g thread on a Ø10
-mm cylinder's lateral face: `face_diameter_cm` 1.0, `thread_diameter_cm` 0.9997,
-`is_modeled` true
+mm cylinder's lateral face (`is_modeled=true` in the request): `face_diameter_cm` 1.0,
+`thread_diameter_cm` 0.9997
 
 **`draft_faces`** — 2026-11-28, `2706.1.17`, #164: drafted a body's vertical faces by 2
 deg, `face_count` reported

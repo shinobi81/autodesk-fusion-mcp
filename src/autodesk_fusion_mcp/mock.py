@@ -476,8 +476,8 @@ def _extrude(p: dict) -> dict:
 
 
 def _revolve(p: dict) -> dict:
-    # The direction is judged before the target body, as the handler judges it:
-    # both are parameter-only, and the direction is the earlier check there.
+    # The axis values are judged before the target body, as the handler judges
+    # them: both are parameter-only, and the axis is the earlier check there.
     if refusal := revolve_axis_refusal(p):
         return _refusal_error(refusal)
     refused = _target_body_error(p)
