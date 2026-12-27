@@ -1,6 +1,6 @@
 # Tools
 
-All 105 tools this server exposes, grouped by what they do. Every tool returns the same
+All 106 tools this server exposes, grouped by what they do. Every tool returns the same
 envelope — `ok`, plus tool-specific fields, plus `deltas` for mutations — and failures come
 back as data (`error_kind`, `hints`, `traceback`) rather than exceptions.
 
@@ -9,8 +9,9 @@ identical — also carries `warning: "nothing changed in the snapshot: …"`, be
 `ok: true` alone reads as success to a caller that stops there. It is information, never
 a refusal: clipping nothing can be exactly what was asked. Commands whose success the
 snapshot cannot judge (`set_parameter`, `suppress_feature`, `unsuppress_feature`, `undo`,
-`move_body`, `delete_all`, `delete_feature`, `set_color`, `create_ucs`, `auto_constrain`,
-`split_face`, `create_thread`) never carry it, each for a reason recorded beside it in
+`move_body`, `move_component`, `delete_all`, `delete_feature`, `set_color`, `create_ucs`,
+`auto_constrain`, `split_face`, `create_thread`) never carry it, each for a reason
+recorded beside it in
 `addon/server/mutation_commands.py`. A command that sets a `warning` of its own keeps it
 — the CAM handlers use one for a partial failure — because that sentence describes the
 call that was just made, and this key never replaces it. A `mass_g_before`,
@@ -647,6 +648,7 @@ Passing both is refused from the parameters alone, so real and mock mode answer 
 | Tool | Use cases | AutodeskFusion version | Description |
 | ---- | ---- | ---- | ---- |
 | `create_component` | ✅ created `C1` | 2706.1.17 | Create a sub-assembly component |
+| `move_component` | ✅ moved the imported 2×1×0.5 cm box 5 cm in X and rotated 90° about Z: `Move1`, bbox [4.5, -1.0]..[5.5, 1.0], persisted across `computeAll()` | 2707.1.23 | Move a component occurrence rigidly — rotate about a world axis through the origin, then translate by x/y/z (cm) — as one parametric Move feature over the bodies of the occurrence and its nested occurrences. `component_name` is an occurrence label or a unique component name; repeated calls compose |
 | `add_joint` | ✅ a revolute joint from two Ø10 mm cylindrical faces | 2706.1.17 | Joint between two components |
 | `set_joint_value` | ✅ drove `Revolute 1` to 45 deg | 2706.1.17 | Drive a joint and read the value back (angles in deg, slides in cm) |
 | `create_as_built_joint` | ✅ a rigid as-built joint between two components | 2706.1.17 | Joint from current positions |
@@ -656,6 +658,20 @@ Passing both is refused from the parameters alone, so real and mock mode answer 
 
 **`create_component`** — 2026-11-26, `2706.1.17`, #158: created `C1`; a body added to it
 is counted in the snapshot
+
+**`move_component`** — 2026-12-27, `2707.1.23`, #271: imported `import-step-probe.step`
+(a 2×1×0.5 cm box at the origin), then
+`move_component(component_name="(Unsaved) (1):1", x=5.0, rotation_axis="z",
+rotation_angle=90)` answered `feature_name` `Move1`, `component` `(Unsaved) (1)`,
+`occurrence` `(Unsaved) (1):1`, `bodies` [`Body1`], `translation` [5.0, 0.0, 0.0],
+`bounding_box` min [4.5, -1.0, -0.25] max [5.5, 1.0, 0.25] size [1.0, 2.0, 0.5],
+deltas `body_count` 1→1, `mass_g` 7.85→7.85, `bbox_before` [-1.001, -0.501,
+-0.251]..[1.001, 0.501, 0.251] → `bbox_after` [4.499, -1.001, -0.251]..[5.501,
+1.001, 0.251]. `design.computeAll()` after the call kept the moved box (snapshot
+`bbox` [4.499, -1.001, -0.251]..[5.501, 1.001, 0.251]) and the timeline held
+`['Group1', 'Move1']`; `get_bounding_box` `Body1` answered the moved box naming
+`(Unsaved) (1)`/`(Unsaved) (1):1`; an unknown name answered `NAME_NOT_FOUND`
+`Component or occurrence 'Nope' not found`
 
 **`add_joint`** — 2026-11-28, `2706.1.17`, #164: a revolute joint from two Ø10 mm
 cylindrical faces: `Revolute 1`, `RevoluteJointMotion`

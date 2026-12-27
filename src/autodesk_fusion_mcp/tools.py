@@ -237,7 +237,7 @@ def _target_body(reaches: str) -> dict:
 def _tool(
     _name: str, _title: str, _description: str, *, required=(), **properties
 ) -> dict:
-    """One tool entry: the wrapper all 105 of them share.
+    """One tool entry: the wrapper all 106 of them share.
 
     ``required`` and every property are keyword arguments, so a schema reads as
     the arguments it describes rather than as five levels of dict literal.  The
@@ -810,6 +810,39 @@ TOOLS: list[dict] = [
         parent_name={
             "type": "string",
             "description": "Parent component name (omit for root)",
+        },
+    ),
+    _tool(
+        "move_component",
+        "Move Component",
+        (
+            "Move a component occurrence rigidly: rotate about a world axis through "
+            "the origin, then translate by x/y/z (cm), as one parametric Move "
+            "feature over the bodies the occurrence holds, including nested "
+            "occurrences. Names the occurrence by occurrence label or unique "
+            "component name; repeated calls compose."
+        ),
+        required=["component_name"],
+        component_name={
+            "type": "string",
+            "description": (
+                "Occurrence label or unique component name (list_components reports "
+                "both)"
+            ),
+        },
+        x={"type": "number", "default": 0, "description": "Translation along X (cm)"},
+        y={"type": "number", "default": 0, "description": "Translation along Y (cm)"},
+        z={"type": "number", "default": 0, "description": "Translation along Z (cm)"},
+        rotation_axis={
+            "type": "string",
+            "enum": ["x", "y", "z"],
+            "default": "z",
+            "description": "World axis through the origin to rotate about",
+        },
+        rotation_angle={
+            "type": "number",
+            "default": 0,
+            "description": "Rotation in degrees about rotation_axis",
         },
     ),
     _tool(
@@ -2903,7 +2936,7 @@ _IDEMPOTENT = _READ_ONLY | {
 
 for _t in TOOLS:
     _name = _t["name"]
-    # One loop rather than 105 schema edits: the gate validates every tool against
+    # One loop rather than 106 schema edits: the gate validates every tool against
     # this dict, and a client that skips the gate to reach :9876 directly must not
     # be the only caller an undeclared argument slips past.  A tool's inputSchema
     # lists every argument it accepts, so anything else is refused by name.

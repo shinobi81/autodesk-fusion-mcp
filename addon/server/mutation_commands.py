@@ -48,6 +48,7 @@ MUTATION_COMMANDS: frozenset[str] = frozenset(
         "set_timeline_position",
         # body ops
         "move_body",
+        "move_component",
         "boolean_operation",
         # import: unlike import_mesh's mesh bodies, a STEP import adds B-rep bodies
         "import_step",
@@ -115,6 +116,12 @@ NO_OP_EXEMPT: dict[str, str] = {
         "translation with '3 : invalid transform', measured on 2706.1.17 - while the "
         "root box is a union, so a body moved inside another's extents changes none "
         "of the three measures (measured: a 1 cm move that answered 'nothing changed')"
+    ),
+    "move_component": (
+        "a rigid move leaves body count and mass unchanged, and the union box can "
+        "stay identical when the component moves inside another body's extents - the "
+        "same reason move_body is here; the Move feature and its reply are the "
+        "evidence, as move_body's are"
     ),
     "set_color": "an appearance changes no body's mass, count or bounding box",
     "set_parameter": (

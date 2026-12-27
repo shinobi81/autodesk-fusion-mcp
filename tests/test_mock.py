@@ -136,6 +136,38 @@ class TestMockSceneQuery:
             "For a mesh (STL, OBJ, 3MF), call import_mesh.",
         ]
 
+    def test_move_component(self):
+        result = mock_command(
+            "move_component",
+            {
+                "component_name": "A:1",
+                "x": 2.0,
+                "rotation_axis": "y",
+                "rotation_angle": 90,
+            },
+        )
+        assert result["feature_name"] == "Move1"
+        assert result["component"] == "A:1"
+        assert result["occurrence"] == "A:1"
+        assert result["bodies"] == ["Body1"]
+        assert result["body_count"] == 1
+        assert result["translation"] == [2.0, 0, 0]
+        assert result["rotation_axis"] == "y"
+        assert result["rotation_angle"] == 90
+        assert result["bounding_box"]["size"] == [1.0, 1.0, 1.0]
+        assert result["deltas"]["body_count_delta"] == 1
+
+    def test_move_component_refuses_an_unknown_axis(self):
+        result = mock_command(
+            "move_component",
+            {"component_name": "A", "rotation_axis": "diagonal"},
+        )
+        assert result["ok"] is False
+        assert result["error_kind"] == "INVALID_INPUT"
+        assert result["error_message"] == (
+            "Unknown rotation_axis 'diagonal' — use x, y or z"
+        )
+
     def test_create_box_parametric_numeric(self):
         result = mock_command(
             "create_box_parametric",

@@ -73,6 +73,11 @@ CASES = [
         },
         "Unknown line_position",
     ),
+    (
+        "move_component",
+        {"component_name": "A", "rotation_axis": "diagonal"},
+        "rotation_axis",
+    ),
 ]
 
 
@@ -254,6 +259,7 @@ def test_every_declared_enum_matches_the_set_the_add_in_refuses():
     ``Refusal`` instead.
     """
     from addon.server.rules import (
+        COMPONENT_ROTATION_AXES,
         DIRECTION_NAMES,
         EDGE_SELECTIONS,
         EXPORT_FORMATS,
@@ -278,6 +284,7 @@ def test_every_declared_enum_matches_the_set_the_add_in_refuses():
         # too, so deleting the enum would reopen the hole rather than move it.
         ("draw_circles", "axis", ("x", "y")),
         ("set_design_type", "design_type", ("parametric", "direct")),
+        ("move_component", "rotation_axis", COMPONENT_ROTATION_AXES),
     ]
     for tool, prop, refused in answered:
         spec = tools.get_tool_by_name(tool)

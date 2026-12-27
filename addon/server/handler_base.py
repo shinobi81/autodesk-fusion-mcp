@@ -195,6 +195,7 @@ class HandlerBase:
             "create_ucs",
             # assembly
             "create_component",
+            "move_component",
             "add_joint",
             "set_joint_value",
             "create_as_built_joint",

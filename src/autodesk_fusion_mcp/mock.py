@@ -53,6 +53,7 @@ from ._rules import (
     joint_geometry_refusal,
     joint_selector_refusal,
     keep_cells_refusal,
+    move_component_refusal,
     offset_distance_refusal,
     perpendicular_axis_refusal,
     point3d_refusal,
@@ -640,6 +641,30 @@ def _move_body(p: dict) -> dict:
         "feature_name": "Move1",
         "body": p.get("body_name", "Body1"),
         "translation": [p.get("x", 0), p.get("y", 0), p.get("z", 0)],
+    }
+
+
+def _move_component(p: dict) -> dict:
+    if refused := move_component_refusal(p):
+        return _refusal_error(refused)
+    name = p["component_name"].strip()
+    return {
+        # The add-in's keys.  Name, occurrence and bodies are echoed placeholders -
+        # mock has no design to resolve them in
+        # (``MOCK_DIVERGENCES["no_design_model"]``).
+        "feature_name": "Move1",
+        "component": name,
+        "occurrence": name,
+        "bodies": ["Body1"],
+        "body_count": 1,
+        "translation": [p.get("x", 0), p.get("y", 0), p.get("z", 0)],
+        "rotation_axis": p.get("rotation_axis", "z"),
+        "rotation_angle": p.get("rotation_angle", 0),
+        "bounding_box": {
+            "min": [0.0, 0.0, 0.0],
+            "max": [1.0, 1.0, 1.0],
+            "size": [1.0, 1.0, 1.0],
+        },
     }
 
 
@@ -2431,6 +2456,7 @@ _DISPATCH: dict[str, Any] = {
     "mirror": _mirror,
     "rename_body": _rename_body,
     "move_body": _move_body,
+    "move_component": _move_component,
     "export_stl": _export_stl,
     "boolean_operation": _boolean_operation,
     "delete_all": _delete_all,

@@ -166,6 +166,7 @@ _EXEMPT = {
     "delete_all",
     "delete_feature",
     "move_body",
+    "move_component",
     "set_color",
     "set_parameter",
     "split_face",
@@ -219,6 +220,7 @@ _WORDS = [
     "ten",
     "eleven",
     "twelve",
+    "thirteen",
 ]
 
 

@@ -959,3 +959,148 @@ class AssemblyCommands(_Contract):
         groups = root.rigidGroups
         groups.add(occs, include_children)
         return {"created": True, "component_count": occs.count}
+
+    def _occurrence_for_move(self, name: str):
+        """The occurrence a placement name selects: label first, then component name.
+
+        Occurrence labels win because they are unique; a component name placed more
+        than once is refused with every label rather than answered for the first, as
+        ``_one_body`` does for bodies.
+        """
+        root = self._root()
+        wanted = name.strip()
+        occurrences = list(root.allOccurrences)
+        by_label = [o for o in occurrences if self._occurrence_label(o) == wanted]
+        if len(by_label) == 1:
+            return by_label[0]
+        by_component = [o for o in occurrences if o.component.name == wanted]
+        if len(by_component) == 1:
+            return by_component[0]
+        if len(by_component) > 1:
+            labels = [self._occurrence_label(o) for o in by_component]
+            raise _hints.Refusal(
+                "INVALID_INPUT",
+                f"Component '{wanted}' is placed {len(by_component)} times: "
+                f"{', '.join(labels)} — pass the occurrence label",
+                hints=(
+                    f"Pass one of: {', '.join(labels)}",
+                    "list_components reports every occurrence label.",
+                ),
+            )
+        if wanted == root.name:
+            raise _hints.Refusal(
+                "INVALID_INPUT",
+                f"Cannot move the root component '{wanted}' — name an occurrence "
+                "under it",
+                hints=("list_components lists each occurrence label.",),
+            )
+        raise _hints.Refusal(
+            "NAME_NOT_FOUND",
+            f"Component or occurrence '{wanted}' not found",
+            hints=(
+                "Call list_components for the component names and occurrence labels.",
+            ),
+        )
+
+    def move_component(
+        self,
+        component_name: str,
+        x: float = 0.0,
+        y: float = 0.0,
+        z: float = 0.0,
+        rotation_axis: str = "z",
+        rotation_angle: float = 0.0,
+    ):
+        """Move every body under a component occurrence with one Move feature.
+
+        Measured on Fusion 2707.1.23: ``Occurrence.transform2`` and
+        ``Component.transformOccurrences`` are reset to identity by every design
+        recompute, and ``MoveFeatures`` refuses an Occurrence as an input entity; a
+        Move feature over the occurrence's BRep bodies persists across ``computeAll``
+        and lands in the timeline.  The matrix rotates about the named world axis
+        through the origin (radians in the API) and then translates by x/y/z (cm);
+        repeated calls compose as further Move features.
+        """
+        if refusal := _rules.move_component_refusal(
+            {
+                "component_name": component_name,
+                "x": x,
+                "y": y,
+                "z": z,
+                "rotation_axis": rotation_axis,
+                "rotation_angle": rotation_angle,
+            }
+        ):
+            raise refusal
+
+        occurrence = self._occurrence_for_move(component_name)
+        label = self._occurrence_label(occurrence)
+        root = self._root()
+        prefix = f"{label}+"
+        subtree = [occurrence] + [
+            o
+            for o in root.allOccurrences
+            if self._occurrence_label(o).startswith(prefix)
+        ]
+        bodies: list[Any] = []
+        for occ in subtree:
+            component_bodies = occ.bRepBodies
+            bodies.extend(
+                component_bodies.item(i)
+                for i in range(component_bodies.count)
+            )
+        if not bodies:
+            raise _hints.Refusal(
+                "INVALID_INPUT",
+                f"Component occurrence '{label}' holds no bodies to move",
+                hints=(
+                    "Name an occurrence whose component or children hold bodies; "
+                    "get_scene_info lists them.",
+                ),
+            )
+
+        matrix = adsk.core.Matrix3D.create()
+        if rotation_angle:
+            axes = {
+                "x": adsk.core.Vector3D.create(1.0, 0.0, 0.0),
+                "y": adsk.core.Vector3D.create(0.0, 1.0, 0.0),
+                "z": adsk.core.Vector3D.create(0.0, 0.0, 1.0),
+            }
+            matrix.setToRotation(
+                math.radians(rotation_angle),
+                axes[rotation_axis],
+                adsk.core.Point3D.create(0.0, 0.0, 0.0),
+            )
+        matrix.translation = adsk.core.Vector3D.create(x, y, z)
+
+        collection = adsk.core.ObjectCollection.create()
+        for body in bodies:
+            collection.add(body)
+        move_features = root.features.moveFeatures
+        inp = move_features.createInput(collection, matrix)
+        feature = move_features.add(inp)
+
+        mn = [float("inf")] * 3
+        mx = [float("-inf")] * 3
+        for body in bodies:
+            bb = body.boundingBox
+            lo = (bb.minPoint.x, bb.minPoint.y, bb.minPoint.z)
+            hi = (bb.maxPoint.x, bb.maxPoint.y, bb.maxPoint.z)
+            for axis in range(3):
+                mn[axis] = min(mn[axis], lo[axis])
+                mx[axis] = max(mx[axis], hi[axis])
+        return {
+            "feature_name": feature.name if feature is not None else None,
+            "component": occurrence.component.name,
+            "occurrence": label,
+            "bodies": [body.name for body in bodies],
+            "body_count": len(bodies),
+            "translation": [x, y, z],
+            "rotation_axis": rotation_axis,
+            "rotation_angle": rotation_angle,
+            "bounding_box": {
+                "min": mn,
+                "max": mx,
+                "size": [mx[i] - mn[i] for i in range(3)],
+            },
+        }

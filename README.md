@@ -7,7 +7,7 @@
 
 An MCP server that lets AI coding agents drive **Autodesk Fusion** (formerly Fusion 360):
 create sketches and features, assemble components, run CAM setups, measure, export, and
-look at the result. 105 tools over the [Model Context Protocol](https://modelcontextprotocol.io),
+look at the result. 106 tools over the [Model Context Protocol](https://modelcontextprotocol.io),
 with failures returned as structured data instead of exceptions.
 
 > **Beta.** Pre-1.0: tool behaviour can change between tags. From 0.16.0 this project
@@ -43,7 +43,7 @@ Autodesk Fusion, and any MCP client (Claude Code, Codex, Cursor, VS Code, …).
 
 ## What it can do
 
-105 tools in 19 groups — the full catalogue with descriptions is in
+106 tools in 19 groups — the full catalogue with descriptions is in
 **[docs/TOOLS.md](docs/TOOLS.md)**. The rows below are a sample.
 
 | Group | Examples |
@@ -55,7 +55,7 @@ Autodesk Fusion, and any MCP client (Claude Code, Codex, Cursor, VS Code, …).
 | Primitives | `create_box`, `create_cylinder`, `create_sphere`, `create_torus` |
 | Surfaces, sheet metal | `patch_surface`, `thicken_surface`, `create_flange`, `flat_pattern` |
 | Construction | `create_construction_plane`, `create_construction_axis`, `create_ucs` |
-| Assembly | `create_component`, `add_joint`, `set_joint_value`, `create_rigid_group` |
+| Assembly | `create_component`, `move_component`, `add_joint`, `set_joint_value`, `create_rigid_group` |
 | Inspection | `measure_distance`, `measure_angle`, `check_interference`, `get_physical_properties` |
 | CAM | `cam_create_setup`, `cam_create_operation`, `cam_generate_toolpath`, `cam_post_process` |
 | Import / export | `import_mesh`, `import_step`, `export_stl`, `export_step`, `export_f3d`, `export_view_sheet` |
