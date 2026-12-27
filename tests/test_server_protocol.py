@@ -1,10 +1,12 @@
-"""The MCP wiring, driven through the real protocol.
+"""The MCP wiring, driven through the server.
 
 Every handler in ``server.py`` used to be a closure inside ``main()``, so the
 wiring could only be exercised by launching the CLI — 104 of the module's 179
 statements had no test. ``build_server()`` makes the same wiring
-constructible, and ``mcp.client.Client`` drives it over the actual MCP protocol
-instead of calling the closures directly.
+constructible, and ``mcp.client.Client`` drives it instead of calling the
+closures directly: ``drive()`` defaults to v2's in-process dispatch (no
+handshake), and ``era="legacy"`` forces the ``initialize`` handshake and
+JSON-RPC framing a pre-2026 host uses.
 
 Socket-mode failures run against a fake add-in on a real loopback socket. The
 error envelopes are where the wiring used to lie about what happened, so they
@@ -21,8 +23,11 @@ import sys
 import threading
 
 import click
+import mcp.types as types
 import pytest
 from mcp.client import Client
+from mcp.shared.exceptions import MCPError
+from mcp.types.version import LATEST_HANDSHAKE_VERSION, LATEST_MODERN_VERSION
 
 from autodesk_fusion_mcp import reporting
 from autodesk_fusion_mcp import server as server_module
@@ -37,12 +42,19 @@ HOST = "127.0.0.1"
 READ_TIMEOUT = 10.0
 
 
-def drive(mode: str, check, port: int = 9876):
-    """Run ``check`` against one in-process client session."""
+def drive(mode: str, check, port: int = 9876, era: str = "auto"):
+    """Run ``check`` against one in-process client session.
+
+    ``era`` is the client's protocol mode: ``auto`` dispatches directly through
+    the runner (no initialize handshake), ``legacy`` forces the ``initialize``
+    handshake and JSON-RPC framing a pre-2026 host uses.
+    """
 
     async def scenario():
         mcp_server = server_module.build_server(mode, HOST, port)
-        async with Client(mcp_server, read_timeout_seconds=READ_TIMEOUT) as session:
+        async with Client(
+            mcp_server, mode=era, read_timeout_seconds=READ_TIMEOUT
+        ) as session:
             return await check(session)
 
     reset_connection()
@@ -52,12 +64,10 @@ def drive(mode: str, check, port: int = 9876):
         reset_connection()
 
 
-def error_text(exc: BaseException) -> str:
-    """Flatten an ExceptionGroup (3.11+) into its leaf messages."""
+def leaf_error(exc: BaseException) -> BaseException:
+    """The innermost exception of an ExceptionGroup (3.11+) chain."""
     nested = getattr(exc, "exceptions", None)
-    if nested:
-        return " ".join(error_text(child) for child in nested)
-    return f"{type(exc).__name__}: {exc}"
+    return leaf_error(nested[0]) if nested else exc
 
 
 def capture_main(monkeypatch, args: list[str]) -> list[tuple]:
@@ -194,18 +204,48 @@ class TestToolWiring:
         assert result.is_error is True
         assert "no_such_tool" in result.content[0].text
 
-
-class TestHandshake:
-    def test_the_handshake_reports_the_package_version(self):
-        """v2 reports an empty version unless one is passed: the SDK's version is
-        not ours, so the server names its own."""
+    def test_invalid_arguments_are_refused_before_fusion(self):
+        """v1's wrapper validated arguments too, in jsonschema's wording; the
+        gate's own message is what reaches the caller now, as a tool result."""
 
         async def check(session):
-            return session.server_info
+            return await session.call_tool(
+                "extrude", {"height": 1.0, "direction": "both"}
+            )
 
-        info = drive("mock", check)
+        result = drive("mock", check)
+        assert result.is_error is True
+        text = result.content[0].text
+        assert "INVALID_INPUT" in text
+        assert "Unknown direction: 'both'" in text
+
+
+class TestHandshake:
+    def test_the_discover_handshake_reports_the_package_version(self):
+        """v2 reports an empty version unless one is passed: the SDK's version is
+        not ours, so the server names its own.  ``drive()`` defaults to the
+        modern era, which negotiates through ``server/discover``."""
+
+        async def check(session):
+            return session.server_info, session.protocol_version
+
+        info, protocol = drive("mock", check)
         assert info.name == "autodesk-fusion-mcp"
         assert info.version == reporting.package_version()
+        assert protocol == LATEST_MODERN_VERSION
+
+    def test_the_legacy_initialize_handshake_reports_the_package_version(self):
+        """A pre-2026 host sends ``initialize``; the in-process default never
+        does, so the other era is driven here — protocol version and serverInfo
+        both come from the initialize result."""
+
+        async def check(session):
+            return session.server_info, session.protocol_version
+
+        info, protocol = drive("mock", check, era="legacy")
+        assert info.name == "autodesk-fusion-mcp"
+        assert info.version == reporting.package_version()
+        assert protocol == LATEST_HANDSHAKE_VERSION
 
 
 class TestResources:
@@ -265,11 +305,14 @@ class TestResources:
             return await session.read_resource("autodesk-fusion-mcp://nope")
 
         # anyio re-raises inside its task group, so the failure arrives wrapped;
-        # error_text() flattens it.  pytest.raises(Exception) holds on every
+        # leaf_error() unwraps it.  pytest.raises(Exception) holds on every
         # supported version because the group only ever wraps Exceptions.
         with pytest.raises(Exception) as caught:
             drive("mock", check)
-        assert "Unknown resource" in error_text(caught.value)
+        err = leaf_error(caught.value)
+        assert isinstance(err, MCPError)
+        assert err.code == types.INVALID_PARAMS
+        assert str(err) == "Unknown resource: autodesk-fusion-mcp://nope"
 
 
 class TestPrompts:
@@ -312,7 +355,10 @@ class TestPrompts:
 
         with pytest.raises(Exception) as caught:
             drive("mock", check)
-        assert "Unknown prompt" in error_text(caught.value)
+        err = leaf_error(caught.value)
+        assert isinstance(err, MCPError)
+        assert err.code == types.INVALID_PARAMS
+        assert str(err) == "Unknown prompt: no-such-prompt"
 
 
 class TestSocketFailures:
@@ -351,6 +397,50 @@ class TestSocketFailures:
         # The reply body, not a refused connection: the socket was used.
         assert "Expecting value" in text
         assert "Fusion" in text
+
+    def test_a_dead_socket_is_reported_not_raised(self):
+        """Nothing listening on the port: the connection failure must arrive as
+        an is_error tool result, not a JSON-RPC internal error."""
+
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            probe.bind((HOST, 0))
+            dead_port = probe.getsockname()[1]
+
+        async def check(session):
+            return await session.call_tool("ping", {})
+
+        result = drive("socket", check, port=dead_port)
+        text = result.content[0].text
+        assert result.is_error is True
+        assert "Error (ping)" in text
+        assert "Fusion" in text
+
+    def test_a_formatting_failure_stays_a_tool_result(self):
+        """v2 turns a handler exception into a JSON-RPC internal error; the
+        tool-result contract keeps it readable, so the formatting call is
+        guarded inside the handler."""
+
+        envelope = {
+            "status": "ok",
+            "result": {
+                "ok": True,
+                "deltas": {
+                    "body_count_before": 1,
+                    "body_count_after": 1,
+                    "body_count_delta": "not a number",
+                },
+            },
+        }
+        with FakeAddIn(envelope) as addin:
+
+            async def check(session):
+                return await session.call_tool("extrude", {"height": 1.0})
+
+            result = drive("socket", check, port=addin.port)
+
+        text = result.content[0].text
+        assert result.is_error is True
+        assert "ValueError" in text
 
     def test_status_resource_reports_a_disconnected_addin(self):
         with FakeAddIn(b"corrupt\n") as addin:

@@ -9,8 +9,9 @@ import json
 import logging
 import re
 import traceback
+from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any
+from typing import TypedDict
 
 import anyio
 import click
@@ -304,7 +305,8 @@ def _format_result(
 ) -> list[types.ContentBlock] | types.CallToolResult:
     """Render an addon/mock result into MCP content blocks.
 
-    * Error responses (``ok: False``) → text block with hints + isError=True.
+    * Error responses (``ok: False``) → text block with hints and ``is_error=True``
+      (``isError`` on the wire).
     * ``render_view`` success → text metadata + ImageContent for the PNG.
     * Everything else → text block listing result fields (+ deltas if any).
     """
@@ -401,9 +403,55 @@ _RESOURCE_TEMPLATES = {
 # One function per family, so the wiring reads a family at a time and
 # :func:`build_server` is four calls.  ``mode``/``host``/``port`` belong to the two
 # families that reach Fusion; templates and prompts are static.
+type _ListHandler[Result] = Callable[
+    [ServerRequestContext, types.PaginatedRequestParams | None],
+    Awaitable[Result],
+]
 
 
-def _register_tools(mode: str, host: str, port: int) -> dict[str, Any]:
+class _ToolHandlers(TypedDict):
+    on_list_tools: _ListHandler[types.ListToolsResult]
+    on_call_tool: Callable[
+        [ServerRequestContext, types.CallToolRequestParams],
+        Awaitable[types.CallToolResult],
+    ]
+
+
+class _ResourceHandlers(TypedDict):
+    on_list_resources: _ListHandler[types.ListResourcesResult]
+    on_read_resource: Callable[
+        [ServerRequestContext, types.ReadResourceRequestParams],
+        Awaitable[types.ReadResourceResult],
+    ]
+
+
+class _TemplateHandlers(TypedDict):
+    on_list_resource_templates: _ListHandler[types.ListResourceTemplatesResult]
+
+
+class _PromptHandlers(TypedDict):
+    on_list_prompts: _ListHandler[types.ListPromptsResult]
+    on_get_prompt: Callable[
+        [ServerRequestContext, types.GetPromptRequestParams],
+        Awaitable[types.GetPromptResult],
+    ]
+
+
+class _Handlers(
+    _ToolHandlers,
+    _ResourceHandlers,
+    _TemplateHandlers,
+    _PromptHandlers,
+):
+    """Every handler :func:`build_server` passes to ``Server(...)``.
+
+    TypedDicts rather than ``dict[str, Any]``: the checker then compares each
+    handler's signature with the ``on_*`` parameter the SDK declares, instead of
+    accepting any callable under any keyword.
+    """
+
+
+def _register_tools(mode: str, host: str, port: int) -> _ToolHandlers:
     """Advertise the tool list, and route each call through :func:`_send`."""
 
     async def list_tools(
@@ -463,7 +511,7 @@ def _register_tools(mode: str, host: str, port: int) -> dict[str, Any]:
     return {"on_list_tools": list_tools, "on_call_tool": call_tool}
 
 
-def _register_resources(mode: str, host: str, port: int) -> dict[str, Any]:
+def _register_resources(mode: str, host: str, port: int) -> _ResourceHandlers:
     """The three fixed URIs, read from the add-in or degraded to an error."""
 
     async def list_resources(
@@ -556,7 +604,7 @@ def _register_resources(mode: str, host: str, port: int) -> dict[str, Any]:
     }
 
 
-def _register_templates() -> dict[str, Any]:
+def _register_templates() -> _TemplateHandlers:
     """Advertise the templates the read dispatches on, so both tables agree."""
 
     async def list_resource_templates(
@@ -664,7 +712,7 @@ _PROMPTS = {
 }
 
 
-def _register_prompts() -> dict[str, Any]:
+def _register_prompts() -> _PromptHandlers:
     """Advertise the workflow prompts, and render one on request."""
 
     async def list_prompts(
@@ -706,7 +754,7 @@ def build_server(mode: str, host: str, port: int) -> Server:
     ``mode``/``host``/``port`` are forwarded to :func:`_send`.
     """
 
-    handlers: dict[str, Any] = {
+    handlers: _Handlers = {
         **_register_tools(mode, host, port),
         **_register_resources(mode, host, port),
         **_register_templates(),

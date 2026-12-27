@@ -330,7 +330,7 @@ class TestMockRenderView:
 class TestFormatResult:
     """_format_result converts mock/addon envelopes to MCP content blocks."""
 
-    def test_error_path_sets_isError(self):
+    def test_error_path_sets_is_error(self):
         result = {
             "ok": False,
             "error_kind": "PROFILE_NOT_CLOSED",

@@ -57,12 +57,11 @@ cover` and justified, rather than being paid for by moving the floor.
 
 Both gates live in `addopts`/CI rather than in one file's scope, so a subset is run with
 `--no-cov`. The uncovered statements are all printed by `--cov-report=term-missing`; the
-four below are by design, named by symbol because line numbers drift on every edit and a
-stale one reads as a waiver for code that no longer exists:
+three below are by design, named by symbol because line numbers drift on every edit and
+a stale one reads as a waiver for code that no longer exists:
 
-- `server.py`'s `bbox_before` branch: no mock sets it.
-- The unreachable prompt fallback: clients only ask for prompts `list_prompts`
-  advertised.
+- `server.py`'s `_schema_refusal` guard for a schema that declares no `properties`:
+  every shipped tool declares them, so no call reaches it.
 - The two lines inside `arun()` (`async with stdio_server()` and the `app.run` it
   awaits); `anyio.run(arun)` itself runs in the tests.
 - `__main__.py`'s click entry point.
