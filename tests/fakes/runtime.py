@@ -163,10 +163,22 @@ class FakeMatrix3D:
 
     def __init__(self):
         self.translation: FakeVector3D | None = None
+        #: What ``setToRotation(angle, axis, origin)`` was handed, or ``None`` when no
+        #: call site set a rotation.  The angle is in radians, as Fusion's signature is;
+        #: the handler converts from the schema's degrees.
+        self.rotation_angle: float | None = None
+        self.rotation_axis: FakeVector3D | None = None
+        self.rotation_origin: FakePoint3D | None = None
 
     @classmethod
     def create(cls) -> "FakeMatrix3D":
         return cls()
+
+    def setToRotation(self, angle, axis, origin) -> bool:
+        self.rotation_angle = angle
+        self.rotation_axis = axis
+        self.rotation_origin = origin
+        return True
 
 
 class FakeColor:

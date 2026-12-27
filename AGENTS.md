@@ -2,7 +2,7 @@
 
 ## Overview
 
-An MCP server (105 tools) connecting AI coding agents to Autodesk Fusion for CAD
+An MCP server (106 tools) connecting AI coding agents to Autodesk Fusion for CAD
 automation. Two pieces:
 
 1. **MCP server** (this repo) — speaks MCP over stdio, forwards commands over TCP
@@ -212,7 +212,7 @@ red `threads` check is never "fine, merge anyway", and failing to _query_ thread
 failure too: an unchecked merge is not a clean merge. Bot findings are review threads
 too — fix each one, or record in the thread why it does not apply.
 
-## Available tools (105)
+## Available tools (106)
 
 Grouped by area; `docs/TOOLS.md` has the argument-level description of each tool and
 `src/autodesk_fusion_mcp/tools.py` is the schema. A name not in this table is not a tool:
@@ -233,7 +233,7 @@ nothing has, and the build in the `Proven` cell beside it.
 | Surface Operations | `patch_surface`, `stitch_surfaces`, `thicken_surface`, `ruled_surface`, `trim_surface` |
 | Sheet Metal | `create_flange`, `create_bend`, `flat_pattern`, `unfold` |
 | Construction Geometry | `create_construction_plane`, `create_construction_axis`, `create_ucs` |
-| Assembly | `create_component`, `add_joint`, `create_as_built_joint`, `create_rigid_group`, `set_joint_value` |
+| Assembly | `create_component`, `move_component`, `add_joint`, `create_as_built_joint`, `create_rigid_group`, `set_joint_value` |
 | Inspection & Analysis | `measure_distance`, `measure_angle`, `get_physical_properties`, `create_section_analysis`, `check_interference`, `compare_meshes` |
 | Appearance & Parameters | `set_appearance`, `set_color`, `get_parameters`, `create_parameter`, `set_parameter`, `delete_parameter` |
 | Import | `import_mesh`, `import_step` |
@@ -353,7 +353,7 @@ accessor or a read-only builtin — answers `read_only: true` and carries
 neither the warning nor `deltas`, because a read that wears a mutation's warning teaches
 an agent to skip it (`addon/server/rules.py::script_may_write` is the gate, `#209` the
 measurement);
-a command exempt from that judgement (twelve today — `docs/TOOLS.md` lists them and
+a command exempt from that judgement (thirteen today — `docs/TOOLS.md` lists them and
 `addon/server/mutation_commands.py` records a reason for each) never carries the key.
 Each `mass_g_*` is the **whole design's** mass — every body a component holds is in it,
 counted once (measured on 2707.1.23, #222: summing `get_physical_properties` over the

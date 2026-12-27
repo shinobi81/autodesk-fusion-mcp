@@ -961,6 +961,9 @@ class FakeMoveFeatures:
         self.inputs: list[FakeMoveInput] = []
         self.added: list[FakeMoveInput] = []
         self.created: list[FakeFeature] = []
+        #: A direct design has no timeline, so Fusion's ``add`` returns nothing there;
+        #: set this in a test to model that answer.
+        self.return_none = False
 
     def createInput(self, input_entities, transform) -> FakeMoveInput:
         if not isinstance(transform, FakeMatrix3D):
@@ -973,10 +976,12 @@ class FakeMoveFeatures:
         self.inputs.append(created)
         return created
 
-    def add(self, inp: FakeMoveInput) -> FakeFeature:
+    def add(self, inp: FakeMoveInput) -> FakeFeature | None:
         if not isinstance(inp, FakeMoveInput):
             raise TypeError("moveFeatures.add takes the input createInput made")
         self.added.append(inp)
+        if self.return_none:
+            return None
         feature = FakeFeature(f"Move{len(self.added)}")
         self.created.append(feature)
         return feature

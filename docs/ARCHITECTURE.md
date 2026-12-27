@@ -85,7 +85,7 @@ branch instead of parsing prose (`TIMEOUT`, `NOT_ENTITLED`, `DESIGN_TYPE_MISMATC
 
 Mutations additionally carry `deltas` (body count, mass, bbox before/after) so a no-op
 is visible without a render, and a mutation that left all three identical carries a
-`warning` saying so — the deltas are the evidence, the warning is the verdict. Twelve
+`warning` saying so — the deltas are the evidence, the warning is the verdict. Thirteen
 commands are exempt (`NO_OP_EXEMPT` in `addon/server/mutation_commands.py`), each for a
 reason: a cosmetic thread or a split face changes nothing those three numbers can see.
 `execute_code` is the one that can carry neither: a script `rules.script_may_write`

@@ -11,7 +11,7 @@ The deltas contract itself — the snapshot's three measures, the
 `nothing changed in the snapshot` warning and the commands exempt from it — belongs
 to `AGENTS.md`, *Response shape*; the field-level reading every row below depends on
 is restated once here, and the contract itself is linked, not copied. `docs/TOOLS.md`
-names the twelve commands whose snapshot cannot answer, each with its reason recorded
+names the thirteen commands whose snapshot cannot answer, each with its reason recorded
 in `addon/server/mutation_commands.py`; those rows below say `no` in the
 `Deltas can judge?` column and name a measurement instead.
 
@@ -350,6 +350,7 @@ inside the union box, and `move_body` is exempt for exactly that reason.
 | Command | Deltas can judge? | Check to run | Correct looks like | Reply to read |
 | --- | --- | --- | --- | --- |
 | `move_body` | no | `get_bounding_box` | the box's centre moves by the vector, size unchanged | `min`/`max`/`center` |
+| `move_component` | no | `get_bounding_box`, `get_scene_info` | the occurrence's bodies move by the vector; a rotation changes the box's dimensions too | `bounding_box`, `feature_name` (a `MoveN` timeline entry) |
 | `scale_body` | yes | `get_bounding_box`, `get_physical_properties` | box scales about the anchor, mass scales cubically | `size` × factor, `mass_g_delta` > 0 |
 
 ### Worked example — move 3 cm, then scale ×2 about the origin
@@ -369,6 +370,28 @@ times its own mass to the design, and 212.214 g ÷ 7 is the 30.3 g the body weig
 `mass_g_delta` answers for the design, so read `get_physical_properties` for the body.
 `move_body`'s delta showed the union box growing — and would have shown nothing at all
 had the body moved inside another's extents.
+
+**`move_component` example** — rotate 90° about Z, then move 5 cm in X
+
+```text
+Fusion 2707.1.23
+import_step import-step-probe.step → occurrence (Unsaved) (1):1, bbox [-1,-0.5,-0.25]..[1,0.5,0.25]
+move_component (component_name="(Unsaved) (1):1", x=5.0, rotation_axis="z", rotation_angle=90)
+  OK  feature_name: Move1
+  deltas: body_count 1 → 1   mass_g 7.85 → 7.85
+          bbox_after min [4.499, -1.001, -0.251] max [5.501, 1.001, 0.251]
+  reply bounding_box min [4.5, -1.0, -0.25] max [5.5, 1.0, 0.25] size [1.0, 2.0, 0.5]
+design.computeAll()  → snapshot bbox stayed [4.499, -1.001, -0.251]..[5.501, 1.001, 0.251]
+  timeline: ['Group1', 'Move1']
+```
+
+`move_component` is in `NO_OP_EXEMPT` for the reason the row says: the count and mass do
+not move, and the union box can stay put if the component moves inside another body's
+extents. The reply's `bounding_box` and the `MoveN` timeline entry are the evidence.
+The measurement behind the implementation: `Occurrence.transform2` /
+`Component.transformOccurrences` are reset to identity by `design.computeAll()` and by
+adding a feature, and `MoveFeatures` refuses an `Occurrence` input — a Move feature over
+the occurrence's bodies is the persistent route, and the timeline records it.
 
 ## Family: surface
 

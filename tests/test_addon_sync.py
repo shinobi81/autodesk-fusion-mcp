@@ -153,6 +153,7 @@ _MUTATION_CONTRACT = {
     "loft",
     "mirror",
     "move_body",
+    "move_component",
     "offset_faces",
     "patch_surface",
     "rectangular_pattern",

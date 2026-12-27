@@ -824,6 +824,48 @@ PARAMETER_REFUSALS = [
         "Not a mesh file: part.step — call import_step for a STEP file",
         ("import_mesh takes STL, OBJ or 3MF; call import_step for a STEP file.",),
     ),
+    (
+        "move_component",
+        {"component_name": "  "},
+        "INVALID_INPUT",
+        "move_component needs a component_name naming an occurrence",
+        ("Pass a component name or occurrence label; list_components reports both.",),
+    ),
+    (
+        "move_component",
+        {"component_name": "A", "rotation_axis": "diagonal"},
+        "INVALID_INPUT",
+        "Unknown rotation_axis 'diagonal' — use x, y or z",
+        ("Pass rotation_axis as 'x', 'y' or 'z'.",),
+    ),
+    (
+        "move_component",
+        {"component_name": "A", "x": float("nan")},
+        "INVALID_INPUT",
+        "x must be finite, not nan",
+        ("Pass a finite number: x/y/z in cm, rotation_angle in degrees.",),
+    ),
+    (
+        "move_component",
+        {"component_name": "A", "rotation_angle": float("inf")},
+        "INVALID_INPUT",
+        "rotation_angle must be finite, not inf",
+        ("Pass a finite number: x/y/z in cm, rotation_angle in degrees.",),
+    ),
+    (
+        "move_component",
+        {"component_name": "A", "y": "3"},
+        "INVALID_INPUT",
+        "y must be a number, not '3'",
+        ("Pass a finite number: x/y/z in cm, rotation_angle in degrees.",),
+    ),
+    (
+        "move_component",
+        {"component_name": "A", "z": 10**400},
+        "INVALID_INPUT",
+        "z is outside the range Fusion can store",
+        ("Send a value in Fusion's numeric range.",),
+    ),
 ]
 
 
@@ -868,6 +910,12 @@ PARAMETER_REFUSALS = [
         "import_step_path_blank",
         "import_step_not_a_step",
         "import_mesh_step_path",
+        "move_component_name_blank",
+        "move_component_axis",
+        "move_component_x_finite",
+        "move_component_angle_finite",
+        "move_component_y_not_a_number",
+        "move_component_z_overflow",
     ],
 )
 def test_the_validator_and_mock_agree(
@@ -922,6 +970,20 @@ def test_a_usable_export_or_cam_target_is_refused_by_neither_side():
     assert rules.import_step_refusal({"file_path": "part.step"}) is None
     assert rules.import_step_refusal({"file_path": "PART.STP"}) is None
     assert rules.import_mesh_step_refusal({"file_path": "part.stl"}) is None
+    assert rules.move_component_refusal({"component_name": "A"}) is None
+    assert (
+        rules.move_component_refusal(
+            {
+                "component_name": "A:1",
+                "x": 1.0,
+                "y": 2.0,
+                "z": 3.0,
+                "rotation_axis": "z",
+                "rotation_angle": 90.0,
+            }
+        )
+        is None
+    )
     assert rules.export_target_refusal({"format": "stl"}) is None
     assert rules.export_target_refusal({"file_path": "out.step"}) is None
     assert rules.export_body_refusal({"format": "stl", "body_name": "Body1"}) is None

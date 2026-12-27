@@ -54,6 +54,10 @@ EXPORT_FORMATS = ("stl", "step", "stp", "f3d")
 #: the two tools cannot disagree about what a STEP path looks like.
 STEP_EXTENSIONS = (".step", ".stp")
 
+#: The world axes ``move_component`` rotates about, in the order the schema advertises
+#: them; ``tests/test_schema_gate.py`` pins the enum to this tuple.
+COMPONENT_ROTATION_AXES = ("x", "y", "z")
+
 #: The directions ``extrude`` and ``thicken_surface`` accept, in the order ``tools.py``
 #: advertises them.  ``test_schema_gate`` pins **both** schema enums to this one tuple
 #: and ``direction_refusal`` tests membership against it, so the gate and the refusal
@@ -1762,6 +1766,61 @@ def import_mesh_step_refusal(params: Mapping[str, Any]) -> _hints.Refusal | None
                 "import_mesh takes STL, OBJ or 3MF; call import_step for a STEP file.",
             ),
         )
+    return None
+
+
+def move_component_refusal(params: Mapping[str, Any]) -> _hints.Refusal | None:
+    """The refusal a ``move_component`` call with an unusable parameter earns, or None.
+
+    Pure: the name is judged as a name and the four numbers as finite numbers; whether
+    the name resolves to an occurrence, and whether that occurrence holds bodies, needs
+    the design and is the handler's refusal.
+    """
+    raw = params.get("component_name")
+    if not isinstance(raw, str) or not raw.strip():
+        return _hints.Refusal(
+            "INVALID_INPUT",
+            "move_component needs a component_name naming an occurrence",
+            hints=(
+                "Pass a component name or occurrence label; list_components reports "
+                "both.",
+            ),
+        )
+    axis = params.get("rotation_axis", "z")
+    if axis not in COMPONENT_ROTATION_AXES:
+        return _hints.Refusal(
+            "INVALID_INPUT",
+            f"Unknown rotation_axis '{axis}' — use x, y or z",
+            hints=("Pass rotation_axis as 'x', 'y' or 'z'.",),
+        )
+    for field in ("x", "y", "z", "rotation_angle"):
+        value = params.get(field, 0)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return _hints.Refusal(
+                "INVALID_INPUT",
+                f"{field} must be a number, not {value!r}",
+                hints=(
+                    "Pass a finite number: x/y/z in cm, rotation_angle in degrees.",
+                ),
+            )
+        try:
+            magnitude = float(value)
+        except OverflowError:
+            # An int too large for a float: ``float()`` raises here, and it would
+            # otherwise escape ``math.isfinite`` as an untyped error.
+            return _hints.Refusal(
+                "INVALID_INPUT",
+                f"{field} is outside the range Fusion can store",
+                hints=("Send a value in Fusion's numeric range.",),
+            )
+        if not math.isfinite(magnitude):
+            return _hints.Refusal(
+                "INVALID_INPUT",
+                f"{field} must be finite, not {value!r}",
+                hints=(
+                    "Pass a finite number: x/y/z in cm, rotation_angle in degrees.",
+                ),
+            )
     return None
 
 
