@@ -49,6 +49,8 @@ MUTATION_COMMANDS: frozenset[str] = frozenset(
         # body ops
         "move_body",
         "boolean_operation",
+        # import: unlike import_mesh's mesh bodies, a STEP import adds B-rep bodies
+        "import_step",
         # primitives
         "create_box",
         "create_box_parametric",

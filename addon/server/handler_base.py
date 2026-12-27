@@ -179,6 +179,7 @@ class HandlerBase:
             "export_view_sheet",
             "export",
             "import_mesh",
+            "import_step",
             "create_box_parametric",
             "boolean_operation",
             "delete_all",

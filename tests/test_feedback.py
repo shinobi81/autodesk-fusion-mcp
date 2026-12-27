@@ -251,6 +251,7 @@ _MUTATION_MOCK_NAMES = {
     # ``execute_code``'s deltas depend on the script: a provably read-only one carries
     # none (issue #209), so this sweep hands it one that may write.
     "execute_code": {"code": "design.rootComponent.bRepBodies.item(0).name = 'x'"},
+    "import_step": {"file_path": "part.step"},
     "boolean_operation": {"target_body": "Body1", "tool_body": "Body2"},
     "set_appearance": {"target_name": "Body1"},
     "project_geometry": {"source_name": "Body1"},

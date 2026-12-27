@@ -32,6 +32,7 @@ from addon.server import fusion_api as adsk
 from addon.server import hints as addon_hints
 from tests.fakes.bodies import FakeBody, FakeBoundingBox
 from tests.fakes.design import FakeComponent, FakeDesign, FakeOccurrence
+from tests.fakes.importing import FakeImportManager
 from tests.fakes.mesh import FakeMeshBodies
 from tests.fakes.runtime import (
     ORTHOGRAPHIC_CAMERA_TYPE,
@@ -286,8 +287,198 @@ class _LegacyEmptyImport:
         return None
 
 
+class TestImportStep:
+    """STEP import: one component occurrence under the target, named in the reply."""
+
+    def _handler(self, bound_handler, design, manager):
+        return bound_handler(design, app=SimpleNamespace(importManager=manager))
+
+    def test_imports_into_the_root_and_reports_the_occurrence_and_its_bodies(
+        self, bound_handler, tmp_path
+    ):
+        source = tmp_path / "part.step"
+        source.write_text("ISO-10303-21", encoding="utf-8")
+        design = FakeDesign(features=0)
+        manager = FakeImportManager()
+
+        result = self._handler(bound_handler, design, manager).import_step(str(source))
+
+        assert manager.options_seen[0].filename == str(source)
+        assert manager.imports == [(str(source), design.rootComponent.name)]
+        assert result == {
+            "imported": True,
+            "file_path": str(source),
+            "target_component": design.rootComponent.name,
+            "component": "Imported1",
+            "occurrence": "Imported1:1",
+            "bodies": ["Body1"],
+            "body_count": 1,
+            "bounding_box": {
+                "min": [0.0, 0.0, 0.0],
+                "max": [2.0, 1.0, 0.5],
+                "size": [2.0, 1.0, 0.5],
+            },
+        }
+
+    def test_imports_into_a_named_component(self, bound_handler, tmp_path):
+        source = tmp_path / "part.step"
+        source.write_text("ISO-10303-21", encoding="utf-8")
+        design = FakeDesign(features=0)
+        design.rootComponent.occurrences.add(FakeOccurrence(FakeComponent("Holder")))
+        manager = FakeImportManager(component_name="Bolt", occurrence_name="Bolt:1")
+
+        result = self._handler(bound_handler, design, manager).import_step(
+            str(source), component_name="Holder"
+        )
+
+        assert manager.imports == [(str(source), "Holder")]
+        assert result["target_component"] == "Holder"
+        assert result["component"] == "Bolt"
+        assert result["occurrence"] == "Bolt:1"
+
+    def test_two_bodies_union_their_bounding_box(self, bound_handler, tmp_path):
+        source = tmp_path / "part.step"
+        source.write_text("ISO-10303-21", encoding="utf-8")
+        bodies = [
+            FakeBody("Body1", bounding_box=FakeBoundingBox((0, 0, 0), (1, 1, 1))),
+            FakeBody("Body2", bounding_box=FakeBoundingBox((2, 2, 2), (4, 5, 6))),
+        ]
+        design = FakeDesign(features=0)
+        manager = FakeImportManager(bodies=bodies)
+
+        result = self._handler(bound_handler, design, manager).import_step(str(source))
+
+        assert result["bodies"] == ["Body1", "Body2"]
+        assert result["body_count"] == 2
+        assert result["bounding_box"] == {
+            "min": [0.0, 0.0, 0.0],
+            "max": [4.0, 5.0, 6.0],
+            "size": [4.0, 5.0, 6.0],
+        }
+
+    def test_an_uppercase_step_extension_is_accepted(self, bound_handler, tmp_path):
+        source = tmp_path / "PART.STP"
+        source.write_text("ISO-10303-21", encoding="utf-8")
+        design = FakeDesign(features=0)
+        manager = FakeImportManager()
+
+        result = self._handler(bound_handler, design, manager).import_step(str(source))
+
+        assert result["imported"] is True
+
+
+class TestImportStepRefusals:
+    """A STEP path is a file and an extension: the refusal names which one fails."""
+
+    def test_a_non_step_extension_is_refused_before_the_file_is_looked_up(
+        self, bound_handler
+    ):
+        with pytest.raises(addon_hints.Refusal) as raised:
+            bound_handler(FakeDesign()).import_step("part.obj")
+
+        assert raised.value.error_kind == "INVALID_INPUT"
+        assert str(raised.value) == "Not a STEP file: part.obj"
+        assert raised.value.hints == (
+            "import_step takes a .step or .stp file.",
+            "For a mesh (STL, OBJ, 3MF), call import_mesh.",
+        )
+
+    def test_a_blank_path_is_refused(self, bound_handler):
+        with pytest.raises(addon_hints.Refusal) as raised:
+            bound_handler(FakeDesign()).import_step("   ")
+
+        assert raised.value.error_kind == "INVALID_INPUT"
+        assert str(raised.value) == "import_step needs a file_path naming a STEP file"
+        assert raised.value.hints == ("Pass the path to a .step or .stp file.",)
+
+    def test_a_missing_file_is_invalid_input(self, bound_handler, tmp_path):
+        missing = tmp_path / "not-there.step"
+
+        with pytest.raises(addon_hints.Refusal) as raised:
+            bound_handler(FakeDesign()).import_step(str(missing))
+
+        assert raised.value.error_kind == "INVALID_INPUT"
+        assert str(raised.value) == f"STEP file not found: {missing}"
+        assert raised.value.hints == ("Pass a path to a file that exists.",)
+
+    def test_an_unknown_component_is_name_not_found(self, bound_handler, tmp_path):
+        source = tmp_path / "part.step"
+        source.write_text("ISO-10303-21", encoding="utf-8")
+        manager = FakeImportManager()
+        handler = bound_handler(
+            FakeDesign(features=0), app=SimpleNamespace(importManager=manager)
+        )
+
+        with pytest.raises(addon_hints.Refusal) as raised:
+            handler.import_step(str(source), component_name="Nope")
+
+        assert raised.value.error_kind == "NAME_NOT_FOUND"
+        assert str(raised.value) == "Component 'Nope' not found"
+        assert manager.imports == []
+
+    def test_fusions_internal_error_is_fusion_refused_with_import_hints(
+        self, bound_handler, tmp_path
+    ):
+        source = tmp_path / "broken.step"
+        source.write_text("this is not a step file", encoding="utf-8")
+        manager = FakeImportManager(
+            fail=RuntimeError("2 : InternalValidationError : pResult")
+        )
+        handler = bound_handler(
+            FakeDesign(features=0), app=SimpleNamespace(importManager=manager)
+        )
+
+        with pytest.raises(addon_hints.Refusal) as raised:
+            handler.import_step(str(source))
+
+        assert raised.value.error_kind == "FUSION_REFUSED"
+        assert str(raised.value) == (
+            f"Fusion could not import {source}: 2 : InternalValidationError : pResult"
+        )
+        assert raised.value.hints == (
+            "Check the file is a valid STEP file (ISO-10303-21) and is not corrupt.",
+            "Nothing was written; no component was created.",
+        )
+
+    def test_an_import_that_creates_nothing_is_fusion_refused(
+        self, bound_handler, tmp_path
+    ):
+        source = tmp_path / "empty.step"
+        source.write_text("ISO-10303-21", encoding="utf-8")
+        manager = FakeImportManager(empty=True)
+        handler = bound_handler(
+            FakeDesign(features=0), app=SimpleNamespace(importManager=manager)
+        )
+
+        with pytest.raises(addon_hints.Refusal) as raised:
+            handler.import_step(str(source))
+
+        assert raised.value.error_kind == "FUSION_REFUSED"
+        assert str(raised.value) == f"Fusion imported nothing from {source}"
+        assert raised.value.hints == (
+            "Check the file is a valid STEP file (ISO-10303-21).",
+        )
+
+
 class TestImportMeshRefusals:
     """A mesh file is a path and a file, so its refusals are not design lookups."""
+
+    def test_a_step_path_is_refused_with_the_import_step_hint(
+        self, bound_handler, tmp_path
+    ):
+        source = tmp_path / "part.step"
+        source.write_text("ISO-10303-21", encoding="utf-8")
+
+        with pytest.raises(addon_hints.Refusal) as raised:
+            bound_handler(FakeDesign()).import_mesh(str(source))
+
+        assert raised.value.error_kind == "INVALID_INPUT"
+        assert str(raised.value) == (
+            f"Not a mesh file: {source} — call import_step for a STEP file"
+        )
+        assert raised.value.hints == (
+            "import_mesh takes STL, OBJ or 3MF; call import_step for a STEP file.",
+        )
 
     def test_a_missing_file_is_invalid_input(self, bound_handler, tmp_path):
         missing = tmp_path / "not-there.stl"

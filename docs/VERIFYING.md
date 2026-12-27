@@ -58,6 +58,7 @@ A fresh solid appears: the body count rises by one, and so does the design's mas
 | `create_cylinder` | yes | `get_physical_properties` | volume equals πr²h | `body_count_delta` 1 |
 | `create_sphere` | yes | `get_physical_properties` | volume equals 4/3πr³ | `body_count_delta` 1 |
 | `create_torus` | yes | `get_physical_properties` | volume equals 2π²Rr² | `body_count_delta` 1 |
+| `import_step` | yes | `get_bounding_box`, `get_scene_info` | one more component occurrence holding the file's bodies, box in cm | `body_count_delta` = bodies in the file, `bounding_box` in the reply |
 
 The three rows above name `operation=new_body` because `revolve`, `sweep` and `loft`
 take the same `cut`/`join`/`intersect` argument `extrude` does: a `cut` of one of them

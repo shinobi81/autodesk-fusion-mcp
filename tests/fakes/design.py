@@ -19,7 +19,7 @@ test fails.
 from __future__ import annotations
 
 from collections.abc import Iterator
-from typing import ClassVar, cast
+from typing import Any, ClassVar, cast
 
 from .appearance import FakeAppearances
 from .bodies import FakeBody, FakeFace, FakePhysicalProperties
@@ -1493,8 +1493,10 @@ class FakeRoot:
             body.parentComponent = self
         self.sketches = FakeSketches(list(sketches))
         #: Fusion keeps mesh bodies apart from B-rep bodies; ``compare_meshes`` walks
-        #: this collection by name. Empty until a fixture supplies one.
-        self.meshBodies = FakeMeshBodies(list(mesh_bodies))
+        #: this collection by name. Empty until a fixture supplies one.  ``Any`` because
+        #: the import tests swap in narrower stand-ins (one with no ``add``, one with
+        #: only the pre-2025 ``addByFile``) to reach the handler's fallback branches.
+        self.meshBodies: Any = FakeMeshBodies(list(mesh_bodies))
         self.features = FakeFeatures(design)
         self.joints = FakeJoints()
         self.asBuiltJoints = FakeAsBuiltJoints()
@@ -1586,6 +1588,12 @@ def _default_bodies(design: FakeDesign | None) -> list[FakeBody]:
     return [FakeBody(f"Body{i + 1}") for i in range(count)]
 
 
+class FakeDocument:
+    """``design.parentDocument``: the one member the handler reads is ``name``."""
+
+    name = "fake-design"
+
+
 class FakeDesign:
     """A design: timeline, type, root component, parameters and interference.
 
@@ -1640,7 +1648,7 @@ class FakeDesign:
         #: A marker write Fusion accepts but does not apply — the state a caller must
         #: be able to tell apart from a move, because a read-back is the only proof.
         self.marker_ignores_write = False
-        self.parentDocument = type("FakeDocument", (), {"name": "fake-design"})()
+        self.parentDocument = FakeDocument()
         self.exportManager = FakeExportManager()
 
     @property

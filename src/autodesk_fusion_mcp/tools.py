@@ -237,7 +237,7 @@ def _target_body(reaches: str) -> dict:
 def _tool(
     _name: str, _title: str, _description: str, *, required=(), **properties
 ) -> dict:
-    """One tool entry: the wrapper all 104 of them share.
+    """One tool entry: the wrapper all 105 of them share.
 
     ``required`` and every property are keyword arguments, so a schema reads as
     the arguments it describes rather than as five levels of dict literal.  The
@@ -1036,6 +1036,26 @@ TOOLS: list[dict] = [
         },
     ),
     # ── import ─────────────────────────────────────────────────────────
+    _tool(
+        "import_step",
+        "Import STEP",
+        (
+            "Import a STEP file (.step/.stp) as a component occurrence. "
+            "Returns the imported component, its occurrence, its bodies and the "
+            "bounding box in cm. Use import_mesh for STL, OBJ or 3MF."
+        ),
+        required=["file_path"],
+        file_path={
+            "type": "string",
+            "description": "Absolute path to a STEP file (.step/.stp)",
+        },
+        component_name={
+            "type": "string",
+            "description": (
+                "Target component name to import into (omit for root component)"
+            ),
+        },
+    ),
     _tool(
         "import_mesh",
         "Import Mesh",
@@ -2883,7 +2903,7 @@ _IDEMPOTENT = _READ_ONLY | {
 
 for _t in TOOLS:
     _name = _t["name"]
-    # One loop rather than 104 schema edits: the gate validates every tool against
+    # One loop rather than 105 schema edits: the gate validates every tool against
     # this dict, and a client that skips the gate to reach :9876 directly must not
     # be the only caller an undeclared argument slips past.  A tool's inputSchema
     # lists every argument it accepts, so anything else is refused by name.

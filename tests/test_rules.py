@@ -800,6 +800,30 @@ PARAMETER_REFUSALS = [
             "working name for that mode is `from_solid`.",
         ),
     ),
+    (
+        "import_step",
+        {"file_path": "  "},
+        "INVALID_INPUT",
+        "import_step needs a file_path naming a STEP file",
+        ("Pass the path to a .step or .stp file.",),
+    ),
+    (
+        "import_step",
+        {"file_path": "part.obj"},
+        "INVALID_INPUT",
+        "Not a STEP file: part.obj",
+        (
+            "import_step takes a .step or .stp file.",
+            "For a mesh (STL, OBJ, 3MF), call import_mesh.",
+        ),
+    ),
+    (
+        "import_mesh",
+        {"file_path": "part.step"},
+        "INVALID_INPUT",
+        "Not a mesh file: part.step — call import_step for a STEP file",
+        ("import_mesh takes STL, OBJ or 3MF; call import_step for a STEP file.",),
+    ),
 ]
 
 
@@ -841,6 +865,9 @@ PARAMETER_REFUSALS = [
         "trim_keep_cells_null",
         "trim_keep_cells_superscript",
         "trim_self",
+        "import_step_path_blank",
+        "import_step_not_a_step",
+        "import_mesh_step_path",
     ],
 )
 def test_the_validator_and_mock_agree(
@@ -892,6 +919,9 @@ def test_a_usable_trim_target_is_refused_by_neither_side():
 
 def test_a_usable_export_or_cam_target_is_refused_by_neither_side():
     """The table above must not have turned a call Fusion accepts into a refusal."""
+    assert rules.import_step_refusal({"file_path": "part.step"}) is None
+    assert rules.import_step_refusal({"file_path": "PART.STP"}) is None
+    assert rules.import_mesh_step_refusal({"file_path": "part.stl"}) is None
     assert rules.export_target_refusal({"format": "stl"}) is None
     assert rules.export_target_refusal({"file_path": "out.step"}) is None
     assert rules.export_body_refusal({"format": "stl", "body_name": "Body1"}) is None
@@ -1511,6 +1541,7 @@ def test_a_usable_offset_distance_is_refused_by_neither_side(distance):
 #: reason, and the axis rehearsal this item removed was the one that was not.
 _DIVERGENCES = {
     "execute_code_runs_nothing",
+    "import_path_not_checked",
     "mock_object_info_shape",
     "no_design_model",
     "operation_not_judged",
