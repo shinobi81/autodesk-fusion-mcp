@@ -2,7 +2,7 @@
 MCP tool definitions for every command the AutodeskFusionMCP add-in supports.
 
 Each entry becomes a tool an MCP client can call.  The ``inputSchema`` is
-JSON Schema that the MCP SDK validates before forwarding arguments.
+JSON Schema that ``server._schema_refusal`` enforces before forwarding arguments.
 """
 
 import mcp.types as types

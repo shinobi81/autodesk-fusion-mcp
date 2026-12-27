@@ -219,7 +219,8 @@ def _send(
 
 
 def _fusion_error_result(name: str, exc: FusionError) -> types.CallToolResult:
-    """Render a structured add-in error as an isError tool result."""
+    """Render a structured add-in error as a tool result with ``is_error`` (wire
+    ``isError``)."""
     lines = [f"**{name}** ERROR ({exc.error_kind})", f"  {exc}"]
     if exc.hints:
         lines.append("  hints:")
@@ -305,8 +306,8 @@ def _format_result(
 ) -> list[types.ContentBlock] | types.CallToolResult:
     """Render an addon/mock result into MCP content blocks.
 
-    * Error responses (``ok: False``) → text block with hints and ``is_error=True``
-      (``isError`` on the wire).
+    * Error responses (``ok: False``) → text block with hints and ``is_error`` (wire
+      ``isError``).
     * ``render_view`` success → text metadata + ImageContent for the PNG.
     * Everything else → text block listing result fields (+ deltas if any).
     """

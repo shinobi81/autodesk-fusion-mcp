@@ -4,9 +4,10 @@ Every handler in ``server.py`` used to be a closure inside ``main()``, so the
 wiring could only be exercised by launching the CLI — 104 of the module's 179
 statements had no test. ``build_server()`` makes the same wiring
 constructible, and ``mcp.client.Client`` drives it instead of calling the
-closures directly: ``drive()`` defaults to v2's in-process dispatch (no
-handshake), and ``era="legacy"`` forces the ``initialize`` handshake and
-JSON-RPC framing a pre-2026 host uses.
+closures directly: ``drive()`` defaults to v2's in-process dispatch (``auto``
+probes ``server/discover``, falling back to ``initialize`` only if the probe
+is refused — this server answers it), and ``era="legacy"`` forces the
+``initialize`` handshake and JSON-RPC framing a pre-2026 host uses.
 
 Socket-mode failures run against a fake add-in on a real loopback socket. The
 error envelopes are where the wiring used to lie about what happened, so they
@@ -21,6 +22,7 @@ import socket
 import subprocess
 import sys
 import threading
+from typing import Literal
 
 import click
 import mcp.types as types
@@ -42,12 +44,18 @@ HOST = "127.0.0.1"
 READ_TIMEOUT = 10.0
 
 
-def drive(mode: str, check, port: int = 9876, era: str = "auto"):
+def drive(
+    mode: str,
+    check,
+    port: int = 9876,
+    era: Literal["auto", "legacy"] = "auto",
+):
     """Run ``check`` against one in-process client session.
 
-    ``era`` is the client's protocol mode: ``auto`` dispatches directly through
-    the runner (no initialize handshake), ``legacy`` forces the ``initialize``
-    handshake and JSON-RPC framing a pre-2026 host uses.
+    ``era`` is the client's protocol mode: ``auto`` probes ``server/discover``
+    in-process, falling back to ``initialize`` only if the probe is refused
+    (this server answers it); ``legacy`` forces the ``initialize`` handshake
+    and JSON-RPC framing a pre-2026 host uses.
     """
 
     async def scenario():
@@ -64,10 +72,11 @@ def drive(mode: str, check, port: int = 9876, era: str = "auto"):
         reset_connection()
 
 
-def leaf_error(exc: BaseException) -> BaseException:
-    """The innermost exception of an ExceptionGroup (3.11+) chain."""
-    nested = getattr(exc, "exceptions", None)
-    return leaf_error(nested[0]) if nested else exc
+def leaf_errors(exc: BaseException) -> list[BaseException]:
+    """Every leaf exception of a BaseExceptionGroup (3.11+) chain."""
+    if not isinstance(exc, BaseExceptionGroup):
+        return [exc]
+    return [leaf for child in exc.exceptions for leaf in leaf_errors(child)]
 
 
 def capture_main(monkeypatch, args: list[str]) -> list[tuple]:
@@ -204,7 +213,7 @@ class TestToolWiring:
         assert result.is_error is True
         assert "no_such_tool" in result.content[0].text
 
-    def test_invalid_arguments_are_refused_before_fusion(self):
+    def test_invalid_arguments_come_back_as_a_tool_result(self):
         """v1's wrapper validated arguments too, in jsonschema's wording; the
         gate's own message is what reaches the caller now, as a tool result."""
 
@@ -220,11 +229,11 @@ class TestToolWiring:
         assert "Unknown direction: 'both'" in text
 
 
-class TestHandshake:
-    def test_the_discover_handshake_reports_the_package_version(self):
+class TestNegotiation:
+    def test_the_discover_probe_reports_the_package_version(self):
         """v2 reports an empty version unless one is passed: the SDK's version is
         not ours, so the server names its own.  ``drive()`` defaults to the
-        modern era, which negotiates through ``server/discover``."""
+        modern era, which probes ``server/discover`` in-process."""
 
         async def check(session):
             return session.server_info, session.protocol_version
@@ -235,7 +244,7 @@ class TestHandshake:
         assert protocol == LATEST_MODERN_VERSION
 
     def test_the_legacy_initialize_handshake_reports_the_package_version(self):
-        """A pre-2026 host sends ``initialize``; the in-process default never
+        """A pre-2026 host sends ``initialize``; the in-process auto path never
         does, so the other era is driven here — protocol version and serverInfo
         both come from the initialize result."""
 
@@ -305,14 +314,14 @@ class TestResources:
             return await session.read_resource("autodesk-fusion-mcp://nope")
 
         # anyio re-raises inside its task group, so the failure arrives wrapped;
-        # leaf_error() unwraps it.  pytest.raises(Exception) holds on every
+        # leaf_errors() flattens it.  pytest.raises(Exception) holds on every
         # supported version because the group only ever wraps Exceptions.
         with pytest.raises(Exception) as caught:
             drive("mock", check)
-        err = leaf_error(caught.value)
-        assert isinstance(err, MCPError)
-        assert err.code == types.INVALID_PARAMS
-        assert str(err) == "Unknown resource: autodesk-fusion-mcp://nope"
+        errors = [e for e in leaf_errors(caught.value) if isinstance(e, MCPError)]
+        assert len(errors) == 1, errors
+        assert errors[0].code == types.INVALID_PARAMS
+        assert str(errors[0]) == "Unknown resource: autodesk-fusion-mcp://nope"
 
 
 class TestPrompts:
@@ -355,10 +364,10 @@ class TestPrompts:
 
         with pytest.raises(Exception) as caught:
             drive("mock", check)
-        err = leaf_error(caught.value)
-        assert isinstance(err, MCPError)
-        assert err.code == types.INVALID_PARAMS
-        assert str(err) == "Unknown prompt: no-such-prompt"
+        errors = [e for e in leaf_errors(caught.value) if isinstance(e, MCPError)]
+        assert len(errors) == 1, errors
+        assert errors[0].code == types.INVALID_PARAMS
+        assert str(errors[0]) == "Unknown prompt: no-such-prompt"
 
 
 class TestSocketFailures:
@@ -396,11 +405,12 @@ class TestSocketFailures:
         assert result.is_error is True
         # The reply body, not a refused connection: the socket was used.
         assert "Expecting value" in text
-        assert "Fusion" in text
+        assert "**ping** ERROR" in text
 
     def test_a_dead_socket_is_reported_not_raised(self):
         """Nothing listening on the port: the connection failure must arrive as
-        an is_error tool result, not a JSON-RPC internal error."""
+        an ``is_error`` tool result, not a protocol-level ``INTERNAL_ERROR`` the
+        caller would have to catch."""
 
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
             probe.bind((HOST, 0))
@@ -410,15 +420,15 @@ class TestSocketFailures:
             return await session.call_tool("ping", {})
 
         result = drive("socket", check, port=dead_port)
-        text = result.content[0].text
         assert result.is_error is True
+        text = result.content[0].text
         assert "Error (ping)" in text
-        assert "Fusion" in text
+        assert "Not connected to Fusion" in text
 
     def test_a_formatting_failure_stays_a_tool_result(self):
-        """v2 turns a handler exception into a JSON-RPC internal error; the
-        tool-result contract keeps it readable, so the formatting call is
-        guarded inside the handler."""
+        """v2 turns a handler exception into a protocol-level ``INTERNAL_ERROR``
+        the caller would get instead of an ``is_error`` result; the tool-result
+        contract keeps it readable, so the formatting call is guarded."""
 
         envelope = {
             "status": "ok",
