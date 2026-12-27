@@ -7,6 +7,35 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 Versions before 0.3.0 use the shared date 2026-11-01, the day this project was tagged
 and published; they are the fork history.
 
+## [0.19.0] - 2026-12-27
+
+A **minor**: the mock reply keys renamed or dropped in #277, and three refusal rules
+reclassified to `GEOMETRY_UNSUPPORTED` in #279.
+
+### Changed
+
+- **`draft_faces`, `split_body` and `split_face` mock replies carry the add-in's keys**
+  (#277). Mock answered `body_name` where the add-in answers `feature_name`, `split_body`
+  also answered a mock-only `result_bodies`, and `split_face` answered `faces_split`. The
+  reply keys now match the add-in (`body_name` → `feature_name` on all three,
+  `result_bodies` → `splitting_plane` or `splitting_body`, `faces_split` dropped), and the
+  three mocks apply the add-in's plane and `splitting_body` refusals. `draft_faces`
+  answers the bind guard's refusal for
+  an absent required argument instead of inventing `angle: 5`. A client reading the old
+  mock keys must update.
+- **Two `hints.py` rules are retagged to `GEOMETRY_UNSUPPORTED`, and the
+  point-on-a-body-with-no-edges rule is split out to agree with its raise site** (#279).
+  Fusion's `FILLET_NO_EDGE_FOUND` / `no fillet edge found` and a joint geometry whose axis
+  is zero-length now answer `GEOMETRY_UNSUPPORTED` where they answered `INVALID_INPUT`;
+  a client that branches on the old tag will see the new one. The table rule for a point
+  selector on a body with no edges (`has no edges, so no point`) now answers the
+  `GEOMETRY_UNSUPPORTED` kind the raise site already typed that sentence with, and its
+  table-level hints now address the empty body instead of a point miss. For
+  a direct-wire (socket) or direct `mock_command` call, a malformed `edge_points` entry
+  answers `INVALID_INPUT` with `[x, y, z]` shape hints instead of the match-failure/
+  `edge_tolerance` hints; an MCP caller is still refused first by the tool schema
+  (`edge_points needs at least 3 items`).
+
 ## [0.18.0] - 2026-12-27
 
 A **minor**: two tools are added (`import_step`, `move_component`), the
@@ -1686,6 +1715,7 @@ reporting a result it had only echoed back.
 - First tagged release: the MCP server, the Fusion add-in, 90+ tools, mock mode, and
   the structured error envelope (`ok`, `error_kind`, `hints`, `traceback`).
 
+[0.19.0]: https://github.com/shinobi81/autodesk-fusion-mcp/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/shinobi81/autodesk-fusion-mcp/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/shinobi81/autodesk-fusion-mcp/compare/v0.16.1...v0.17.0
 [0.16.1]: https://github.com/shinobi81/autodesk-fusion-mcp/compare/v0.16.0...v0.16.1
