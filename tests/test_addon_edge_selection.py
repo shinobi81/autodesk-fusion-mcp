@@ -627,7 +627,10 @@ def test_a_body_with_no_edges_cannot_be_selected_by_a_point(select):
     # must not classify back to INVALID_INPUT, which contradicted the raise site.
     kind, rule_hints = addon_hints.classify(str(raised.value))
     assert kind == "GEOMETRY_UNSUPPORTED"
-    assert any("no edges a point can select" in hint for hint in rule_hints), rule_hints
+    assert rule_hints == [
+        "That body has no edges a point can select; nothing was written.",
+        "Choose a body that has edges, or check it with list_edges.",
+    ]
 
 
 def test_a_wider_tolerance_accepts_a_further_point(select):
