@@ -305,8 +305,9 @@ the vertical model axis at x=10: `body_count` 1 -> 2, `axis_model_start` (10,0,0
 **`shell`** — 2026-11-28, `2706.1.17`, #164: removed the top face at a 0.25 cm wall:
 mass 623.14 -> 168.67 g, `faces_removed: 1`
 
-**`shell` face indices** — 2026-12-27, `2707.1.23`, #268: on a fresh 10×8×2 cm box
-`Body1`, `shell(thickness=0.25, face_indices=[0])` answered `Shell1`,
+**`shell` face indices** — 2026-12-27, `2707.1.23`, #268: on the 10×8×2 cm box
+`Body1` (after the `offset_faces` and `draft_faces` probes above),
+`shell(thickness=0.25, face_indices=[0])` answered `Shell1`,
 `faces_removed: 1`, `mass_g_delta` −1089.49; `face_indices=[99]` answered
 `INVALID_INPUT`, "Face index 99 is out of range — body 'Body1' has 11 face(s), so the
 valid indices run 0..10; call list_faces for its faces"; `face_selection="top"` beside
@@ -332,10 +333,10 @@ mm cylinder's lateral face: `face_diameter_cm` 1.0, `thread_diameter_cm` 0.9997,
 **`draft_faces`** — 2026-11-28, `2706.1.17`, #164: drafted a body's vertical faces by 2
 deg, `face_count` reported
 
-**`draft_faces` face indices** — 2026-12-27, `2707.1.23`, #268: on `Body1`,
-`draft_faces(angle=2, face_indices=[2])` answered `Draft1`, `face_count: 1`,
-`mass_g_delta` −0.603; `face_indices=[99]` answered the same `INVALID_INPUT` range
-refusal.
+**`draft_faces` face indices** — 2026-12-27, `2707.1.23`, #268: on `Body1` (after the
+`offset_faces` probe above), `draft_faces(angle=2, face_indices=[2])` answered
+`Draft1`, `face_count: 1`, `mass_g_delta` −0.603; `face_indices=[99]` answered the
+same `INVALID_INPUT` range refusal.
 
 **`split_body`** — 2026-11-28, `2706.1.17`, #164: split a body across xz: `body_count` 7
 -> 8, `Split1`

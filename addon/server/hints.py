@@ -278,7 +278,7 @@ _RULES: list[tuple[str, str, list[str]]] = [
         ],
     ),
     (
-        r"face index \S+ is not a whole number",
+        r"face index .* is not a whole number",
         "INVALID_INPUT",
         [
             "Face indices are whole numbers from list_faces; nothing was written.",
@@ -318,6 +318,16 @@ _RULES: list[tuple[str, str, list[str]]] = [
             "Fusion found no edge it can round among those given; nothing was written.",
             "Check list_edges for is_degenerate.",
             "Use a smaller radius: an edge shorter than the radius cannot take it.",
+        ],
+    ),
+    (
+        # draft_faces and offset_faces share _select_faces' four values; shell keeps
+        # its own top/bottom pair below.
+        r"unknown face_selection.*use all/top/bottom/vertical",
+        "INVALID_INPUT",
+        [
+            "face_selection is one of all / top / bottom / vertical.",
+            "Use face_indices (from list_faces) to name exact faces.",
         ],
     ),
     (

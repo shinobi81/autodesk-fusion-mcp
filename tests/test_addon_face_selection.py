@@ -191,7 +191,22 @@ def test_a_body_with_no_flat_top_refuses_and_says_where_it_lost(bound_handler):
     assert any("flat plane" in hint for hint in hints), hints
 
 
-def test_shell_refuses_an_unknown_selection_before_touching_a_body(bound_handler):
+def test_shell_without_a_selection_opens_the_top_face(bound_handler):
+    """The None default resolves to the documented top face, not to no selection."""
+    design = _design(box_faces())
+    handler = bound_handler(design)
+
+    result = handler.shell(thickness=0.2, body_name="Plate")
+
+    assert result["faces_removed"] == 1
+    assert _removed_faces(design) == [
+        design.rootComponent.bRepBodies.item(0).faces.item(0)
+    ]
+
+
+def test_shell_refuses_an_unknown_selection_without_building_a_feature(
+    bound_handler,
+):
     design = _design(box_faces())
     handler = bound_handler(design)
 
@@ -242,7 +257,8 @@ def test_draft_faces_with_face_indices_selects_exactly_them(bound_handler):
 
 def test_a_face_index_on_a_body_with_no_faces_says_so(bound_handler):
     body = FakeBody("Empty", faces=FakeCollection([]))
-    handler = bound_handler(FakeDesign(bodies=[body]))
+    design = FakeDesign(bodies=[body])
+    handler = bound_handler(design)
 
     with pytest.raises(RuntimeError) as raised:
         handler.shell(thickness=0.2, body_name="Empty", face_indices=[0])
@@ -250,6 +266,8 @@ def test_a_face_index_on_a_body_with_no_faces_says_so(bound_handler):
     message = str(raised.value)
     assert "it has no faces to index" in message
     assert "list_faces" in message
+    assert classify(raised.value)[0] == "INVALID_INPUT"
+    assert design.rootComponent.features.shellFeatures.inputs == []
 
 
 @pytest.mark.parametrize(
@@ -409,7 +427,14 @@ def test_mock_refuses_a_bad_face_selector(command, params):
 
     assert result["ok"] is False
     assert result["error_kind"] == "INVALID_INPUT"
-    assert result["hints"]
+    if "face_selection" in params:
+        assert any("not both" in hint for hint in result["hints"]), result["hints"]
+    elif params.get("face_indices") == []:
+        assert any("list_faces" in hint for hint in result["hints"]), result["hints"]
+    else:
+        assert any(
+            "whole numbers from list_faces" in hint for hint in result["hints"]
+        ), result["hints"]
 
 
 def test_mock_accepts_face_indices_on_each_tool():
@@ -423,6 +448,29 @@ def test_mock_accepts_face_indices_on_each_tool():
         ("split_face", {"body_name": "Body1", "face_indices": [0]}),
     ):
         assert mock_command(command, params)["ok"], command
+
+
+def test_mock_unknown_face_selection_matches_the_handler_on_draft_and_offset():
+    for command, params in (
+        ("draft_faces", {"body_name": "Body1", "angle": 2}),
+        ("offset_faces", {"body_name": "Body1", "distance": 0.2}),
+    ):
+        refused = mock_command(command, {**params, "face_selection": "sideways"})
+        assert refused["ok"] is False
+        assert refused["error_kind"] == "INVALID_INPUT"
+        assert "use all/top/bottom/vertical" in refused["error_message"]
+        assert any("all / top / bottom / vertical" in h for h in refused["hints"])
+
+
+def test_mock_shell_defaults_and_indices_echo_what_was_used():
+    default = mock_command("shell", {"thickness": 0.2, "body_name": "Box"})
+    by_index = mock_command(
+        "shell", {"thickness": 0.2, "body_name": "Box", "face_indices": [0, 0]}
+    )
+
+    assert (default["face_selection"], default["faces_removed"]) == ("top", 1)
+    assert by_index["face_selection"] is None
+    assert by_index["faces_removed"] == 1
 
 
 def test_mock_shell_judges_the_wall_before_the_selection():

@@ -292,7 +292,7 @@ def test_offset_faces_refuses_indices_beside_the_selection(plate):
 
     with pytest.raises(RuntimeError) as raised:
         plate.offset_faces(
-            "Bracket", distance=0.5, face_selection="vertical", face_indices=[1]
+            "Bracket", distance=0.5, face_selection="top", face_indices=[1]
         )
 
     assert "cannot be combined with face_indices" in str(raised.value)

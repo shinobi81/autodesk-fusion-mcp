@@ -737,7 +737,7 @@ def face_selector_refusal(params: Mapping[str, Any]) -> _hints.Refusal | None:
         return _hints.Refusal(
             "INVALID_INPUT",
             "face_indices was empty — name at least one face, or omit it to use "
-            "face_selection",
+            "the default selection",
         )
     for index in indices:
         if isinstance(index, bool) or not isinstance(index, int):
