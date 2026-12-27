@@ -5,9 +5,17 @@ import pytest
 from addon.server.cam_tool import build_tool_json
 from autodesk_fusion_mcp.mock import _DISPATCH, mock_command
 from autodesk_fusion_mcp.tools import TOOLS
-from tests.fakes.bodies import FakeBody, FakeFace
+from tests.fakes.bodies import (
+    FakeBody,
+    FakeBoundingBox,
+    FakeFace,
+    body_with_edges,
+)
 from tests.fakes.collection import FakeCollection
 from tests.fakes.design import FakeDesign
+from tests.fakes.features import FakeBRepCell, FakeThreadInfo
+from tests.fakes.runtime import FakePoint3D
+from tests.fakes.sketch import FakeSketch
 
 #: The three keys stripped from a successful mock reply to compare the tool's own.
 _ENVELOPE_KEYS = frozenset({"ok", "deltas", "mode"})
@@ -259,7 +267,7 @@ class TestMockFeatures:
         assert result["height"] == 3
         assert result["operation"] == "cut"
         assert result["direction"] == "positive", "the handler's own default"
-        assert "body_name" in result
+        assert result["feature_name"] == "Extrude1"
 
     def test_extrude_echoes_the_direction_it_judged(self):
         """An agent rehearsing needs to read back which side it asked for."""
@@ -282,23 +290,25 @@ class TestMockFeatures:
 
     def test_fillet(self):
         result = mock_command("fillet", {"radius": 0.5, "body_name": "Box"})
-        assert result["body_name"] == "Box"
+        assert result["feature_name"] == "Fillet1"
         assert result["radius"] == 0.5
 
     def test_chamfer(self):
         result = mock_command("chamfer", {"distance": 0.2, "body_name": "Box"})
-        assert result["body_name"] == "Box"
+        assert result["feature_name"] == "Chamfer1"
+        assert result["distance"] == 0.2
 
     def test_shell(self):
         result = mock_command("shell", {"thickness": 0.3, "body_name": "Box"})
-        assert result["body_name"] == "Box"
-        assert result["face_selection"] == "top"
+        assert result["feature_name"] == "Shell1"
+        assert result["thickness"] == 0.3
         assert result["faces_removed"] == 1
 
     def test_mirror(self):
         result = mock_command("mirror", {"mirror_plane": "xz", "body_name": "Box"})
+        assert result["feature_name"] == "Mirror1"
         assert result["mirror_plane"] == "xz"
-        assert "new_body_name" in result
+        assert "new_body_name" not in result
 
     def test_create_hole_reports_the_keys_agents_verify_against(self):
         # actual_diameter / resolved_center let a caller check what was made
@@ -315,15 +325,18 @@ class TestMockFeatures:
         )
         assert result["actual_diameter"] == 0.52
         assert result["resolved_center"][:2] == [22, 1.5]
-        assert result["body_name"] == "Plate"
+        # The add-in does not answer a body name: only feature_name, diameter,
+        # depth, actual_diameter and resolved_center.
+        assert "body_name" not in result
         # No cut_bodies: Feature.bodies reports the participant the handler set,
         # not what was cut, so the field would echo its own input. The measured
         # answer to "did it cut?" is the envelope's deltas.
         assert "cut_bodies" not in result
 
-    def test_create_hole_falls_back_to_body_index(self):
+    def test_create_hole_takes_body_index_without_answering_a_body_name(self):
         result = mock_command("create_hole", {"diameter": 0.5, "body_index": 1})
-        assert result["body_name"] == "Body2"
+        assert result["ok"] is True
+        assert "body_name" not in result
         assert "cut_bodies" not in result
 
 
@@ -349,7 +362,9 @@ class TestMockBodyOps:
                 "operation": "cut",
             },
         )
-        assert result["target_body"] == "A"
+        assert result["feature_name"] == "Combine1"
+        assert result["target"] == "A"
+        assert result["tool"] == "B"
         assert result["operation"] == "cut"
 
 
@@ -429,8 +444,8 @@ class TestMockNewGeometry:
                 "path_sketch_name": "PathSketch1",
             },
         )
-        assert result["path_sketch_name"] == "PathSketch1"
-        assert "body_name" in result
+        assert result["feature_name"] == "Sweep1"
+        assert "path_sketch_name" not in result
 
     def test_loft(self):
         result = mock_command(
@@ -439,7 +454,8 @@ class TestMockNewGeometry:
                 "profile_sketch_names": ["Top", "Bottom"],
             },
         )
-        assert result["profile_sketch_names"] == ["Top", "Bottom"]
+        assert result["feature_name"] == "Loft1"
+        assert result["profile_count"] == 2
 
     def test_create_polygon(self):
         result = mock_command("create_polygon", {"sides": 8, "radius": 2})
@@ -470,7 +486,7 @@ class TestMockNewGeometry:
         )
         assert result["diameter"] == 0.5
         assert result["depth"] == 2
-        assert result["body_name"] == "Plate"
+        assert result["feature_name"] == "Hole_mock"
 
     def test_rectangular_pattern(self):
         result = mock_command(
@@ -869,13 +885,18 @@ class TestMockAdvancedFeatures:
             },
         )
         assert result["feature_name"] == "Thread1"
-        assert result["body_name"] == "Bolt"
         assert result["thread_designation"] == "M8x1.25"
-        assert result["is_modeled"] is True
+        assert result["thread_type"] == "ISO Metric profile"
         # External by default, so the ISO external class - the same conditional
         # default the handler applies.
         assert result["thread_class"] == "6g"
         assert result["is_internal"] is False
+        # The add-in's keys, and null where mock has no face to measure.
+        assert result["face_diameter_cm"] is None
+        assert result["thread_diameter_cm"] is None
+        assert "body_name" not in result
+        assert "is_modeled" not in result
+        assert "note" not in result
 
     def test_draft_faces(self):
         result = mock_command(
@@ -975,10 +996,29 @@ class TestMockAdvancedFeatures:
             {
                 "body_name": "Widget",
                 "scale": 2.0,
+                "anchor_x": 1.0,
             },
         )
-        assert result["body_name"] == "Widget"
+        assert result["feature_name"] == "Scale1"
         assert result["scale"] == 2.0
+        assert result["anchor"] == [1.0, 0, 0]
+        assert result["reference_sketch"] == "ReferenceSketch_mock"
+
+    def test_scale_body_non_uniform_reports_three_factors(self):
+        result = mock_command(
+            "scale_body",
+            {
+                "body_name": "Widget",
+                "scale": 1.0,
+                "scale_x": 2.0,
+                "scale_y": 3.0,
+                "scale_z": 4.0,
+            },
+        )
+        assert result["scale_x"] == 2.0
+        assert result["scale_y"] == 3.0
+        assert result["scale_z"] == 4.0
+        assert "scale" not in result
 
 
 class TestMockDirectPrimitives:
@@ -991,10 +1031,11 @@ class TestMockDirectPrimitives:
                 "height": 3,
             },
         )
+        assert result["created"] is True
         assert result["length"] == 10
         assert result["width"] == 5
         assert result["height"] == 3
-        assert "body_name" in result
+        assert "body_name" not in result
 
     def test_create_cylinder(self):
         result = mock_command(
@@ -1004,11 +1045,13 @@ class TestMockDirectPrimitives:
                 "height": 8,
             },
         )
+        assert result["created"] is True
         assert result["radius"] == 2
         assert result["height"] == 8
 
     def test_create_sphere(self):
         result = mock_command("create_sphere", {"radius": 3})
+        assert result["created"] is True
         assert result["radius"] == 3
 
     def test_create_torus(self):
@@ -1019,6 +1062,7 @@ class TestMockDirectPrimitives:
                 "minor_radius": 1,
             },
         )
+        assert result["created"] is True
         assert result["major_radius"] == 5
         assert result["minor_radius"] == 1
 
@@ -1289,20 +1333,22 @@ class TestMockTimelineControl:
 
     def test_suppress_feature(self):
         result = mock_command("suppress_feature", {"feature_name": "Extrude1"})
-        assert result["feature_name"] == "Extrude1"
+        assert result["feature"] == "Extrude1"
         assert result["suppressed"] is True
+        assert "feature_name" not in result
 
     def test_unsuppress_feature(self):
         result = mock_command("unsuppress_feature", {"feature_name": "Extrude1"})
-        assert result["feature_name"] == "Extrude1"
-        assert result["suppressed"] is False
+        assert result["feature"] == "Extrude1"
+        assert result["unsuppressed"] is True
+        assert "suppressed" not in result
 
 
 class TestMockSurfaceOps:
     def test_patch_surface(self):
         result = mock_command("patch_surface", {"sketch_name": "Boundary1"})
-        assert result["sketch_name"] == "Boundary1"
-        assert "body_name" in result
+        assert result["feature_name"] == "Patch1"
+        assert result["continuity"] == "connected"
 
     def test_stitch_surfaces(self):
         result = mock_command(
@@ -1311,8 +1357,8 @@ class TestMockSurfaceOps:
                 "body_names": ["Surf1", "Surf2"],
             },
         )
-        assert result["body_names"] == ["Surf1", "Surf2"]
-        assert "result_body" in result
+        assert result["feature_name"] == "Stitch1"
+        assert result["body_count"] == 2
 
     def test_thicken_surface(self):
         result = mock_command(
@@ -1322,10 +1368,10 @@ class TestMockSurfaceOps:
                 "thickness": 0.2,
             },
         )
-        assert result["body_name"] == "Surf1"
+        assert result["feature_name"] == "Thicken1"
         assert result["thickness"] == 0.2
         assert result["direction"] == "symmetric"
-        assert "result_body" in result
+        assert "result_body" not in result
 
     def test_an_unknown_thicken_direction_is_refused(self):
         """Mock mode must not answer one-sided for a direction it cannot read.
@@ -1352,10 +1398,11 @@ class TestMockSurfaceOps:
                 "distance": 1.5,
             },
         )
-        assert result["edge_index"] == 2
         assert result["distance"] == 1.5
         assert result["rule_type"] == "normal"
         assert result["feature_name"] == "Ruled Surface1"
+        assert "edge_index" not in result
+        assert "result_body" not in result
 
     def test_an_internal_thread_defaults_to_the_internal_class(self):
         result = mock_command(
@@ -1393,8 +1440,9 @@ class TestMockSurfaceOps:
         # The mock has no geometry to split, so this is a shape, not a measurement:
         # one cell survives per index plus the one a trim has to remove.
         assert result["cells"] == 2
-        assert result["tool_name"] == "Cutter"
-        assert result["trimmed"] is True
+        assert "tool_name" not in result
+        assert "tool_plane" not in result
+        assert "trimmed" not in result
 
     def test_trim_surface_replies_indices_as_the_add_in_does(self):
         """A numeric string is admitted by the rule; the reply carries the int.
@@ -1438,8 +1486,9 @@ class TestMockSheetMetal:
                 "distance": 2.0,
             },
         )
-        assert result["body_name"] == "Sheet1"
+        assert result["feature_name"] == "Flange1"
         assert result["distance"] == 2.0
+        assert result["angle"] == 90
 
     def test_create_bend(self):
         result = mock_command(
@@ -1451,14 +1500,13 @@ class TestMockSheetMetal:
                 "angle": 45,
             },
         )
-        assert result["body_name"] == "Sheet1"
-        assert result["stationary_face_index"] == 1
+        assert result["feature_name"] == "Bend1"
         assert result["angle"] == 45
+        assert result["line_position"] == "center"
 
     def test_flat_pattern(self):
         result = mock_command("flat_pattern", {"body_name": "Sheet1"})
-        assert result["body_name"] == "Sheet1"
-        assert "flat_pattern_name" in result
+        assert result["feature_name"] == "FlatPattern1"
 
     def test_unfold(self):
         result = mock_command(
@@ -1468,8 +1516,7 @@ class TestMockSheetMetal:
                 "bend_indices": [0, 2, 3],
             },
         )
-        assert result["body_name"] == "Sheet1"
-        assert result["bends_unfolded"] == 3
+        assert result["feature_name"] == "Unfold1"
 
 
 class TestMockCAM:
@@ -1871,44 +1918,260 @@ def test_an_empty_body_name_is_refused(command, params):
     ]
 
 
-@pytest.fixture
-def feature_handler(bound_handler):
-    """Two bodies with faces: the parity cases take a body and return or refuse."""
-    bodies = [
-        FakeBody("Block", faces=FakeCollection([FakeFace()])),
-        FakeBody("Tool", faces=FakeCollection([FakeFace()])),
+def _plate_faces() -> list[FakeFace]:
+    """A top and a bottom face: enough for shell, hole and thicken."""
+    return [
+        FakeFace(
+            normal=(0.0, 0.0, 1.0),
+            bounding_box=FakeBoundingBox((0.0, 0.0, 2.0), (10.0, 10.0, 2.0)),
+        ),
+        FakeFace(
+            normal=(0.0, 0.0, -1.0),
+            bounding_box=FakeBoundingBox((0.0, 0.0, 0.0), (10.0, 10.0, 0.0)),
+        ),
     ]
-    return bound_handler(FakeDesign(bodies=bodies))
+
+
+def _sheet_metal_design() -> FakeDesign:
+    """A strip with a bend wall first, two flat faces, and a bend-line sketch."""
+    faces = [FakeFace(planar=False), FakeFace(planar=True), FakeFace(planar=True)]
+    body = FakeBody("Bracket", faces=FakeCollection(faces))
+    sketch = FakeSketch(name="Sketch1")
+    sketch.sketchCurves.sketchLines.addByTwoPoints(
+        FakePoint3D(4, 0, 0), FakePoint3D(4, 4, 0)
+    )
+    return FakeDesign(bodies=[FakeBody("DecoyBody"), body], sketches=[sketch])
+
+
+@pytest.fixture
+def parity_handler(bound_handler):
+    """A bound handler whose fake design can run each reply-key parity case."""
+
+    def factory(command):
+        if command in ("draft_faces", "split_body", "split_face"):
+            bodies = [
+                FakeBody("Block", faces=FakeCollection([FakeFace()])),
+                FakeBody("Tool", faces=FakeCollection([FakeFace()])),
+            ]
+            return bound_handler(FakeDesign(bodies=bodies))
+        if command in ("extrude", "revolve"):
+            return bound_handler(
+                FakeDesign(sketches=[FakeSketch(name="Sketch1", profile_count=1)])
+            )
+        if command == "sweep":
+            path = FakeSketch(name="Path", profile_count=0)
+            path.sketchCurves.sketchLines.addByTwoPoints(
+                FakePoint3D(0, 0, 0), FakePoint3D(5, 0, 0)
+            )
+            return bound_handler(
+                FakeDesign(sketches=[FakeSketch(name="Sketch1", profile_count=1), path])
+            )
+        if command == "loft":
+            return bound_handler(
+                FakeDesign(
+                    sketches=[
+                        FakeSketch(name="Sketch1", profile_count=1),
+                        FakeSketch(name="Sketch2", profile_count=1),
+                    ]
+                )
+            )
+        if command in ("fillet", "chamfer"):
+            body = body_with_edges(
+                "Plate",
+                [
+                    ((0.0, 0.0, 0.0), (1.0, 0.0, 0.0)),
+                    ((1.0, 0.0, 0.0), (1.0, 1.0, 0.0)),
+                ],
+            )
+            return bound_handler(FakeDesign(bodies=[body]))
+        if command in ("shell", "create_hole", "thicken_surface"):
+            name = "Surface" if command == "thicken_surface" else "Plate"
+            faces = _plate_faces()
+            if command == "thicken_surface":
+                faces = [FakeFace(planar=True), FakeFace(planar=False)]
+            body = FakeBody(name, faces=FakeCollection(faces))
+            return bound_handler(FakeDesign(bodies=[FakeBody("DecoyBody"), body]))
+        if command in ("mirror", "scale_body"):
+            return bound_handler(FakeDesign(bodies=[FakeBody("Bracket")]))
+        if command == "create_thread":
+            info = FakeThreadInfo.create(
+                False, False, "ISO Metric profile", "M10x1.5", "6g", True
+            )
+            face = FakeFace(
+                normal=(0.0, 0.0, 1.0), planar=False, radius=info.majorDiameter / 2
+            )
+            body = FakeBody("Body1", faces=FakeCollection([face]))
+            return bound_handler(FakeDesign(bodies=[body]))
+        if command == "boolean_operation":
+            return bound_handler(
+                FakeDesign(bodies=[FakeBody("Target"), FakeBody("Tool")])
+            )
+        if command == "patch_surface":
+            return bound_handler(
+                FakeDesign(sketches=[FakeSketch(name="Boundary", profile_count=1)])
+            )
+        if command == "stitch_surfaces":
+            return bound_handler(
+                FakeDesign(bodies=[FakeBody("SurfaceA"), FakeBody("SurfaceB")])
+            )
+        if command == "ruled_surface":
+            sketch = FakeSketch(name="Sketch1")
+            body = body_with_edges(
+                "Body1",
+                [
+                    ((0.0, 0.0, 0.0), (0.0, 10.0, 0.0)),
+                    ((0.0, 10.0, 0.0), (10.0, 10.0, 0.0)),
+                ],
+            )
+            return bound_handler(FakeDesign(bodies=[body], sketches=[sketch]))
+        if command == "trim_surface":
+            tool = FakeBody("Cutter")
+            surf = FakeBody("Surf1")
+            design = FakeDesign(bodies=[FakeBody("DecoyBody"), surf, tool])
+            design.rootComponent.features.trimFeatures.cell_bodies = [
+                FakeBRepCell(FakeBody("Cell0"), owner=surf),
+                FakeBRepCell(FakeBody("Cell1"), owner=surf),
+            ]
+            return bound_handler(design)
+        if command in ("suppress_feature", "unsuppress_feature"):
+            return bound_handler(FakeDesign(features=2))
+        if command == "create_flange":
+            body = body_with_edges(
+                "Bracket",
+                [
+                    ((0.0, 0.0, 0.0), (1.0, 0.0, 0.0)),
+                    ((1.0, 0.0, 0.0), (2.0, 0.0, 0.0)),
+                ],
+            )
+            return bound_handler(FakeDesign(bodies=[FakeBody("DecoyBody"), body]))
+        if command in ("create_bend", "flat_pattern", "unfold"):
+            return bound_handler(_sheet_metal_design())
+        if command in (
+            "create_box",
+            "create_cylinder",
+            "create_sphere",
+            "create_torus",
+        ):
+            return bound_handler(FakeDesign(features=0))
+        raise AssertionError(f"no parity fixture for {command}")
+
+    return factory
 
 
 @pytest.mark.parametrize(
     ("command", "params"),
     [
-        ("draft_faces", {"body_name": "Block", "angle": 2, "face_selection": "all"}),
-        ("split_body", {"body_name": "Block"}),
-        ("split_body", {"body_name": "Block", "splitting_body": "Tool"}),
+        pytest.param(
+            "draft_faces",
+            {"body_name": "Block", "angle": 2, "face_selection": "all"},
+            id="draft-faces",
+        ),
+        pytest.param("split_body", {"body_name": "Block"}, id="split-body-plane"),
+        pytest.param(
+            "split_body",
+            {"body_name": "Block", "splitting_body": "Tool"},
+            id="split-body-tool",
+        ),
         # A splitting_body wins without the handler reading splitting_plane.
-        (
+        pytest.param(
             "split_body",
             {
                 "body_name": "Block",
                 "splitting_body": "Tool",
                 "splitting_plane": "zz",
             },
+            id="split-body-ignores-plane",
         ),
-        ("split_face", {"body_name": "Block"}),
-    ],
-    ids=[
-        "draft-faces",
-        "split-body-plane",
-        "split-body-tool",
-        "split-body-ignores-plane",
-        "split-face",
+        pytest.param("split_face", {"body_name": "Block"}, id="split-face"),
+        ("extrude", {"height": 2.0, "sketch_name": "Sketch1"}),
+        ("revolve", {"angle": 90, "sketch_name": "Sketch1"}),
+        (
+            "sweep",
+            {
+                "profile_index": 0,
+                "path_sketch_name": "Path",
+                "sketch_name": "Sketch1",
+            },
+        ),
+        ("loft", {"profile_sketch_names": ["Sketch1", "Sketch2"]}),
+        ("fillet", {"radius": 0.5, "body_name": "Plate"}),
+        ("chamfer", {"distance": 0.2, "body_name": "Plate"}),
+        (
+            "shell",
+            {"thickness": 0.2, "body_name": "Plate", "face_selection": "top"},
+        ),
+        ("mirror", {"mirror_plane": "xy", "body_name": "Bracket"}),
+        ("create_hole", {"diameter": 0.5, "depth": 1.0, "body_name": "Plate"}),
+        ("create_thread", {"body_name": "Body1", "face_index": 0}),
+        ("scale_body", {"body_name": "Bracket", "scale": 2.0}),
+        (
+            "scale_body",
+            {
+                "body_name": "Bracket",
+                "scale": 1.0,
+                "scale_x": 2.0,
+                "scale_y": 3.0,
+                "scale_z": 4.0,
+            },
+        ),
+        (
+            "boolean_operation",
+            {"target_body": "Target", "tool_body": "Tool", "operation": "cut"},
+        ),
+        ("patch_surface", {"sketch_name": "Boundary"}),
+        (
+            "stitch_surfaces",
+            {"body_names": ["SurfaceB", "SurfaceA"], "tolerance": 0.05},
+        ),
+        (
+            "thicken_surface",
+            {"body_name": "Surface", "thickness": 0.2},
+        ),
+        (
+            "ruled_surface",
+            {
+                "body_name": "Body1",
+                "edge_index": 0,
+                "distance": 2.5,
+                "rule_type": "tangent",
+            },
+        ),
+        (
+            "trim_surface",
+            {"body_name": "Surf1", "keep_cells": [0], "tool_name": "Cutter"},
+        ),
+        (
+            "create_flange",
+            {"body_name": "Bracket", "edge_index": 1, "distance": 2.5},
+        ),
+        (
+            "create_bend",
+            {
+                "body_name": "Bracket",
+                "stationary_face_index": 1,
+                "bend_line_sketch": "Sketch1",
+                "angle": 30,
+            },
+        ),
+        ("flat_pattern", {"body_name": "Bracket"}),
+        ("unfold", {"body_name": "Bracket", "bend_indices": [2]}),
+        ("suppress_feature", {"feature_name": "Feature1"}),
+        ("unsuppress_feature", {"feature_name": "Feature1"}),
+        ("create_box", {"length": 10, "width": 5, "height": 3}),
+        ("create_cylinder", {"radius": 2, "height": 8}),
+        ("create_sphere", {"radius": 3}),
+        ("create_torus", {"major_radius": 5, "minor_radius": 1}),
     ],
 )
-def test_mock_reply_keys_are_the_add_in_keys(feature_handler, command, params):
-    """The key set is read off the handler, not from a literal mock could share."""
-    add_in_reply = getattr(feature_handler, command)(**params)
+def test_mock_reply_keys_are_the_add_in_keys(parity_handler, command, params):
+    """Every feature, surface and primitive mock answers the add-in's key set.
+
+    The key set is read off the handler, not from a literal mock could share: the
+    handler runs against a fake design and mock runs the same params, so a renamed
+    or dropped key on either side fails here rather than in a rehearsal.
+    """
+    handler = parity_handler(command)
+    add_in_reply = getattr(handler, command)(**params)
     mock_reply = mock_command(command, params)
 
     assert set(mock_reply) - _ENVELOPE_KEYS == set(add_in_reply)
