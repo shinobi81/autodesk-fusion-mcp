@@ -1621,24 +1621,45 @@ def test_a_missing_offset_distance_is_refused_not_defaulted():
     assert mock._offset_faces({})["error_kind"] == "INVALID_INPUT"
 
 
-def test_a_missing_draft_angle_is_refused_like_the_bind_guard(bound_handler):
-    """A direct mock call without the required angle answers the bind rejection.
+@pytest.mark.parametrize(
+    ("params", "missing"),
+    [
+        ({}, "body_name"),
+        ({"angle": 2}, "body_name"),
+        ({"body_name": "Block"}, "angle"),
+    ],
+    ids=["empty", "angle-only", "body-only"],
+)
+def test_a_missing_draft_argument_is_refused_like_the_bind_guard(
+    bound_handler, params, missing
+):
+    """A direct mock call omitting a required argument answers the bind rejection.
 
-    ``angle`` is required and has no handler default; ``execute_command``'s bind
-    guard refuses it (the schema gate does so on the shipped path), so mock must
-    answer that refusal rather than invent a number.
+    ``execute_command``'s bind guard refuses absent arguments in signature order
+    (``body_name`` before ``angle``) and the schema gate refuses them on the shipped
+    path; mock must answer that refusal rather than invent a number.  The hint text
+    is pinned literally too: both sides read one constant after the refactor, so
+    comparing them alone would not catch a reworded or emptied tuple.
     """
     handler = bound_handler(FakeDesign(bodies=[]))
 
-    add_in = handler.execute_command(
-        {"type": "draft_faces", "params": {"body_name": "Block"}}
-    )["result"]
+    add_in = handler.execute_command({"type": "draft_faces", "params": params})[
+        "result"
+    ]
 
-    refused = mock._draft_faces({"body_name": "Block"})
+    refused = mock._draft_faces(params)
 
     assert refused["ok"] is False
     assert refused["error_kind"] == add_in["error_kind"]
+    assert refused["error_message"] == (
+        f"draft_faces: missing a required argument: '{missing}'"
+    )
     assert refused["error_message"] == add_in["error_message"]
+    assert add_in["hints"] == [
+        "An argument is missing, or is not one this tool declares.",
+        "Compare the call against the tool's inputSchema (list_tools) or its row in "
+        "docs/TOOLS.md.",
+    ]
     assert refused["hints"] == add_in["hints"]
 
 

@@ -243,7 +243,7 @@ class TestMockForcedError:
 
 
 #: The names these commands look up, under the parameter each takes them by, plus the
-#: required parameters a rule now refuses when they are absent.  The names are given
+#: required parameters both sides refuse when they are absent.  The names are given
 #: because the body-naming mocks refuse an empty or absent one, the way
 #: ``_body_by_name`` does; a refused call is not a mutation, so it carries no deltas and
 #: TestMockDeltas would fail on it for the right reason.

@@ -9,7 +9,7 @@ from tests.fakes.bodies import FakeBody, FakeFace
 from tests.fakes.collection import FakeCollection
 from tests.fakes.design import FakeDesign
 
-#: The envelope keys mock_command adds around a handler's own reply.
+#: The success envelope keys mock_command adds around a handler's own reply.
 _ENVELOPE_KEYS = frozenset({"ok", "deltas", "mode"})
 
 

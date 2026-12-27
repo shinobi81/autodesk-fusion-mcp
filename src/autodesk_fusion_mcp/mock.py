@@ -1487,12 +1487,13 @@ def _create_thread(p: dict) -> dict:
 
 
 def _draft_faces(p: dict) -> dict:
-    # The add-in's keys (handler_features.py::draft_faces): the feature it created,
-    # not the body it was handed.  The name is fabricated because mock resolves no
-    # features, the same shape as _move_body's Move1.
+    # The bind guard refuses a missing required argument in signature order:
+    # body_name before angle.  Through _send the schema gate answers first in both
+    # modes; a direct mock call answers the bind guard's sentence.  Only key absence
+    # is mirrored here - a present non-number is the schema gate's to refuse.
+    if "body_name" not in p:
+        return _refusal_error(missing_argument_refusal("draft_faces", "body_name"))
     if "angle" not in p:
-        # Required by the schema and with no handler default: a direct mock call
-        # that omits it gets the bind guard's refusal instead of an invented angle.
         return _refusal_error(missing_argument_refusal("draft_faces", "angle"))
     if refused := _body_name_error(p):
         return refused
@@ -1511,8 +1512,11 @@ def _draft_faces(p: dict) -> dict:
     if plane_refusal is not None:
         return _refusal_error(plane_refusal)
     return {
+        # The add-in's keys (handler_features.py::draft_faces): the feature it
+        # created, not the body it was handed.  The name is fabricated because mock
+        # resolves no features, the same shape as _move_body's Move1.
         "feature_name": "Draft1",
-        "angle": p.get("angle"),
+        "angle": p["angle"],
         # Mock resolves no faces for a coarse selection, so 4 is still the placeholder.
         "face_count": (
             len(dict.fromkeys(face_indices)) if face_indices is not None else 4
@@ -1563,7 +1567,9 @@ def _offset_faces(p: dict) -> dict:
     # call without the key, which the add-in refuses at the signature bind and only
     # this path reaches here; through ``_send`` the schema gate answers first, in both
     # modes.  `distance` is required by the schema, so 0.5 as a default was a number
-    # nobody sent.
+    # nobody sent.  ``draft_faces`` answers the bind guard's sentence for an absent
+    # ``angle`` (``missing_argument_refusal``); this older rule keeps its own sentence
+    # for ``distance``.
     if refusal := offset_distance_refusal(p):
         return _refusal_error(refusal)
     if refused := _body_name_error(p):
