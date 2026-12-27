@@ -204,6 +204,95 @@ def test_shell_refuses_an_unknown_selection_before_touching_a_body(bound_handler
     )
 
 
+def test_shell_with_face_indices_opens_exactly_the_named_faces(bound_handler):
+    """list_faces indices reach shell: index 2 is a wall, not the top plane."""
+    design = _design(box_faces())
+    handler = bound_handler(design)
+
+    result = handler.shell(thickness=0.2, body_name="Plate", face_indices=[2, 0])
+
+    body = design.rootComponent.bRepBodies.item(0)
+    assert result["faces_removed"] == 2
+    assert _removed_faces(design) == [body.faces.item(2), body.faces.item(0)]
+
+
+def test_shell_with_face_indices_deduplicates_them(bound_handler):
+    design = _design(box_faces())
+    handler = bound_handler(design)
+
+    result = handler.shell(thickness=0.2, body_name="Plate", face_indices=[0, 0])
+
+    assert result["faces_removed"] == 1
+    assert _removed_faces(design) == [
+        design.rootComponent.bRepBodies.item(0).faces.item(0)
+    ]
+
+
+def test_draft_faces_with_face_indices_selects_exactly_them(bound_handler):
+    design = _design(box_faces())
+    handler = bound_handler(design)
+
+    result = handler.draft_faces("Plate", 3, face_indices=[1, 3])
+
+    body = design.rootComponent.bRepBodies.item(0)
+    inp = design.rootComponent.features.draftFeatures.added[0]
+    assert list(inp.faces) == [body.faces.item(1), body.faces.item(3)]
+    assert result["face_count"] == 2
+
+
+def test_a_face_index_on_a_body_with_no_faces_says_so(bound_handler):
+    body = FakeBody("Empty", faces=FakeCollection([]))
+    handler = bound_handler(FakeDesign(bodies=[body]))
+
+    with pytest.raises(RuntimeError) as raised:
+        handler.shell(thickness=0.2, body_name="Empty", face_indices=[0])
+
+    message = str(raised.value)
+    assert "it has no faces to index" in message
+    assert "list_faces" in message
+
+
+@pytest.mark.parametrize(
+    ("method", "kwargs"),
+    [
+        ("shell", {"thickness": 0.2, "body_name": "Plate", "face_indices": [3]}),
+        (
+            "draft_faces",
+            {"body_name": "Plate", "angle": 2, "face_indices": [3]},
+        ),
+        (
+            "offset_faces",
+            {"body_name": "Plate", "distance": 0.2, "face_indices": [3]},
+        ),
+        ("split_face", {"body_name": "Plate", "face_indices": [3]}),
+    ],
+)
+def test_an_out_of_range_face_index_names_the_range_and_list_faces(
+    bound_handler, method, kwargs
+):
+    """The caller reads the body's range, not Fusion's raw item(idx) sentence."""
+    body = FakeBody("Plate", faces=FakeCollection(box_faces()[:3]))
+    design = FakeDesign(bodies=[body])
+    handler = bound_handler(design)
+
+    with pytest.raises(RuntimeError) as raised:
+        getattr(handler, method)(**kwargs)
+
+    message = str(raised.value)
+    assert "Face index 3 is out of range" in message
+    assert "body 'Plate' has 3 face(s)" in message
+    assert "0..2" in message
+    assert "list_faces" in message
+    kind, hints = classify(raised.value)
+    assert kind == "INVALID_INPUT"
+    assert any("list_faces" in hint for hint in hints)
+    features = design.rootComponent.features
+    assert features.shellFeatures.inputs == []
+    assert features.draftFeatures.added == []
+    assert features.offsetFacesFeatures.added == []
+    assert features.splitFaceFeatures.added == []
+
+
 def test_vertical_still_selects_by_normal(bound_handler):
     """Unchanged behaviour: walls have a horizontal normal, the flat faces do not."""
     faces = box_faces()
@@ -284,6 +373,56 @@ def test_mock_refuses_a_wall_the_handler_refuses(thickness):
     assert result["error_kind"] == "INVALID_INPUT"
     assert result["hints"]
     assert "thickness" in result["error_message"]
+
+
+@pytest.mark.parametrize(
+    ("command", "params"),
+    [
+        (
+            "shell",
+            {"thickness": 0.2, "face_selection": "top", "face_indices": [0]},
+        ),
+        (
+            "draft_faces",
+            {
+                "body_name": "Body1",
+                "angle": 2,
+                "face_selection": "vertical",
+                "face_indices": [0],
+            },
+        ),
+        (
+            "offset_faces",
+            {
+                "body_name": "Body1",
+                "distance": 0.2,
+                "face_selection": "top",
+                "face_indices": [0],
+            },
+        ),
+        ("split_face", {"body_name": "Body1", "face_indices": []}),
+        ("shell", {"thickness": 0.2, "face_indices": ["0"]}),
+    ],
+)
+def test_mock_refuses_a_bad_face_selector(command, params):
+    result = mock_command(command, params)
+
+    assert result["ok"] is False
+    assert result["error_kind"] == "INVALID_INPUT"
+    assert result["hints"]
+
+
+def test_mock_accepts_face_indices_on_each_tool():
+    for command, params in (
+        ("shell", {"thickness": 0.2, "face_indices": [0]}),
+        ("draft_faces", {"body_name": "Body1", "angle": 3, "face_indices": [0]}),
+        (
+            "offset_faces",
+            {"body_name": "Body1", "distance": 0.2, "face_indices": [0]},
+        ),
+        ("split_face", {"body_name": "Body1", "face_indices": [0]}),
+    ):
+        assert mock_command(command, params)["ok"], command
 
 
 def test_mock_shell_judges_the_wall_before_the_selection():

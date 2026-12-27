@@ -502,6 +502,14 @@ TOOLS: list[dict] = [
             "enum": ["top", "bottom"],
             "default": "top",
         },
+        face_indices={
+            "type": "array",
+            "items": {"type": "integer", "minimum": 0},
+            "description": (
+                "Exact faces to leave open, indexed as list_faces reports them. "
+                "Pass face_indices or face_selection, not both."
+            ),
+        },
     ),
     _tool(
         "mirror",
@@ -1621,6 +1629,14 @@ TOOLS: list[dict] = [
             "default": "vertical",
             "description": "Which faces to draft",
         },
+        face_indices={
+            "type": "array",
+            "items": {"type": "integer", "minimum": 0},
+            "description": (
+                "Exact faces to draft, indexed as list_faces reports them. "
+                "Pass face_indices or face_selection, not both."
+            ),
+        },
         pull_direction_plane={
             "type": "string",
             "enum": ["xy", "yz", "xz"],
@@ -1666,7 +1682,10 @@ TOOLS: list[dict] = [
         face_indices={
             "type": "array",
             "items": {"type": "integer", "minimum": 0},
-            "description": ("Indices of faces to split (default: all faces)"),
+            "description": (
+                "Indices of faces to split, indexed as list_faces reports them "
+                "(default: all faces)"
+            ),
         },
         splitting_plane={
             "type": "string",
@@ -1697,7 +1716,10 @@ TOOLS: list[dict] = [
         face_indices={
             "type": "array",
             "items": {"type": "integer", "minimum": 0},
-            "description": ("Specific face indices (overrides face_selection)"),
+            "description": (
+                "Exact faces to offset, indexed as list_faces reports them. "
+                "Pass face_indices or face_selection, not both."
+            ),
         },
     ),
     _tool(

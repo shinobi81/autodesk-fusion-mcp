@@ -46,6 +46,7 @@ from ._rules import (
     edge_selector_refusal,
     export_body_refusal,
     export_target_refusal,
+    face_selector_refusal,
     joint_geometry_refusal,
     joint_selector_refusal,
     keep_cells_refusal,
@@ -500,6 +501,17 @@ def _edge_selector_error(p: dict) -> dict | None:
     return None if refusal is None else _refusal_error(refusal)
 
 
+def _face_selector_error(p: dict) -> dict | None:
+    """The add-in's refusals of a face-selector combination, or None.
+
+    Mock mode cannot count a body's faces, but the selector conflict and the list
+    shape are pure parameter checks that ``face_selector_refusal`` owns for both
+    sides.  Echoing an accepted call here would teach a sequence Fusion refuses.
+    """
+    refusal = face_selector_refusal(p)
+    return None if refusal is None else _refusal_error(refusal)
+
+
 def _selected_edge_count(p: dict) -> int:
     """How many edges the call named, so the echo matches the real response.
 
@@ -564,9 +576,17 @@ def _shell(p: dict) -> dict:
             "shell removes material, so the wall has to be a real distance"
         )
 
-    selection = p.get("face_selection", "top")
-    if selection not in _SHELL_SELECTIONS:
-        return _mock_error(f"Unknown face_selection '{selection}' — use top/bottom")
+    if refused := _face_selector_error(p):
+        return refused
+
+    if p.get("face_indices") is not None:
+        selection = None
+    else:
+        selection = p.get("face_selection")
+        if selection is None:
+            selection = "top"
+        if selection not in _SHELL_SELECTIONS:
+            return _mock_error(f"Unknown face_selection '{selection}' — use top/bottom")
     return {
         "body_name": p.get("body_name", "Body1"),
         "thickness": p.get("thickness", 0.1),
@@ -1401,6 +1421,8 @@ def _draft_faces(p: dict) -> dict:
     # not apply.
     if refused := _body_name_error(p):
         return refused
+    if refused := _face_selector_error(p):
+        return refused
     return {
         "body_name": p.get("body_name", "Body1"),
         "angle": p.get("angle", 5),
@@ -1425,6 +1447,8 @@ def _split_face(p: dict) -> dict:
     # answers ``body_name`` and a ``faces_split`` count the add-in never sends.
     if refused := _body_name_error(p):
         return refused
+    if refused := _face_selector_error(p):
+        return refused
     return {
         "body_name": p.get("body_name", "Body1"),
         "faces_split": 2,
@@ -1441,6 +1465,8 @@ def _offset_faces(p: dict) -> dict:
     if refusal := offset_distance_refusal(p):
         return _refusal_error(refusal)
     if refused := _body_name_error(p):
+        return refused
+    if refused := _face_selector_error(p):
         return refused
     return {
         # The add-in's keys: it answers the feature it created, not the body it was

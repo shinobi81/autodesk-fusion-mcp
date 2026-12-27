@@ -705,6 +705,50 @@ def edge_selector_refusal(params: Mapping[str, Any]) -> _hints.Refusal | None:
     return None
 
 
+def face_selector_refusal(params: Mapping[str, Any]) -> _hints.Refusal | None:
+    """The refusal a face selector's parameters earn, or None when they are usable.
+
+    ``params`` carries ``face_selection`` and ``face_indices`` as the caller sent them,
+    ``None`` meaning unset.  Only the parameters are judged: whether the body has that
+    many faces needs Fusion, and is checked where the body is (``_faces_by_index``).
+
+    A face selection and an index list name the same faces two ways, so passing both
+    leaves the caller undecided and one would be ignored.  Unlike ``edge_selection``,
+    no face default means "unset" - ``top`` and ``vertical`` are real selections - so
+    the handler's ``None`` default is what tells silence from an explicit choice.
+    """
+    selection = params.get("face_selection")
+    indices = params.get("face_indices")
+
+    if selection is not None and indices is not None:
+        return _hints.Refusal(
+            "INVALID_INPUT",
+            f"face_selection '{selection}' cannot be combined with face_indices — "
+            "pass one selector, not two",
+        )
+    if indices is None:
+        return None
+    if not isinstance(indices, (list, tuple)):
+        return _hints.Refusal(
+            "INVALID_INPUT",
+            f"face_indices needs a list of whole numbers, got {indices!r}",
+        )
+    if not indices:
+        return _hints.Refusal(
+            "INVALID_INPUT",
+            "face_indices was empty — name at least one face, or omit it to use "
+            "face_selection",
+        )
+    for index in indices:
+        if isinstance(index, bool) or not isinstance(index, int):
+            return _hints.Refusal(
+                "INVALID_INPUT",
+                f"Face index {index!r} is not a whole number — indices are whole "
+                "numbers from list_faces",
+            )
+    return None
+
+
 def target_body_refusal(
     params: Mapping[str, Any], operation: str
 ) -> _hints.Refusal | None:

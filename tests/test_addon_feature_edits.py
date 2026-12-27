@@ -242,6 +242,17 @@ def test_split_face_without_indices_splits_every_face_of_the_named_body(plate):
     assert inp.isSplittingToolExtended is True
 
 
+def test_split_face_refuses_an_empty_index_list(plate):
+    """An empty list used to mean "all faces" by truthiness; it is refused now."""
+    root = plate._root()
+
+    with pytest.raises(RuntimeError) as raised:
+        plate.split_face("Bracket", face_indices=[])
+
+    assert "face_indices was empty" in str(raised.value)
+    assert root.features.splitFaceFeatures.added == []
+
+
 def test_offset_faces_defaults_to_the_face_in_the_top_plane(plate):
     """``top`` is the one flat face at the top - not the walls that reach it."""
     root = plate._root()
@@ -275,16 +286,25 @@ def test_offset_faces_pushes_the_named_face_on_the_body(plate):
     assert result["feature_name"] == root.features.offsetFacesFeatures.created[0].name
 
 
-def test_offset_faces_takes_the_indices_over_the_selection(plate):
-    """Given indices, the selection is not consulted at all."""
+def test_offset_faces_refuses_indices_beside_the_selection(plate):
+    """Two selectors name the same faces two ways: one would be ignored silently."""
     root = plate._root()
 
-    plate.offset_faces(
-        "Bracket", distance=0.5, face_selection="vertical", face_indices=[1]
-    )
+    with pytest.raises(RuntimeError) as raised:
+        plate.offset_faces(
+            "Bracket", distance=0.5, face_selection="vertical", face_indices=[1]
+        )
+
+    assert "cannot be combined with face_indices" in str(raised.value)
+    assert root.features.offsetFacesFeatures.added == []
+
+
+def test_offset_faces_takes_exactly_the_faces_named_by_index(plate):
+    root = plate._root()
+
+    plate.offset_faces("Bracket", distance=0.5, face_indices=[1])
 
     inp = root.features.offsetFacesFeatures.added[0]
-    # "vertical" would have picked the four walls; the index picks the bottom.
     assert inp.faces == [root.bRepBodies.item(1).faces.item(1)]
 
 
