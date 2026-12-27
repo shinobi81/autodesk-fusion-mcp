@@ -284,11 +284,7 @@ class HandlerBase:
                 raise _hints.Refusal(
                     "INVALID_INPUT",
                     f"{cmd_type}: {exc}",
-                    hints=(
-                        "An argument is missing, or is not one this tool declares.",
-                        "Compare the call against the tool's inputSchema "
-                        "(list_tools) or its row in docs/TOOLS.md.",
-                    ),
+                    hints=_rules.SIGNATURE_REFUSAL_HINTS,
                 ) from None
             t0 = time.monotonic()
             result = handler(**params)

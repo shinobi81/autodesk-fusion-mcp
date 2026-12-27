@@ -53,6 +53,7 @@ from ._rules import (
     joint_geometry_refusal,
     joint_selector_refusal,
     keep_cells_refusal,
+    missing_argument_refusal,
     move_component_refusal,
     offset_distance_refusal,
     perpendicular_axis_refusal,
@@ -605,8 +606,8 @@ def _shell(p: dict) -> dict:
             return _mock_error(f"Unknown face_selection '{selection}' — use top/bottom")
         faces_removed = 1
     return {
-        # Reply-key drift (#240 class): body_name and face_selection are mock's own;
-        # the add-in answers feature_name, thickness and faces_removed.
+        # Reply-key drift (#278): body_name and face_selection are mock's own; the
+        # add-in answers feature_name, thickness and faces_removed.
         "body_name": p.get("body_name", "Body1"),
         "thickness": p.get("thickness", 0.1),
         "face_selection": selection,
@@ -1486,11 +1487,17 @@ def _create_thread(p: dict) -> dict:
 
 
 def _draft_faces(p: dict) -> dict:
-    # Replies ``body_name`` where the add-in answers ``feature_name``.  By
-    # ``MOCK_DIVERGENCES``' own criterion that belongs in the table, with the issue
-    # that removes it - #240, which also covers ``split_body`` and ``split_face``
-    # below.  The comment stands in until it lands rather than claiming the table does
-    # not apply.
+    # The bind guard refuses a missing required argument in signature order:
+    # body_name before angle.  Through ``_send`` the schema gate answers first in both
+    # modes; a direct mock call answers the bind guard's sentence.  Of the bind guard's
+    # checks, only key absence is mirrored here - a present non-number is the schema
+    # gate's to refuse.  The split tools keep body_name_required_refusal for an absent
+    # name, as other body commands do; this tool mirrors bind order because its
+    # required angle already had to.
+    if "body_name" not in p:
+        return _refusal_error(missing_argument_refusal("draft_faces", "body_name"))
+    if "angle" not in p:
+        return _refusal_error(missing_argument_refusal("draft_faces", "angle"))
     if refused := _body_name_error(p):
         return refused
     if refused := _face_selector_error(p):
@@ -1504,10 +1511,16 @@ def _draft_faces(p: dict) -> dict:
             return _mock_error(
                 f"Unknown face_selection '{selection}' — use all/top/bottom/vertical"
             )
+    plane_refusal = construction_plane_name_refusal(p.get("pull_direction_plane", "xy"))
+    if plane_refusal is not None:
+        return _refusal_error(plane_refusal)
     return {
-        "body_name": p.get("body_name", "Body1"),
-        "angle": p.get("angle", 5),
-        # A coarse selection has no body to count; 4 is the placeholder, as before.
+        # The add-in's keys (handler_features.py::draft_faces): the feature it
+        # created, not the body it was handed.  The name is fabricated because mock
+        # resolves no features, the same shape as _move_body's Move1.
+        "feature_name": "Draft1",
+        "angle": p["angle"],
+        # Mock resolves no faces for a coarse selection, so 4 is still the placeholder.
         "face_count": (
             len(dict.fromkeys(face_indices)) if face_indices is not None else 4
         ),
@@ -1515,30 +1528,40 @@ def _draft_faces(p: dict) -> dict:
 
 
 def _split_body(p: dict) -> dict:
-    # ``splitting_body`` is guarded in the handler: empty means "cut with a plane".
-    # The reply is drift (#240): the add-in answers ``feature_name`` with
-    # ``splitting_plane`` or ``splitting_body``, and never ``result_bodies``.
+    # The handler treats an empty ``splitting_body`` as unset: it cuts with the plane.
+    # The add-in's keys: the feature it created plus whichever of ``splitting_plane``
+    # or ``splitting_body`` was used.  The name is fabricated, the same shape as
+    # _move_body's Move1.
     if refused := _body_name_error(p):
         return refused
-    return {
-        "body_name": p.get("body_name", "Body1"),
-        "result_bodies": ["Body1", "Body1_split"],
-    }
+    reply = {"feature_name": "Split1"}
+    splitting_body = p.get("splitting_body")
+    if splitting_body:
+        if refused := _body_name_error(p, "splitting_body"):
+            return refused
+        reply["splitting_body"] = splitting_body
+        return reply
+    splitting_plane = p.get("splitting_plane", "xy")
+    plane_refusal = construction_plane_name_refusal(splitting_plane)
+    if plane_refusal is not None:
+        return _refusal_error(plane_refusal)
+    reply["splitting_plane"] = splitting_plane
+    return reply
 
 
 def _split_face(p: dict) -> dict:
-    # The reply is drift (#240): the add-in answers ``feature_name`` only, where this
-    # answers ``body_name`` and a ``faces_split`` count the add-in never sends.
+    # The add-in answers ``feature_name`` only; the name is fabricated because mock
+    # resolves no features, the same shape as _move_body's Move1.
     if refused := _body_name_error(p):
         return refused
     # No face_selection argument on this tool, so a stray key must not earn the
     # conflict sentence the handler's bind would refuse as undeclared.
     if refused := _face_selector_error({"face_indices": p.get("face_indices")}):
         return refused
-    return {
-        "body_name": p.get("body_name", "Body1"),
-        "faces_split": 2,
-    }
+    plane_refusal = construction_plane_name_refusal(p.get("splitting_plane", "xy"))
+    if plane_refusal is not None:
+        return _refusal_error(plane_refusal)
+    return {"feature_name": "SplitFace1"}
 
 
 def _offset_faces(p: dict) -> dict:
@@ -1547,7 +1570,9 @@ def _offset_faces(p: dict) -> dict:
     # call without the key, which the add-in refuses at the signature bind and only
     # this path reaches here; through ``_send`` the schema gate answers first, in both
     # modes.  `distance` is required by the schema, so 0.5 as a default was a number
-    # nobody sent.
+    # nobody sent.  ``draft_faces`` answers the bind guard's sentence for an absent
+    # ``body_name`` or ``angle`` (``missing_argument_refusal``); this older rule keeps
+    # its own sentence for ``distance``.
     if refusal := offset_distance_refusal(p):
         return _refusal_error(refusal)
     if refused := _body_name_error(p):

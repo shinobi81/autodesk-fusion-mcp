@@ -5,6 +5,12 @@ import pytest
 from addon.server.cam_tool import build_tool_json
 from autodesk_fusion_mcp.mock import _DISPATCH, mock_command
 from autodesk_fusion_mcp.tools import TOOLS
+from tests.fakes.bodies import FakeBody, FakeFace
+from tests.fakes.collection import FakeCollection
+from tests.fakes.design import FakeDesign
+
+#: The three keys stripped from a successful mock reply to compare the tool's own.
+_ENVELOPE_KEYS = frozenset({"ok", "deltas", "mode"})
 
 
 class TestMockDispatchCoverage:
@@ -879,26 +885,74 @@ class TestMockAdvancedFeatures:
                 "angle": 3,
             },
         )
-        assert result["body_name"] == "Housing"
+        # The add-in's keys (handler_features.py::draft_faces, :1220): the feature
+        # it created, not the body it was handed.  The value is mock's own - it
+        # resolves no features.
+        assert result["feature_name"] == "Draft1"
         assert result["angle"] == 3
         assert result["face_count"] == 4
+        assert set(result) - _ENVELOPE_KEYS == {
+            "feature_name",
+            "angle",
+            "face_count",
+        }
 
     def test_draft_faces_counts_the_named_faces(self):
         result = mock_command(
             "draft_faces",
             {"body_name": "Housing", "angle": 3, "face_indices": [1, 3, 1]},
         )
+        # The handler's _faces_by_index dedupes (handler_features.py:388-389).
         assert result["face_count"] == 2
 
     def test_split_body(self):
         result = mock_command("split_body", {"body_name": "Block"})
-        assert result["body_name"] == "Block"
-        assert len(result["result_bodies"]) == 2
+        # The add-in's keys (handler_features.py::split_body, :1243): the plane
+        # branch answers feature_name and the plane; the old mock answered body_name
+        # and result_bodies, a key the add-in never sends.
+        assert result["feature_name"] == "Split1"
+        assert result["splitting_plane"] == "xy"
+        assert set(result) - _ENVELOPE_KEYS == {
+            "feature_name",
+            "splitting_plane",
+        }
+
+    def test_split_body_echoes_the_plane_it_was_given(self):
+        result = mock_command(
+            "split_body", {"body_name": "Block", "splitting_plane": "xz"}
+        )
+        assert result["splitting_plane"] == "xz"
+
+    def test_split_body_by_body(self):
+        result = mock_command(
+            "split_body", {"body_name": "Block", "splitting_body": "Tool"}
+        )
+        # The other branch (:1242) answers splitting_body instead of the plane.
+        assert result["feature_name"] == "Split1"
+        assert result["splitting_body"] == "Tool"
+        assert set(result) - _ENVELOPE_KEYS == {
+            "feature_name",
+            "splitting_body",
+        }
+
+    def test_split_body_an_empty_splitting_body_uses_the_plane(self):
+        result = mock_command(
+            "split_body", {"body_name": "Block", "splitting_body": ""}
+        )
+        assert result["feature_name"] == "Split1"
+        assert result["splitting_plane"] == "xy"
+        assert set(result) - _ENVELOPE_KEYS == {
+            "feature_name",
+            "splitting_plane",
+        }
 
     def test_split_face(self):
         result = mock_command("split_face", {"body_name": "Block"})
-        assert result["body_name"] == "Block"
-        assert result["faces_split"] > 0
+        # The add-in answers feature_name only (handler_features.py::split_face,
+        # :1264) — the old mock answered body_name and a faces_split count the
+        # add-in never sends.
+        assert result["feature_name"] == "SplitFace1"
+        assert set(result) - _ENVELOPE_KEYS == {"feature_name"}
 
     def test_offset_faces(self):
         result = mock_command(
@@ -913,7 +967,7 @@ class TestMockAdvancedFeatures:
         # key the add-in uses.  The value is mock's own - it resolves no features.
         assert result["feature_name"] == "Offset1"
         assert result["distance"] == 0.2
-        assert set(result) - {"ok", "deltas", "mode"} == {"feature_name", "distance"}
+        assert set(result) - _ENVELOPE_KEYS == {"feature_name", "distance"}
 
     def test_scale_body(self):
         result = mock_command(
@@ -1766,7 +1820,7 @@ EMPTY_BODY_NAME = [
     ("rectangular_pattern", {"body_name": ""}),
     ("circular_pattern", {"body_name": ""}),
     ("create_thread", {"body_name": ""}),
-    ("draft_faces", {"body_name": ""}),
+    ("draft_faces", {"body_name": "", "angle": 2}),
     ("split_body", {"body_name": ""}),
     ("split_face", {"body_name": ""}),
     ("offset_faces", {"body_name": "", "distance": 0.5}),
@@ -1815,6 +1869,49 @@ def test_an_empty_body_name_is_refused(command, params):
     assert refused["hints"] == [
         "Pass a body name; get_scene_info lists the bodies in this design."
     ]
+
+
+@pytest.fixture
+def feature_handler(bound_handler):
+    """Two bodies with faces: the parity cases take a body and return or refuse."""
+    bodies = [
+        FakeBody("Block", faces=FakeCollection([FakeFace()])),
+        FakeBody("Tool", faces=FakeCollection([FakeFace()])),
+    ]
+    return bound_handler(FakeDesign(bodies=bodies))
+
+
+@pytest.mark.parametrize(
+    ("command", "params"),
+    [
+        ("draft_faces", {"body_name": "Block", "angle": 2, "face_selection": "all"}),
+        ("split_body", {"body_name": "Block"}),
+        ("split_body", {"body_name": "Block", "splitting_body": "Tool"}),
+        # A splitting_body wins without the handler reading splitting_plane.
+        (
+            "split_body",
+            {
+                "body_name": "Block",
+                "splitting_body": "Tool",
+                "splitting_plane": "zz",
+            },
+        ),
+        ("split_face", {"body_name": "Block"}),
+    ],
+    ids=[
+        "draft-faces",
+        "split-body-plane",
+        "split-body-tool",
+        "split-body-ignores-plane",
+        "split-face",
+    ],
+)
+def test_mock_reply_keys_are_the_add_in_keys(feature_handler, command, params):
+    """The key set is read off the handler, not from a literal mock could share."""
+    add_in_reply = getattr(feature_handler, command)(**params)
+    mock_reply = mock_command(command, params)
+
+    assert set(mock_reply) - _ENVELOPE_KEYS == set(add_in_reply)
 
 
 @pytest.mark.parametrize(
