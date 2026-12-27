@@ -605,8 +605,8 @@ def _shell(p: dict) -> dict:
             return _mock_error(f"Unknown face_selection '{selection}' — use top/bottom")
         faces_removed = 1
     return {
-        # Reply-key drift (#240 class): body_name and face_selection are mock's own;
-        # the add-in answers feature_name, thickness and faces_removed.
+        # Reply-key drift (#278): body_name and face_selection are mock's own; the
+        # add-in answers feature_name, thickness and faces_removed.
         "body_name": p.get("body_name", "Body1"),
         "thickness": p.get("thickness", 0.1),
         "face_selection": selection,
@@ -1502,10 +1502,15 @@ def _draft_faces(p: dict) -> dict:
             return _mock_error(
                 f"Unknown face_selection '{selection}' — use all/top/bottom/vertical"
             )
+    plane_refusal = construction_plane_name_refusal(p.get("pull_direction_plane", "xy"))
+    if plane_refusal is not None:
+        return _refusal_error(plane_refusal)
     return {
         "feature_name": "Draft1",
-        "angle": p.get("angle", 5),
-        # A coarse selection has no body to count; 4 is the placeholder, as before.
+        # Required by the schema and with no handler default, so there is no number
+        # to invent for a direct call that omits it.
+        "angle": p.get("angle"),
+        # Mock resolves no faces for a coarse selection, so 4 is still the placeholder.
         "face_count": (
             len(dict.fromkeys(face_indices)) if face_indices is not None else 4
         ),
@@ -1513,21 +1518,25 @@ def _draft_faces(p: dict) -> dict:
 
 
 def _split_body(p: dict) -> dict:
-    # ``splitting_body`` is guarded in the handler: empty means "cut with a plane".
-    # The add-in's keys: it answers the feature it created plus whichever of
-    # ``splitting_plane`` or ``splitting_body`` was used.
+    # The handler treats an empty ``splitting_body`` as unset: it cuts with the plane.
+    # The add-in's keys: the feature it created plus whichever of ``splitting_plane``
+    # or ``splitting_body`` was used.  The name is fabricated, the same shape as
+    # _move_body's Move1.
     if refused := _body_name_error(p):
         return refused
+    reply = {"feature_name": "Split1"}
     splitting_body = p.get("splitting_body")
     if splitting_body:
-        return {
-            "feature_name": "Split1",
-            "splitting_body": splitting_body,
-        }
-    return {
-        "feature_name": "Split1",
-        "splitting_plane": p.get("splitting_plane", "xy"),
-    }
+        if refused := _body_name_error(p, "splitting_body"):
+            return refused
+        reply["splitting_body"] = splitting_body
+        return reply
+    splitting_plane = p.get("splitting_plane", "xy")
+    plane_refusal = construction_plane_name_refusal(splitting_plane)
+    if plane_refusal is not None:
+        return _refusal_error(plane_refusal)
+    reply["splitting_plane"] = splitting_plane
+    return reply
 
 
 def _split_face(p: dict) -> dict:
@@ -1539,6 +1548,9 @@ def _split_face(p: dict) -> dict:
     # conflict sentence the handler's bind would refuse as undeclared.
     if refused := _face_selector_error({"face_indices": p.get("face_indices")}):
         return refused
+    plane_refusal = construction_plane_name_refusal(p.get("splitting_plane", "xy"))
+    if plane_refusal is not None:
+        return _refusal_error(plane_refusal)
     return {"feature_name": "SplitFace1"}
 
 
