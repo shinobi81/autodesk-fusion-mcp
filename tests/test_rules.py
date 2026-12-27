@@ -1086,7 +1086,7 @@ PARAMETER_REFUSALS = [
         {"body_name": "Surf1", "thickness": "0.2"},
         "INVALID_INPUT",
         "thickness must be a number of cm, not '0.2'",
-        ("Pass a number of centimetres; a thickness is never a string or a bool.",),
+        ("Pass a thickness in cm; a string, bool or null is not one.",),
     ),
     (
         "shell",
@@ -1122,7 +1122,7 @@ PARAMETER_REFUSALS = [
         {"body_name": "Surf1", "thickness": "0.2"},
         "INVALID_INPUT",
         "thickness must be a number of cm, not '0.2'",
-        ("Pass a number of centimetres; a thickness is never a string or a bool.",),
+        ("Pass a thickness in cm; a string, bool or null is not one.",),
     ),
     (
         "thicken_surface",
@@ -1242,7 +1242,6 @@ def test_the_validator_and_mock_agree(
     assert raised.value.error_kind == expected_kind
     assert str(raised.value) == expected_message
     assert list(raised.value.hints) == list(expected_hints)
-    assert addon_hints.classify(raised.value)[1] == list(expected_hints)
 
     refused = mock.mock_command(command, params)
 

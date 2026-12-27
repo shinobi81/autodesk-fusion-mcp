@@ -551,14 +551,17 @@ _RULES: list[tuple[str, str, list[str]]] = [
         ],
     ),
     (
-        # A shell wall Fusion cannot honour.  The schema says minimum 0.001, but the
+        # A thickness Fusion cannot honour.  The schema says minimum 0.001, but the
         # socket takes what a client sends, and json.loads accepts NaN and Infinity.
+        # ``thickness_refusal`` supplies explicit hints on the active path; this rule
+        # still classifies a legacy string (tests/test_feedback pins one) for both
+        # features, so the wording must not name only a shell.
         r"thickness must be (?:a )?positive",
         "INVALID_INPUT",
         [
             "thickness is a distance in cm and must be greater than zero.",
             "A typical wall is 0.1-0.3 cm; the schema floor is 0.001.",
-            "A shell removes material, so it cannot add a negative wall.",
+            "A thickness is a positive distance in cm, whichever feature uses it.",
         ],
     ),
     (

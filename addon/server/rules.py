@@ -1463,9 +1463,10 @@ def offset_distance_refusal(params: Mapping[str, Any]) -> _hints.Refusal | None:
 def thickness_refusal(params: Mapping[str, Any]) -> _hints.Refusal | None:
     """The refusal a thickness no feature can build earns, or None when it can.
 
-    Shared by ``shell`` and ``thicken_surface``: both hand the value to
-    ``ValueInput.createByReal`` and both used to judge it with a type guard that
-    admitted an int too large for a float.  ``10**400`` is a valid JSON number, its
+    Shared by ``shell`` and ``thicken_surface``: both hand a thickness to
+    ``ValueInput.createByReal`` (a quarter of it for a symmetric thicken), and neither
+    refused an int too large for a float - ``shell``'s type guard admitted it and
+    ``thicken_surface`` had no guard at all.  ``10**400`` is a valid JSON number, its
     ``float()`` raises ``OverflowError``, and no hints rule matches "int too large to
     convert to float" - so real mode answered ``UNKNOWN`` with no hints while mock mode
     answered ``ok: true`` for the same call.
@@ -1487,8 +1488,9 @@ def thickness_refusal(params: Mapping[str, Any]) -> _hints.Refusal | None:
         return _hints.Refusal(
             "INVALID_INPUT",
             f"thickness must be a number of cm, not {thickness!r}",
-            hints=("Pass a number of centimetres; a thickness is never a string or a "
-                   "bool.",),
+            hints=(
+                "Pass a thickness in cm; a string, bool or null is not one.",
+            ),
         )
     try:
         magnitude = float(thickness)
