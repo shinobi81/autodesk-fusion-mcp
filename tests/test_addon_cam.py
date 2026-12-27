@@ -1364,7 +1364,7 @@ class _RefusingToolOp:
         self.deleted += 1
 
 
-def test_an_operation_whose_tool_assignment_raises_attribute_error_is_internal(
+def test_an_operation_whose_tool_assignment_raises_attribute_error_is_internal_error(
     handler_module,
 ):
     """Assigning Operation.tool hitting AttributeError is this build, not the caller."""
