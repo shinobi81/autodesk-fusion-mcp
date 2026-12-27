@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import pytest
 
+from addon.server import hints as addon_hints
 from addon.server import rules
 from autodesk_fusion_mcp.hints import classify
 from autodesk_fusion_mcp.mock import mock_command
@@ -361,7 +362,7 @@ def test_shell_refuses_a_thickness_fusion_cannot_honour(bound_handler, thickness
 
     message = str(raised.value)
     assert "thickness" in message
-    assert classify(message)[0] == "INVALID_INPUT"
+    assert addon_hints.classify(raised.value)[0] == "INVALID_INPUT"
     assert design.rootComponent.features.shellFeatures.inputs == [], (
         "no shell input was built for a value Fusion would refuse"
     )

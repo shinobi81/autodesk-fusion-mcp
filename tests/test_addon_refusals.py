@@ -544,17 +544,22 @@ _UNJUDGEABLE: frozenset[tuple[str, int, str]] = frozenset(
         ),
         (
             "handler_features.py",
-            850,
+            830,
+            "raise thickness_refusal: kind comes from _rules.thickness_refusal",
+        ),
+        (
+            "handler_features.py",
+            838,
             "raise refusal: kind comes from _rules.face_selector_refusal",
         ),
         (
             "handler_features.py",
-            1077,
+            1065,
             "message is not a literal",
         ),
         (
             "handler_features.py",
-            1291,
+            1279,
             "raise refusal: kind comes from _rules.offset_distance_refusal",
         ),
         (
@@ -614,27 +619,32 @@ _UNJUDGEABLE: frozenset[tuple[str, int, str]] = frozenset(
         ),
         (
             "handler_surface.py",
-            123,
+            126,
+            "raise thickness_refusal: kind comes from _rules.thickness_refusal",
+        ),
+        (
+            "handler_surface.py",
+            130,
             "raise refusal: kind comes from _rules.direction_refusal",
         ),
         (
             "handler_surface.py",
-            169,
+            176,
             "raise refusal: kind comes from _rules.rule_type_refusal",
         ),
         (
             "handler_surface.py",
-            235,
+            242,
             "raise tool_refusal: kind comes from _rules.surface_tool_refusal",
         ),
         (
             "handler_surface.py",
-            239,
+            246,
             "raise self_refusal: kind comes from _rules.trim_self_refusal",
         ),
         (
             "handler_surface.py",
-            241,
+            248,
             "raise cells_refusal: kind comes from _rules.keep_cells_refusal",
         ),
     }

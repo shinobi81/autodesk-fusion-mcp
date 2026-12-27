@@ -1854,6 +1854,102 @@ def test_a_usable_offset_distance_is_refused_by_neither_side(distance):
     )
 
 
+# ── shell and thicken_surface's thickness, judged from the parameter ──
+
+
+@pytest.mark.parametrize("thickness", [0, -1, 10**400, -(10**400)])
+@pytest.mark.parametrize("tool", ["shell", "thicken_surface"])
+def test_the_handler_and_the_mock_refuse_a_bad_thickness_alike(
+    bound_handler, tool, thickness
+):
+    """A thickness no feature can build is one sentence on both sides.
+
+    ``10**400`` is the issue #242 case: a valid JSON number whose ``float()`` raises
+    ``OverflowError``, which no hints rule matches, so real mode answered ``UNKNOWN``
+    while mock rehearsed ``ok: true``.  The body name does not exist on purpose - the
+    rule is judged before the lookup, so a handler that moved it below
+    ``_body_by_name`` would answer BODY_NOT_FOUND here instead of the rule's sentence.
+    """
+    call = {"body_name": "NoSuchBody", "thickness": thickness}
+    design = FakeDesign(bodies=[FakeBody("Body1")])
+    handler = bound_handler(design)
+    method = handler.shell if tool == "shell" else handler.thicken_surface
+
+    with pytest.raises(addon_hints.Refusal) as raised:
+        method(**call)
+
+    refused = getattr(mock, f"_{tool}")(call)
+
+    assert raised.value.error_kind == "INVALID_INPUT"
+    assert refused["error_kind"] == raised.value.error_kind
+    assert refused["error_message"] == str(raised.value)
+    # Nothing was built: the refusal precedes the body lookup and the feature.
+    features = design.rootComponent.features
+    collection = features.shellFeatures if tool == "shell" else features.thickenFeatures
+    assert collection.inputs == []
+
+
+@pytest.mark.parametrize(
+    "thickness",
+    [
+        0,
+        -0.0,
+        0.0,
+        -1,
+        True,
+        "0.5",
+        None,
+        {},
+        float("inf"),
+        float("nan"),
+        10**400,
+        -(10**400),
+    ],
+)
+def test_a_thickness_no_feature_can_build_is_refused(thickness):
+    """Only a finite positive number is a wall, so nothing else is passed on.
+
+    ``10**400`` is a valid JSON number and ``float()`` raises on it - the branch that
+    keeps real mode from answering an untyped ``OverflowError`` while mock rehearses
+    success.  ``-10**400`` is the same conversion overflow on the other sign.
+    """
+    refused = rules.thickness_refusal({"thickness": thickness})
+
+    assert refused is not None, thickness
+    assert refused.error_kind == "INVALID_INPUT"
+    assert "thickness" in str(refused), "the sentence names the field"
+
+
+def test_a_missing_thickness_is_refused_not_defaulted():
+    """A ``null`` from a raw socket caller and a direct mock call are refused.
+
+    An *absent* key never reaches this rule in real mode: ``execute_command`` binds
+    the signature and answers for it, and through ``_send`` the schema gate answers
+    "thickness is required" in both modes.  So the rule covers the two paths that skip
+    that gate: a raw socket caller sending ``null``, and a direct ``mock._shell({})``
+    or ``mock._thicken_surface`` call, whose old default of 0.1 was a wall nobody sent.
+    """
+    assert rules.thickness_refusal({}) is not None
+    assert mock._shell({})["error_kind"] == "INVALID_INPUT"
+    assert (
+        mock._thicken_surface({"body_name": "Surface"})["error_kind"] == "INVALID_INPUT"
+    )
+
+
+@pytest.mark.parametrize("thickness", [0.001, 0.2, 1, 3])
+def test_a_usable_thickness_is_refused_by_neither_side(thickness):
+    """The rule must not turn a call the add-in accepts into a refusal.
+
+    The schema's floor is 0.001 and Fusion stores every one of these; zero, negative,
+    non-finite and unconvertible values are what the rule refuses.
+    """
+    assert rules.thickness_refusal({"thickness": thickness}) is None
+    assert "error_kind" not in mock._shell({"thickness": thickness})
+    assert "error_kind" not in mock._thicken_surface(
+        {"body_name": "Surface", "thickness": thickness}
+    )
+
+
 # ── the divergences mock keeps, on purpose ────────────────────────────
 
 #: Pinned by name: a divergence is deliberate only while it is listed here with a

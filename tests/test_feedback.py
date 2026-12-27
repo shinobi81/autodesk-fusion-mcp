@@ -265,6 +265,10 @@ _MUTATION_MOCK_NAMES = {
     # refuses a call without one rather than defaulting 0.5 - so the sweep says what a
     # caller must send, and the call it exercises is the one that builds.
     "offset_faces": {"distance": 0.5},
+    # ``thickness`` is required by the schema, and ``thickness_refusal`` refuses a call
+    # without one rather than defaulting 0.1 on either tool.
+    "shell": {"thickness": 0.2},
+    "thicken_surface": {"thickness": 0.2},
     # ``angle`` is required by the schema and mock answers the bind guard's refusal
     # for a direct call without it, so the sweep supplies the required field.
     "draft_faces": {"angle": 2},
