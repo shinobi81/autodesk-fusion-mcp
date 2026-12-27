@@ -817,29 +817,17 @@ class FeatureCommands(_Contract):
         face_indices: list | None = None,
     ):
         # Judged before the body is looked up: a wall Fusion cannot honour is the
-        # caller's value, not the design's problem.  NaN and infinity are deliverable
-        # over the socket (json.loads accepts both), and Fusion answers a wall of
-        # zero or less with "3 : Some input argument is invalid." (measured on 2706).
-        # The neighbouring "2 : InternalValidationError" comes from *reading*
-        # insideThickness before it is set, not from a bad wall.
-        try:
-            thickness = _param_units.require_finite(thickness)
-        except ValueError as exc:
-            # require_finite's message is shaped to classify as INVALID_INPUT; the
-            # field is prepended here because it is the caller's only clue.
-            raise ValueError(f"thickness must be finite, in cm: {exc}") from exc
-        # ``require_finite`` passes a non-number through on purpose, and comparing
-        # one raises TypeError, which classifies as UNKNOWN with no hints - so the
-        # type is judged here.  A bool is not a distance, whatever ``True == 1`` says.
-        if isinstance(thickness, bool) or not isinstance(thickness, (int, float)):
-            raise RuntimeError(
-                f"thickness must be a positive number in cm, got {thickness!r}"
-            )
-        if thickness <= 0:
-            raise RuntimeError(
-                f"thickness must be a positive number in cm, got {thickness!r} - a "
-                "shell removes material, so the wall has to be a real distance"
-            )
+        # caller's value, not the design's problem.  The rule is shared with
+        # thicken_surface, so every value no feature can build answers one sentence on
+        # both sides - including a 10**400 int, which the old type guard admitted and
+        # whose float conversion raised OverflowError (UNKNOWN, mock said ok).
+        # NaN and infinity are deliverable over the socket (json.loads accepts both),
+        # and Fusion answers a wall of zero or less with "3 : Some input argument is
+        # invalid." (measured on 2706).  The neighbouring "2 :
+        # InternalValidationError" comes from *reading* insideThickness before it is
+        # set, not from a bad wall.
+        if thickness_refusal := _rules.thickness_refusal({"thickness": thickness}):
+            raise thickness_refusal
 
         root = self._root()
         body = self._body_or_index(body_name, body_index)

@@ -265,6 +265,10 @@ _MUTATION_MOCK_NAMES = {
     # refuses a call without one rather than defaulting 0.5 - so the sweep says what a
     # caller must send, and the call it exercises is the one that builds.
     "offset_faces": {"distance": 0.5},
+    # ``thickness`` is required by the schema, and ``thickness_refusal`` refuses a call
+    # without one rather than defaulting 0.1 on either tool.
+    "shell": {"thickness": 0.2},
+    "thicken_surface": {"thickness": 0.2},
     # ``angle`` is required by the schema and mock answers the bind guard's refusal
     # for a direct call without it, so the sweep supplies the required field.
     "draft_faces": {"angle": 2},
@@ -534,7 +538,7 @@ class TestFusionRefusals:
     """Fusion's own opaque refusals must still reach the caller with advice.
 
     Both once arrived unclassified: the first is Fusion rejecting the
-    input's state, the second is a wall thickness a shell cannot honour. Neither
+    input's state, the second is a wall thickness a feature cannot honour. Neither
     matched a rule, so both arrived as ``UNKNOWN`` with no hints - the failure mode
     every rule in the table exists to stop.
     """
@@ -579,11 +583,18 @@ class TestFusionRefusals:
         assert kind == "FUSION_REFUSED"
         assert hints, "an opaque Fusion refusal still needs a next step"
 
-    def test_a_non_positive_shell_thickness_is_advice_not_unknown(self):
+    def test_a_non_positive_thickness_is_advice_not_unknown(self):
+        """The table classifies the legacy sentence neutrally for both features.
+
+        The active path uses ``thickness_refusal``'s own hints.
+        """
         kind, hints = classify("thickness must be positive, got 0.0 cm")
 
         assert kind == "INVALID_INPUT"
-        assert any("cm" in hint for hint in hints)
+        assert hints == [
+            "thickness is a distance in cm and must be greater than zero.",
+            "A typical wall is 0.1-0.3 cm; the schema floor is 0.001.",
+        ]
 
 
 class TestLiveRefusalsFromFusion:

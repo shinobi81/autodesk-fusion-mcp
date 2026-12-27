@@ -117,6 +117,13 @@ class SurfaceCommands(_Contract):
         symmetric mode.  docs/VERIFYING.md carries the measurement and the test pins the
         value.
         """
+        # Judged before the body is looked up, as ``shell`` judges its wall: a value
+        # no feature can build is the caller's, not the design's problem.  The rule is
+        # shared with ``shell`` and mock answers the same sentence, so a 10**400 int
+        # cannot reach ``thickness / 4.0`` as an untyped OverflowError while mock
+        # rehearses success.
+        if thickness_refusal := _rules.thickness_refusal({"thickness": thickness}):
+            raise thickness_refusal
         root = self._root()
         body = self._body_by_name(body_name)
         if refusal := _rules.direction_refusal(direction):

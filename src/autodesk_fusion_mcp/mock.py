@@ -67,6 +67,7 @@ from ._rules import (
     surface_tool_refusal,
     symmetry_line_refusal,
     target_body_refusal,
+    thickness_refusal,
     timeline_position_refusal,
     timeline_selector_refusal,
     trim_self_refusal,
@@ -596,25 +597,12 @@ _SHELL_SELECTIONS = ("top", "bottom")
 
 def _shell(p: dict) -> dict:
     # Same order as the handler: the wall is judged before the selection, so a call
-    # wrong in both ways reports the same first error here as in Fusion.  Fusion
-    # answers a wall of zero or less with an opaque "3 : Some input argument is
-    # invalid.", which is why the handler - and this - refuse it first.
-    thickness = p.get("thickness", 0.1)
-    refusal = _non_finite_error(thickness)
-    if refusal is not None:
-        # The handler prepends the field, so mock reports the same sentence.
-        return _mock_error(
-            f"thickness must be finite, in cm: {refusal['error_message']}"
-        )
-    if isinstance(thickness, bool) or not isinstance(thickness, (int, float)):
-        return _mock_error(
-            f"thickness must be a positive number in cm, got {thickness!r}"
-        )
-    if thickness <= 0:
-        return _mock_error(
-            f"thickness must be a positive number in cm, got {thickness!r} - a "
-            "shell removes material, so the wall has to be a real distance"
-        )
+    # wrong in both ways reports the same first error here as in Fusion.  The rule is
+    # the add-in's, so the sentence matches - including the 10**400 int the old type
+    # guard here admitted, which mock echoed as a success while the add-in's float
+    # conversion raised.
+    if refusal := thickness_refusal(p):
+        return _refusal_error(refusal)
 
     if refused := _face_selector_error(p):
         return refused
@@ -631,7 +619,7 @@ def _shell(p: dict) -> dict:
         faces_removed = 1
     return {
         "feature_name": "Shell1",
-        "thickness": thickness,
+        "thickness": p.get("thickness"),
         "faces_removed": faces_removed,
     }
 
@@ -2067,18 +2055,23 @@ def _stitch_surfaces(p: dict) -> dict:
 
 
 def _thicken_surface(p: dict) -> dict:
+    # The thickness first, the order the handler raises in, and the sentence is the
+    # shared rule's - a 10**400 int is refused here where it used to echo back as a
+    # success the add-in could not convert.  The body name follows, and only its shape
+    # is judged here: a name Fusion would refuse is `BODY_NOT_FOUND` in real mode.  The
+    # direction is judged after the name check, the order the handler's body lookup
+    # gives it: a name the mock cannot answer for wins over the direction.
+    if refusal := thickness_refusal(p):
+        return _refusal_error(refusal)
     if refused := _body_name_error(p):
         return refused
-    # Judged after the name check, which is the order the handler's body lookup gives
-    # it: a name the mock cannot answer for wins over the direction.  (Only the shape
-    # is judged here - a name Fusion would refuse is `BODY_NOT_FOUND` in real mode.)
     direction = p.get("direction", "symmetric")
     refusal = direction_refusal(direction)
     if refusal is not None:
         return _refusal_error(refusal)
     return {
         "feature_name": "Thicken1",
-        "thickness": p.get("thickness", 0.1),
+        "thickness": p.get("thickness"),
         "direction": direction,
     }
 

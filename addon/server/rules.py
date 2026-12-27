@@ -1460,6 +1460,64 @@ def offset_distance_refusal(params: Mapping[str, Any]) -> _hints.Refusal | None:
     return None
 
 
+def thickness_refusal(params: Mapping[str, Any]) -> _hints.Refusal | None:
+    """The refusal a thickness no feature can build earns, or None when it can.
+
+    Shared by ``shell`` and ``thicken_surface``: both hand a thickness to
+    ``ValueInput.createByReal`` (a quarter of it for a symmetric thicken), and neither
+    refused an int too large for a float - ``shell``'s type guard admitted it and
+    ``thicken_surface`` had no guard at all.  ``10**400`` is a valid JSON number, its
+    float conversion raises ``OverflowError``, and no hints rule matches "int too large
+    to convert to float" - so real mode answered ``UNKNOWN`` with no hints while mock
+    mode answered ``ok: true`` for the same call.
+
+    Four sentences, mirroring ``offset_distance_refusal`` except that a thickness also
+    refuses a negative value: not a number (a ``Decimal`` and a bool land here too -
+    the wire carries int and float, and ``True`` is not a thickness), an int too large
+    for a float, not finite, and zero or less.
+    Each carries its own hints, so the caller is told which range or unit the value
+    missed rather than the generic fallback.  A ``null`` from a raw socket caller and a
+    direct mock call are refused, where an *absent* key is answered by the signature
+    bind or the schema gate before this rule in real mode; mock refuses the absent key
+    too rather than inventing a default.
+
+    Judged from the parameter alone, so mock mode refuses what the add-in refuses
+    instead of rehearsing success.
+    """
+    thickness = params.get("thickness")
+    if isinstance(thickness, bool) or not isinstance(thickness, (int, float)):
+        return _hints.Refusal(
+            "INVALID_INPUT",
+            f"thickness must be a number of cm, not {thickness!r}",
+            hints=("Pass a thickness in cm; a string, bool or null is not one.",),
+        )
+    try:
+        magnitude = float(thickness)
+    except OverflowError:
+        # Not echoed: a 400-digit integer is not advice.
+        return _hints.Refusal(
+            "INVALID_INPUT",
+            "thickness is outside the range Fusion can store",
+            hints=("Send a value in Fusion's numeric range.",),
+        )
+    if not math.isfinite(magnitude):
+        return _hints.Refusal(
+            "INVALID_INPUT",
+            f"thickness must be finite, not {thickness!r}",
+            hints=("Pass a finite number in cm.",),
+        )
+    if magnitude <= 0:
+        return _hints.Refusal(
+            "INVALID_INPUT",
+            f"thickness must be positive, not {thickness!r} - a thickness of zero or "
+            "less builds nothing",
+            hints=(
+                "Pass a thickness greater than zero; a typical wall is 0.1-0.3 cm.",
+            ),
+        )
+    return None
+
+
 def direction_refusal(direction: str) -> _hints.Refusal | None:
     """The refusal an unknown ``direction`` earns, or None when it is one of the three.
 

@@ -1907,7 +1907,7 @@ EMPTY_BODY_NAME = [
     ("move_body", {"body_name": ""}),
     ("get_physical_properties", {"body_name": ""}),
     ("set_color", {"body_name": ""}),
-    ("thicken_surface", {"body_name": ""}),
+    ("thicken_surface", {"body_name": "", "thickness": 0.2}),
     ("ruled_surface", {"body_name": "", "edge_index": 0}),
     ("trim_surface", {"body_name": ""}),
     ("create_flange", {"body_name": ""}),

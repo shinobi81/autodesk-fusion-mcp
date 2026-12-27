@@ -260,7 +260,7 @@ at all is refused instead — `INVALID_INPUT`, where Fusion's own message is
 | `loft` | ✅ lofted a square at z=0 to a circle at z=10 | 2706.1.17 | Loft between two or more profiles; `target_body` limits a cut/join/intersect |
 | `fillet` | ✅ filleted the four top edges at r=0.3<br>❌ radius above half an edge — `3 : Fillet1 / Compute Failed // ASM_BL_SETBACK_TOO_LARGE -   The fillet/chamfer could not be created where edges meet at a corner.` — `radius=50` on a 10 cm box, 2706.1.17 (#191) | 2706.1.17 | Round edges: all/top/bottom/vertical, or `edge_indices` / `edge_points` |
 | `chamfer` | ✅ chamfered edge 0 at 0.4 | 2706.1.17 | Chamfer edges: same three selectors as `fillet` |
-| `shell` | ✅ removed the top face at a 0.25 cm wall<br>✅ removed face 0 by `face_indices` (2707.1.23) (#268)<br>❌ `face_indices` [99] — `INVALID_INPUT` naming the body's 0..10 range and `list_faces` (2707.1.23) (#268)<br>❌ `face_selection` beside `face_indices` — `INVALID_INPUT`, pass one selector (2707.1.23) (#268) | 2707.1.23 | Hollow out a body; `face_selection` (top/bottom) is the face left **open**, or `face_indices` names them from `list_faces` (pass one selector, not both) |
+| `shell` | ✅ removed the top face at a 0.25 cm wall<br>✅ removed face 0 by `face_indices` (2707.1.23) (#268)<br>❌ `face_indices` [99] — `INVALID_INPUT` naming the body's 0..10 range and `list_faces` (2707.1.23) (#268)<br>❌ `face_selection` beside `face_indices` — `INVALID_INPUT`, pass one selector (2707.1.23) (#268)<br>❌ `thickness` `10**400` — refused as `INVALID_INPUT`, "thickness is outside the range Fusion can store", rather than an `OverflowError` whose message matches no rule and so classifies `UNKNOWN` (2707.1.23) (#286) | 2707.1.23 | Hollow out a body; `face_selection` (top/bottom) is the face left **open**, or `face_indices` names them from `list_faces` (pass one selector, not both) |
 | `mirror` | ✅ mirrored a body across yz | 2706.1.17 | Mirror a body across a plane |
 | `create_hole` | ✅ cut a 1 cm hole 3 cm deep into a box's top face | 2706.1.17 | Hole feature on a body face |
 | `rectangular_pattern` | ✅ copied a body 2x1 at 8 cm X spacing | 2706.1.17 | Pattern in rows and columns |
@@ -332,6 +332,13 @@ face_indices=[0])` answered `Shell1`,
 valid indices run 0..10; call list_faces for its faces"; `face_selection="top"` beside
 `face_indices=[0]` answered "face_selection 'top' cannot be combined with face_indices
 — pass one selector, not two".
+
+**`shell` thickness** — 2026-12-27, `2707.1.23`, #286:
+`shell(body_name="Body1", thickness=10**400)` answered `INVALID_INPUT`, "thickness is
+outside the range Fusion can store", with no `deltas` — nothing was written.
+`-10**400` answered the same sentence. Before the rule the value reached
+`ValueInput.createByReal` as an `OverflowError` that matched no hints rule (`UNKNOWN`),
+while mock answered `ok: true`.
 
 **`mirror`** — 2026-11-28, `2706.1.17`, #164: mirrored a body across yz: `body_count` 5
 -> 6
@@ -532,7 +539,7 @@ minor 1 at (50,0,0)
 | ---- | ---- | ---- | ---- |
 | `patch_surface` | ✅ created a surface body, body_count +1 (#157) | 2706.1.17 | Create a patch surface from a sketch profile. `continuity` applies to B-Rep edge boundaries and is ignored for sketch curves, which is this tool's only accepted boundary |
 | `stitch_surfaces` | ✅ stitched a patch with the surface ruled off its edge | 2706.1.17 | Stitch surface bodies into one |
-| `thicken_surface` | ✅ thickened the stitched surface into a solid body (#164)<br>✅ symmetric thicken of a 3×3 patch by 0.2 cm built a 0.2 cm slab — `volume 1.800` over the sheet's `area 9.0`, box centred on the sheet; `positive` and `negative` built the same volume on one side (#219 — on 2707.1.23) | 2707.1.23 | Thicken a surface into a solid. `thickness` is the solid's: `symmetric` centres it on the sheet, `positive`/`negative` grow it on one side |
+| `thicken_surface` | ✅ thickened the stitched surface into a solid body (#164)<br>✅ symmetric thicken of a 3×3 patch by 0.2 cm built a 0.2 cm slab — `volume 1.800` over the sheet's `area 9.0`, box centred on the sheet; `positive` and `negative` built the same volume on one side (#219 — on 2707.1.23)<br>❌ `thickness` `10**400` — refused as `INVALID_INPUT`, "thickness is outside the range Fusion can store", rather than an `OverflowError` classified `UNKNOWN` (2707.1.23) (#286) | 2707.1.23 | Thicken a surface into a solid. `thickness` is the solid's: `symmetric` centres it on the sheet, `positive`/`negative` grow it on one side |
 | `ruled_surface` | ✅ ruled 1 cm off a patch's edge | 2706.1.17 | Ruled surface from a **free** edge — a sheet body's boundary. A solid's edge is shared by two faces and Fusion refuses it (`invalid free edge`); patch or stitch to a surface body first |
 | `trim_surface` | ✅ trimmed one of two sheets the tool crossed and left the other whole (#225)<br>✅ a body tool<br>✅ a component's sheet by `Component/Body` | 2707.1.23 | Trim a surface with a body or a base plane. `body_name` names the target — only its cells may be removed, and a sheet the tool also crosses is left alone; `keep_cells` lists the target's cells that survive, and the reply's `cells` is how many cells the named body was split into. Fusion offers no side to name — a trimmed patch's cells all report a zero centroid — so the indices are the caller's choice. A tool that crosses nothing, misses the named body, or splits the target into one cell is refused, as is a solid body (target or tool), a `tool_name` naming `body_name`, and keeping every cell |
 
@@ -559,6 +566,12 @@ deltas' boxes — `z 4.899`–`5.101`, `4.999`–`5.201`, `4.999`–`5.201` — 
 reach. Before the fix `symmetric` built 0.80 cm of slab — `volume 7.200` — four times the
 argument, because Fusion's `isSymmetric` multiplies by four and the handler now hands it
 a quarter.
+
+**`thicken_surface` thickness** — 2026-12-27, `2707.1.23`, #286:
+`thicken_surface(body_name="Body1", thickness=10**400)` answered `INVALID_INPUT`,
+"thickness is outside the range Fusion can store", with no `deltas` — nothing was
+written. `-10**400` answered the same sentence. Mock now answers the same sentence
+instead of `ok: true`.
 
 **`ruled_surface`** — 2026-11-28, `2706.1.17`, #164: ruled 1 cm off a patch's edge:
 `body_count` 1 -> 2
