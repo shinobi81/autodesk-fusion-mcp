@@ -326,8 +326,26 @@ MOCK_DIVERGENCES: dict[str, str] = {
         "mock has no design, body, face or setup, so a name it is handed is echoed "
         "rather than resolved - a name that exists nowhere still answers ok, and a "
         "bare name several components share answers ok where the add-in refuses it "
-        "as BODY_AMBIGUOUS (that takes the live bodies to see); an index range "
-        "(edge or face) needs the live body too, so mock answers ok for a stale index"
+        "as BODY_AMBIGUOUS (that takes the live bodies to see); an index range or "
+        "body_index (edge, face or body) needs the live body too, so mock answers "
+        "ok for a stale index"
+    ),
+    "revolve_axis_snap": (
+        "mock echoes the requested axis; the add-in snaps it to the profile's "
+        "sketch plane and adds axis_snapped_to_sketch_plane and note when the "
+        "requested origin is off that plane, which depends on the sketch's frame - "
+        "mock has no sketch model to snap against; for the same reason mock "
+        "answers ok for an axis leaving the sketch plane where the add-in "
+        "refuses AXIS_OUT_OF_PLANE"
+    ),
+    "no_op_warning_shape": (
+        "the synthetic deltas mock attaches to ordinary mutations always report a "
+        "body added, so the add-in's 'nothing changed in the snapshot' warning "
+        "never fires for them even when the real call moved nothing measurable; "
+        "execute_code is the reverse case: mock answers its own unchanged scene's "
+        "deltas and raises the warning for any script that may write and parses, "
+        "where the add-in raises it only when the snapshot really did not move (a "
+        "read-only script gets neither on either side)"
     ),
 }
 
@@ -1464,6 +1482,74 @@ def direction_refusal(direction: str) -> _hints.Refusal | None:
         "INVALID_INPUT",
         f"Unknown direction {direction!r} - use 'positive', 'negative' or "
         "'symmetric'",
+    )
+
+
+def revolve_axis_refusal(params: Mapping[str, Any]) -> _hints.Refusal | None:
+    """The refusal a revolve axis value earns, or None.
+
+    ``axis_origin_*`` default to 0 and ``axis_direction_*`` to (1, 0, 0), the
+    handler's own defaults. Each value must be a number in Fusion's range and
+    finite - a numeric string, an int too large for ``float()`` (``10**400`` is a
+    valid JSON number) or NaN/Infinity would otherwise reach the handler's
+    arithmetic as an untyped error and mock mode as a crash or a NaN reply. A
+    direction whose length overflows (two components near DBL_MAX) is refused
+    with its own sentence and a hint to scale it down. A zero direction has no
+    axis to revolve about; the handler refuses it before it builds the
+    construction line, and mock mode answers the same sentence rather than
+    inventing a fallback axis.
+    """
+    values: dict[str, float] = {}
+    for field, default in (
+        ("axis_origin_x", 0),
+        ("axis_origin_y", 0),
+        ("axis_origin_z", 0),
+        ("axis_direction_x", 1),
+        ("axis_direction_y", 0),
+        ("axis_direction_z", 0),
+    ):
+        value = params.get(field, default)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return _hints.Refusal(
+                "INVALID_INPUT",
+                f"Invalid input: {field} must be a number, got {value!r}",
+            )
+        try:
+            magnitude = float(value)
+        except OverflowError:
+            return _hints.Refusal(
+                "INVALID_INPUT",
+                f"Invalid input: {field} is outside the range Fusion can store",
+            )
+        if not math.isfinite(magnitude):
+            return _hints.Refusal(
+                "INVALID_INPUT",
+                f"Invalid input: {field} must be finite, got {value!r}",
+            )
+        values[field] = magnitude
+    direction = (
+        values["axis_direction_x"],
+        values["axis_direction_y"],
+        values["axis_direction_z"],
+    )
+    # Two components near DBL_MAX overflow hypot to inf, which would normalise to a
+    # zero unit vector; the components themselves are storable, their length is not.
+    if not math.isfinite(math.hypot(*direction)):
+        return _hints.Refusal(
+            "INVALID_INPUT",
+            "Invalid input: axis_direction_x/y/z length overflows — scale the "
+            "direction down",
+            hints=(
+                "Scale axis_direction_x/y/z down: only the direction matters, not "
+                "the magnitude.",
+            ),
+        )
+    if any(direction):
+        return None
+    return _hints.Refusal(
+        "INVALID_INPUT",
+        "Invalid input: revolve axis direction is zero-length — pass "
+        "axis_direction_x/y/z",
     )
 
 

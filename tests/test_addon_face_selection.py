@@ -490,15 +490,17 @@ def test_every_face_selection_value_is_accepted_and_one_outside_is_refused(
     assert refused["error_message"] == str(raised.value)
 
 
-def test_mock_shell_defaults_and_indices_echo_what_was_used():
+def test_mock_shell_counts_the_faces_the_selection_named():
     default = mock_command("shell", {"thickness": 0.2, "body_name": "Box"})
     by_index = mock_command(
         "shell", {"thickness": 0.2, "body_name": "Box", "face_indices": [0, 0]}
     )
 
-    assert (default["face_selection"], default["faces_removed"]) == ("top", 1)
-    assert by_index["face_selection"] is None
+    assert default["faces_removed"] == 1
     assert by_index["faces_removed"] == 1
+    # The add-in answers feature_name, thickness and faces_removed only.
+    assert "face_selection" not in default
+    assert "face_selection" not in by_index
 
 
 def test_mock_shell_judges_the_wall_before_the_selection():

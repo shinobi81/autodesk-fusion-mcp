@@ -22,6 +22,7 @@ from autodesk_fusion_mcp import _rules, mock
 from tests.fakes.bodies import FakeBody, FakeFace, body_with_edges
 from tests.fakes.collection import FakeCollection
 from tests.fakes.design import FakeComponent, FakeDesign, FakeOccurrence
+from tests.fakes.sketch import FakeSketch
 
 #: Refused from the parameters alone, so no body is ever touched.
 BAD_EDGE_SELECTORS = [
@@ -377,6 +378,168 @@ def test_the_handler_and_the_mock_refuse_an_unknown_direction_alike(bound_handle
 
     assert refused["error_kind"] == raised.value.error_kind
     assert refused["error_message"] == str(raised.value)
+
+
+def test_the_handler_and_the_mock_refuse_a_zero_revolve_axis_alike(bound_handler):
+    """A zero direction has no axis; the shared rule says so on both sides."""
+    sketch = FakeSketch(name="Sketch1", profile_count=1)
+    handler = bound_handler(FakeDesign(sketches=[sketch]))
+    params = {
+        "angle": 90,
+        "sketch_name": "Sketch1",
+        "axis_direction_x": 0,
+        "axis_direction_y": 0,
+        "axis_direction_z": 0,
+    }
+
+    with pytest.raises(addon_hints.Refusal) as raised:
+        handler.revolve(**params)
+
+    refused = mock.mock_command("revolve", params)
+
+    assert refused["ok"] is False
+    assert refused["error_kind"] == raised.value.error_kind == "INVALID_INPUT"
+    assert refused["error_message"] == str(raised.value)
+    assert refused["hints"] == addon_hints.classify(raised.value)[1]
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "fragment"),
+    [
+        # A numeric string is not a number: the handler would crash on dx * dx.
+        ("axis_direction_x", "1", "must be a number"),
+        ("axis_direction_x", None, "must be a number"),
+        ("axis_direction_y", [0], "must be a number"),
+        ("axis_origin_x", {"x": 0}, "must be a number"),
+        ("axis_origin_x", True, "must be a number"),
+        ("axis_direction_x", "0", "must be a number"),
+        # 10**400 is a valid JSON number whose float() raises OverflowError.
+        ("axis_direction_x", 10**400, "outside the range Fusion can store"),
+        ("axis_origin_x", 10**400, "outside the range Fusion can store"),
+        ("axis_direction_x", float("nan"), "must be finite"),
+        ("axis_origin_y", float("inf"), "must be finite"),
+        ("axis_origin_z", None, "must be a number"),
+        ("axis_direction_z", 10**400, "outside the range Fusion can store"),
+    ],
+)
+def test_a_bad_revolve_axis_value_is_refused_on_both_sides(
+    bound_handler, field, value, fragment
+):
+    """A raw socket caller is not the schema: bad values are refused, not crashed."""
+    handler = bound_handler(FakeDesign())
+    params = {"angle": 90, "sketch_name": "Sketch1", field: value}
+
+    with pytest.raises(addon_hints.Refusal) as raised:
+        handler.revolve(**params)
+
+    refused = mock.mock_command("revolve", params)
+
+    assert refused["ok"] is False
+    assert refused["error_kind"] == raised.value.error_kind == "INVALID_INPUT"
+    assert fragment in refused["error_message"]
+    assert refused["error_message"] == str(raised.value)
+    assert refused["hints"] == addon_hints.classify(raised.value)[1]
+
+
+def test_two_near_dbl_max_axis_components_are_refused(bound_handler):
+    """Two components near DBL_MAX overflow hypot to inf: refused, not zero."""
+    handler = bound_handler(FakeDesign())
+    params = {
+        "angle": 90,
+        "sketch_name": "Sketch1",
+        "axis_direction_x": 1.5e308,
+        "axis_direction_y": 1.5e308,
+    }
+
+    with pytest.raises(addon_hints.Refusal) as raised:
+        handler.revolve(**params)
+
+    refused = mock.mock_command("revolve", params)
+
+    assert refused["ok"] is False
+    assert refused["error_kind"] == raised.value.error_kind == "INVALID_INPUT"
+    assert "length overflows" in refused["error_message"]
+    assert refused["error_message"] == str(raised.value)
+    assert refused["hints"] == addon_hints.classify(raised.value)[1]
+    assert refused["hints"] == [
+        "Scale axis_direction_x/y/z down: only the direction matters, not the "
+        "magnitude."
+    ]
+
+
+def test_a_zero_axis_is_judged_before_the_sketch_lookup(bound_handler):
+    """A bad direction and a missing sketch reports the direction on both sides."""
+    handler = bound_handler(FakeDesign(bodies=[FakeBody("Body1")]))
+    params = {
+        "angle": 90,
+        "sketch_name": "NoSuchSketch",
+        "axis_direction_x": 0,
+        "axis_direction_y": 0,
+        "axis_direction_z": 0,
+    }
+
+    with pytest.raises(addon_hints.Refusal) as raised:
+        handler.revolve(**params)
+
+    refused = mock.mock_command("revolve", params)
+
+    assert "zero-length" in str(raised.value)
+    assert refused["error_kind"] == raised.value.error_kind
+    assert refused["error_message"] == str(raised.value)
+
+
+@pytest.mark.parametrize(
+    ("direction", "end"),
+    [
+        ({}, [10.0, 0.0, 0.0]),
+        (
+            {"axis_direction_x": 0, "axis_direction_y": 1},
+            [0.0, 10.0, 0.0],
+        ),
+        (
+            {"axis_direction_x": 0, "axis_direction_y": 0, "axis_direction_z": 2},
+            [0.0, 0.0, 10.0],
+        ),
+    ],
+)
+def test_a_usable_revolve_axis_direction_passes_the_shared_rule(direction, end):
+    assert rules.revolve_axis_refusal(direction) is None
+    answered = mock._revolve({"angle": 90, **direction})
+    assert "error_kind" not in answered
+    assert answered["axis_model_end"] == end
+
+
+@pytest.mark.parametrize(
+    ("direction", "end"),
+    [
+        ({"axis_direction_x": 1e-200}, [10.0, 0.0, 0.0]),
+        (
+            {"axis_direction_x": 1e-200, "axis_direction_y": 1e-200},
+            [10 / 2**0.5, 10 / 2**0.5, 0.0],
+        ),
+        (
+            {"axis_direction_x": 10**200, "axis_direction_y": 10**200},
+            [10 / 2**0.5, 10 / 2**0.5, 0.0],
+        ),
+        (
+            {"axis_direction_x": 1e200, "axis_direction_y": 1e200},
+            [10 / 2**0.5, 10 / 2**0.5, 0.0],
+        ),
+    ],
+)
+def test_extreme_finite_axis_magnitudes_normalise_on_both_sides(
+    bound_handler, direction, end
+):
+    """A tiny or huge finite direction normalises, not underflows or crashes."""
+    sketch = FakeSketch(name="Sketch1", profile_count=1)
+    handler = bound_handler(FakeDesign(sketches=[sketch]))
+    params = {"angle": 90, "sketch_name": "Sketch1", **direction}
+
+    add_in_reply = handler.revolve(**params)
+    answered = mock.mock_command("revolve", params)
+
+    assert add_in_reply["axis_model_end"] == pytest.approx(end)
+    assert answered["axis_model_end"] == pytest.approx(end)
 
 
 @pytest.mark.parametrize("direction", ["symmetric", "positive", "negative"])
@@ -1700,8 +1863,10 @@ _DIVERGENCES = {
     "import_path_not_checked",
     "mock_object_info_shape",
     "no_design_model",
+    "no_op_warning_shape",
     "operation_not_judged",
     "parameters_failed",
+    "revolve_axis_snap",
     "save_document_state",
     "trim_keep_cells_default",
 }

@@ -526,6 +526,20 @@ class FeatureCommands(_Contract):
         root = self._root()
         # The operation first: a mistyped one invalidates everything after it.
         feature_operation = self._operation_type(operation)
+        # The axis values are second because they too are judged from the parameters
+        # alone: a bad axis and a missing sketch should report the axis, and mock
+        # mode has no sketch to look up.
+        if refusal := _rules.revolve_axis_refusal(
+            {
+                "axis_origin_x": axis_origin_x,
+                "axis_origin_y": axis_origin_y,
+                "axis_origin_z": axis_origin_z,
+                "axis_direction_x": axis_direction_x,
+                "axis_direction_y": axis_direction_y,
+                "axis_direction_z": axis_direction_z,
+            }
+        ):
+            raise refusal
         sketch = self._sketch(sketch_name)
         if sketch.profiles.count == 0:
             raise RuntimeError("No profiles in sketch")
@@ -593,12 +607,9 @@ class FeatureCommands(_Contract):
         left it unrotated on a yz/xz sketch.
         """
         dx, dy, dz = direction
-        length = math.sqrt(dx * dx + dy * dy + dz * dz)
-        if length == 0:
-            raise RuntimeError(
-                "Invalid input: revolve axis direction is zero-length — pass "
-                "axis_direction_x/y/z"
-            )
+        # hypot scales before squaring, so 1e-200 does not underflow to a zero
+        # length and 10**200 does not overflow the squares.
+        length = math.hypot(dx, dy, dz)
         # A 10 cm probe along the unit direction: long enough to be visible in
         # the sketch, and independent of the magnitude the caller passed.
         ux, uy, uz = dx / length, dy / length, dz / length

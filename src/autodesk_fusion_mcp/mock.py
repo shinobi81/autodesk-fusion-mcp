@@ -58,6 +58,7 @@ from ._rules import (
     offset_distance_refusal,
     perpendicular_axis_refusal,
     point3d_refusal,
+    revolve_axis_refusal,
     rigid_group_size_refusal,
     rule_type_refusal,
     script_may_write,
@@ -465,7 +466,7 @@ def _extrude(p: dict) -> dict:
     if refused is not None:
         return refused
     return {
-        "body_name": "Body_mock",
+        "feature_name": "Extrude1",
         "sketch": p.get("sketch_name") or "Sketch_mock_xy",
         "height": p.get("height", 1),
         "operation": p.get("operation", "new_body"),
@@ -475,15 +476,39 @@ def _extrude(p: dict) -> dict:
 
 
 def _revolve(p: dict) -> dict:
+    # The axis values are judged before the target body, as the handler judges
+    # them: both are parameter-only, and the axis is the earlier check there.
+    if refusal := revolve_axis_refusal(p):
+        return _refusal_error(refusal)
     refused = _target_body_error(p)
     if refused is not None:
         return refused
+    origin = [
+        float(p.get("axis_origin_x", 0)),
+        float(p.get("axis_origin_y", 0)),
+        float(p.get("axis_origin_z", 0)),
+    ]
+    direction = [
+        float(p.get("axis_direction_x", 1)),
+        float(p.get("axis_direction_y", 0)),
+        float(p.get("axis_direction_z", 0)),
+    ]
+    # hypot scales before squaring, so extreme finite magnitudes (1e-200, 1e200)
+    # normalise without underflow, overflow or a zero division.
+    length = math.hypot(*direction)
+    unit = [component / length for component in direction]
     return {
-        "body_name": "Body_mock_revolve",
+        "feature_name": "Revolve1",
         "sketch": p.get("sketch_name") or "Sketch_mock_xy",
         "angle": p.get("angle", 360),
         "operation": p.get("operation", "new_body"),
         "target_body": p.get("target_body"),
+        # The requested axis in model space. The add-in also snaps it to the
+        # profile's sketch plane and adds axis_snapped_to_sketch_plane and note
+        # when the origin is off that plane; that depends on the sketch's frame,
+        # which mock has no model of (MOCK_DIVERGENCES["revolve_axis_snap"]).
+        "axis_model_start": origin,
+        "axis_model_end": [o + u * 10 for o, u in zip(origin, unit, strict=True)],
     }
 
 
@@ -549,7 +574,7 @@ def _fillet(p: dict) -> dict:
     if refusal is not None:
         return refusal
     return {
-        "body_name": p.get("body_name", "Body1"),
+        "feature_name": "Fillet1",
         "radius": p.get("radius", 0.1),
         "edges_count": _selected_edge_count(p),
     }
@@ -560,7 +585,7 @@ def _chamfer(p: dict) -> dict:
     if refusal is not None:
         return refusal
     return {
-        "body_name": p.get("body_name", "Body1"),
+        "feature_name": "Chamfer1",
         "distance": p.get("distance", 0.1),
         "edges_count": _selected_edge_count(p),
     }
@@ -596,7 +621,6 @@ def _shell(p: dict) -> dict:
 
     face_indices = p.get("face_indices")
     if face_indices is not None:
-        selection = None
         faces_removed = len(dict.fromkeys(face_indices))
     else:
         selection = p.get("face_selection")
@@ -606,20 +630,16 @@ def _shell(p: dict) -> dict:
             return _mock_error(f"Unknown face_selection '{selection}' — use top/bottom")
         faces_removed = 1
     return {
-        # Reply-key drift (#278): body_name and face_selection are mock's own; the
-        # add-in answers feature_name, thickness and faces_removed.
-        "body_name": p.get("body_name", "Body1"),
-        "thickness": p.get("thickness", 0.1),
-        "face_selection": selection,
+        "feature_name": "Shell1",
+        "thickness": thickness,
         "faces_removed": faces_removed,
     }
 
 
 def _mirror(p: dict) -> dict:
     return {
-        "body_name": p.get("body_name", "Body1"),
+        "feature_name": "Mirror1",
         "mirror_plane": p.get("mirror_plane", "yz"),
-        "new_body_name": "Body1_mirrored",
     }
 
 
@@ -684,13 +704,13 @@ def _boolean_operation(p: dict) -> dict:
         if refused is not None:
             return refused
     return {
-        "target_body": p.get("target_body", "Body1"),
-        "tool_body": p.get("tool_body", "Body2"),
+        "feature_name": "Combine1",
         "operation": p.get("operation", "join"),
+        "target": p.get("target_body", "Body1"),
+        "tool": p.get("tool_body", "Body2"),
         # Echoed raw, like the add-in: coercing here would report ``True`` for a
         # malformed ``"false"`` that Fusion would reject.
         "keep_tool": p.get("keep_tool", False),
-        "result_body": p.get("target_body", "Body1"),
     }
 
 
@@ -795,9 +815,8 @@ def _sweep(p: dict) -> dict:
     if refused is not None:
         return refused
     return {
-        "body_name": "Body_mock_sweep",
+        "feature_name": "Sweep1",
         "sketch": p.get("sketch_name") or "Sketch_mock_xy",
-        "path_sketch_name": p.get("path_sketch_name", "PathSketch"),
         "operation": p.get("operation", "new_body"),
         "target_body": p.get("target_body"),
     }
@@ -817,9 +836,9 @@ def _loft(p: dict) -> dict:
             f"Invalid input: a loft needs at least two profiles — got {len(names)}"
         )
     return {
-        "body_name": "Body_mock_loft",
-        "profile_sketch_names": names or [],
+        "feature_name": "Loft1",
         "operation": p.get("operation", "new_body"),
+        "profile_count": len(names or []),
         "target_body": p.get("target_body"),
     }
 
@@ -858,14 +877,13 @@ def _draw_arc(p: dict) -> dict:
 
 
 def _create_hole(p: dict) -> dict:
-    body = p.get("body_name") or f"Body{p.get('body_index', 0) + 1}"
     diameter = p.get("diameter", 0.5)
     return {
-        "feature_name": "Hole_mock",
-        "body_name": body,
+        "feature_name": "Hole1",
         "diameter": diameter,
         "depth": p.get("depth", 1),
         "actual_diameter": diameter,
+        # z is mock's placeholder, not solved from the chosen face as the add-in does.
         "resolved_center": [p.get("center_x", 0), p.get("center_y", 0), 0.0],
     }
 
@@ -1464,9 +1482,6 @@ def _create_thread(p: dict) -> dict:
     requested_class = p.get("thread_class")
     return {
         "feature_name": "Thread1",
-        "body_name": p.get("body_name", "Body1"),
-        "face_index": p.get("face_index", 0),
-        "is_modeled": p.get("is_modeled", False),
         "thread_type": p.get("thread_type", "ISO Metric profile"),
         "thread_designation": p.get("thread_designation", "M10x1.5"),
         # The same conditional default the handler applies: ISO 965 gives internal
@@ -1477,12 +1492,10 @@ def _create_thread(p: dict) -> dict:
             else ("6H" if is_internal else "6g")
         ),
         "is_internal": is_internal,
-        # No face to measure here, so the size check cannot run; saying so is
-        # better than reporting two diameters nobody measured.
-        "note": (
-            "mock mode has no face to measure, so the thread/face size check the "
-            "add-in makes is skipped"
-        ),
+        # Mock has no face to measure, so both diameters are unknown - null, not a
+        # fabricated measurement (the add-in reads them off the face and ThreadInfo).
+        "face_diameter_cm": None,
+        "thread_diameter_cm": None,
     }
 
 
@@ -1599,9 +1612,24 @@ def _offset_faces(p: dict) -> dict:
 def _scale_body(p: dict) -> dict:
     if refused := _body_name_error(p):
         return refused
+    anchor = [p.get("anchor_x", 0), p.get("anchor_y", 0), p.get("anchor_z", 0)]
+    # Both branches of the add-in: three factors switch it to non-uniform and the
+    # reply names those instead of the unused uniform factor.
+    factors = (p.get("scale_x"), p.get("scale_y"), p.get("scale_z"))
+    if all(factor is not None for factor in factors):
+        return {
+            "feature_name": "Scale1",
+            "scale_x": factors[0],
+            "scale_y": factors[1],
+            "scale_z": factors[2],
+            "anchor": anchor,
+            "reference_sketch": "ReferenceSketch_mock",
+        }
     return {
-        "body_name": p.get("body_name", "Body1"),
+        "feature_name": "Scale1",
         "scale": p.get("scale", 1.0),
+        "anchor": anchor,
+        "reference_sketch": "ReferenceSketch_mock",
     }
 
 
@@ -1610,7 +1638,7 @@ def _scale_body(p: dict) -> dict:
 
 def _create_box(p: dict) -> dict:
     return {
-        "body_name": "Box_mock",
+        "created": True,
         "length": p.get("length", 1),
         "width": p.get("width", 1),
         "height": p.get("height", 1),
@@ -1619,7 +1647,7 @@ def _create_box(p: dict) -> dict:
 
 def _create_cylinder(p: dict) -> dict:
     return {
-        "body_name": "Cylinder_mock",
+        "created": True,
         "radius": p.get("radius", 1),
         "height": p.get("height", 1),
     }
@@ -1627,14 +1655,14 @@ def _create_cylinder(p: dict) -> dict:
 
 def _create_sphere(p: dict) -> dict:
     return {
-        "body_name": "Sphere_mock",
+        "created": True,
         "radius": p.get("radius", 1),
     }
 
 
 def _create_torus(p: dict) -> dict:
     return {
-        "body_name": "Torus_mock",
+        "created": True,
         "major_radius": p.get("major_radius", 2),
         "minor_radius": p.get("minor_radius", 0.5),
     }
@@ -2005,15 +2033,15 @@ def _delete_feature(p: dict) -> dict:
 
 def _suppress_feature(p: dict) -> dict:
     return {
-        "feature_name": p.get("feature_name", "Feature1"),
         "suppressed": True,
+        "feature": p.get("feature_name", "Feature1"),
     }
 
 
 def _unsuppress_feature(p: dict) -> dict:
     return {
-        "feature_name": p.get("feature_name", "Feature1"),
-        "suppressed": False,
+        "unsuppressed": True,
+        "feature": p.get("feature_name", "Feature1"),
     }
 
 
@@ -2022,8 +2050,7 @@ def _unsuppress_feature(p: dict) -> dict:
 
 def _patch_surface(p: dict) -> dict:
     return {
-        "sketch_name": p.get("sketch_name", "Sketch1"),
-        "body_name": "PatchSurface_mock",
+        "feature_name": "SurfacePatch1",
         "continuity": p.get("continuity", "connected"),
     }
 
@@ -2034,9 +2061,8 @@ def _stitch_surfaces(p: dict) -> dict:
         if refused := _body_name_error({"body_name": name}):
             return refused
     return {
-        "body_names": p.get("body_names", []),
-        "result_body": "StitchedBody_mock",
-        "tolerance": p.get("tolerance", 0.01),
+        "feature_name": "SurfaceStitch1",
+        "body_count": len(p.get("body_names") or []),
     }
 
 
@@ -2051,10 +2077,9 @@ def _thicken_surface(p: dict) -> dict:
     if refusal is not None:
         return _refusal_error(refusal)
     return {
-        "body_name": p.get("body_name", "Surface1"),
+        "feature_name": "Thicken1",
         "thickness": p.get("thickness", 0.1),
         "direction": direction,
-        "result_body": "ThickenedBody_mock",
     }
 
 
@@ -2069,12 +2094,9 @@ def _ruled_surface(p: dict) -> dict:
     if refusal is not None:
         return _refusal_error(refusal)
     return {
-        "feature_name": "Ruled Surface1",
-        "body_name": p.get("body_name", "Body1"),
-        "edge_index": p.get("edge_index", 0),
+        "feature_name": "SurfaceRuled1",
         "distance": p.get("distance", 1.0),
         "rule_type": rule_type,
-        "result_body": "RuledSurface_mock",
     }
 
 
@@ -2114,9 +2136,6 @@ def _trim_surface(p: dict) -> dict:
         # cell survives per index plus the one a trim has to remove.
         "cells": len(kept) + 1,
         "kept_cells": kept,
-        "tool_name": p.get("tool_name"),
-        "tool_plane": p.get("tool_plane"),
-        "trimmed": True,
     }
 
 
@@ -2127,8 +2146,7 @@ def _create_flange(p: dict) -> dict:
     if refused := _body_name_error(p):
         return refused
     return {
-        "body_name": p.get("body_name", "SheetBody1"),
-        "edge_index": p.get("edge_index", 0),
+        "feature_name": "Flange1",
         "distance": p.get("distance", 1.0),
         "angle": p.get("angle", 90),
     }
@@ -2138,10 +2156,8 @@ def _create_bend(p: dict) -> dict:
     if refused := _body_name_error(p):
         return refused
     return {
-        "body_name": p.get("body_name", "SheetBody1"),
-        "stationary_face_index": p.get("stationary_face_index", 0),
+        "feature_name": "Bend1",
         "angle": p.get("angle", 90),
-        "bend_radius": p.get("bend_radius"),
         "line_position": p.get("line_position", "center"),
     }
 
@@ -2150,8 +2166,7 @@ def _flat_pattern(p: dict) -> dict:
     if refused := _body_name_error(p):
         return refused
     return {
-        "body_name": p.get("body_name", "SheetBody1"),
-        "flat_pattern_name": "FlatPattern_mock",
+        "feature_name": "FlatPattern1",
     }
 
 
@@ -2159,8 +2174,7 @@ def _unfold(p: dict) -> dict:
     if refused := _body_name_error(p):
         return refused
     return {
-        "body_name": p.get("body_name", "SheetBody1"),
-        "bends_unfolded": len(p.get("bend_indices", [0, 1])),
+        "feature_name": "Unfold1",
     }
 
 
