@@ -7,6 +7,33 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 Versions before 0.3.0 use the shared date 2026-11-01, the day this project was tagged
 and published; they are the fork history.
 
+## [0.21.0] - 2026-12-27
+
+A **minor**: #288 migrates the server to the MCP Python SDK v2 and moves answer
+values a caller can read - `serverInfo.version` now names this package's
+version, `resources/read` contents carry `mimeType: application/json`, and the
+unknown-resource/prompt refusal is an `MCPError` (-32602) - while the `mcp`
+floor and cap move to `mcp>=2.2.0,<3`. The dependency move alone would be a
+patch; the moved answer values take the higher row.
+
+### Changed
+
+- **The server runs on the MCP Python SDK v2** (`mcp>=2.2.0,<3`; #172, #288).
+  The lowlevel wiring moves from decorator registration to the `on_*`
+  constructor handlers, so the server serves the 2026-07-28 protocol revision
+  as well as the 2025-11-25 `initialize` handshake legacy hosts use. The
+  handshake's `serverInfo.version` now reports this package's version; v1
+  reported the `mcp` package's version.
+- **`resources/read` answers `mimeType: application/json`** (#288), matching
+  what `resources/list` advertises; v1's wrapper defaulted to `text/plain`.
+- **Unknown resource and unknown prompt refusals** arrive as `MCPError`
+  -32602 on the wire (#288); v1 sent JSON-RPC code 0.
+- **Invalid tool arguments** are refused by the repo's own schema gate
+  (#288): v2's SDK no longer validates tool arguments, so the refusal carries
+  the gate's wording (`Unknown direction: 'both'. Expected one of: ...`) as an
+  `is_error` result instead of v1's `Input validation error: <jsonschema
+  message>`.
+
 ## [0.20.1] - 2026-12-27
 
 A **patch**: #286 refuses a thickness no feature can build, replacing a wrong
@@ -1777,6 +1804,7 @@ reporting a result it had only echoed back.
 - First tagged release: the MCP server, the Fusion add-in, 90+ tools, mock mode, and
   the structured error envelope (`ok`, `error_kind`, `hints`, `traceback`).
 
+[0.21.0]: https://github.com/shinobi81/autodesk-fusion-mcp/compare/v0.20.1...v0.21.0
 [0.20.1]: https://github.com/shinobi81/autodesk-fusion-mcp/compare/v0.20.0...v0.20.1
 [0.20.0]: https://github.com/shinobi81/autodesk-fusion-mcp/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/shinobi81/autodesk-fusion-mcp/compare/v0.18.0...v0.19.0
