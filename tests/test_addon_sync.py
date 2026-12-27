@@ -149,6 +149,7 @@ _MUTATION_CONTRACT = {
     "extrude",
     "fillet",
     "flat_pattern",
+    "import_step",
     "loft",
     "mirror",
     "move_body",

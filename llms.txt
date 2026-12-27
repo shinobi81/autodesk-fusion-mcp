@@ -2,7 +2,7 @@
 
 > MCP server that lets AI coding agents drive Autodesk Fusion: primitives,
 > sketching, features, assemblies, sheet metal, CAM, measurement and export —
-> 104 tools over the Model Context Protocol, with errors returned as structured data.
+> 105 tools over the Model Context Protocol, with errors returned as structured data.
 
 ## Start here
 
@@ -10,7 +10,7 @@
   install from a tag, behaviour worth knowing (centimetres, 30 s bridge timeout, undo
   semantics), and troubleshooting.
 - [docs/TOOLS.md](https://github.com/shinobi81/autodesk-fusion-mcp/blob/main/docs/TOOLS.md):
-  all 104 tools with descriptions, grouped by category.
+  all 105 tools with descriptions, grouped by category.
 - [AGENTS.md](https://github.com/shinobi81/autodesk-fusion-mcp/blob/main/AGENTS.md):
   instructions for AI coding agents — commands, architecture, conventions, and the
   boundaries that matter.

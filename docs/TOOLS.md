@@ -1,6 +1,6 @@
 # Tools
 
-All 104 tools this server exposes, grouped by what they do. Every tool returns the same
+All 105 tools this server exposes, grouped by what they do. Every tool returns the same
 envelope — `ok`, plus tool-specific fields, plus `deltas` for mutations — and failures come
 back as data (`error_kind`, `hints`, `traceback`) rather than exceptions.
 
@@ -808,6 +808,7 @@ parameter list
 | Tool | Use cases | AutodeskFusion version | Description |
 | ---- | ---- | ---- | ---- |
 | `import_mesh` | ✅ imported `block.stl` twice as mesh bodies | 2706.1.17 | Import STL/OBJ/3MF as mesh body via `MeshBodies.add()`. Unit-aware (`mm`/`cm`/`m`/`in`/`ft`). Returns the mesh name and bounding box |
+| `import_step` | ✅ imported a 2×1×0.5 cm box from `import-step-probe.step` as component `(Unsaved) (1)` holding `Body1` (`body_count_delta` 1, `mass_g_delta` 7.850) | 2707.1.23 | Import a STEP file (`.step`/`.stp`) as a component occurrence inside the target component (root by default). Returns the created `component` and `occurrence`, `bodies`, `body_count` and `bounding_box` in cm; a `.step` path given to `import_mesh` is refused naming this tool |
 | `export_stl` | ✅ wrote a 10x10x10 cm body to `block.stl` | 2706.1.17 | Export body as STL (supports bodies inside components) |
 | `export_step` | ✅ wrote `one.step` (8,941 bytes) for a single-body component | 2706.1.17 | Export as STEP. Fusion's factory takes a **Component**, not a body (`3 : invlid argument geometry`), so this writes the component that owns the named body and the reply says `scope: component`, names it and counts `bodies_in_component`; a component holding more than one body carries a `note`. Use `export_stl` for one body |
 | `export_f3d` | ✅ wrote the design to `design.f3d` | 2706.1.17 | Export design as Fusion archive |
@@ -818,6 +819,16 @@ parameter list
 
 **`import_mesh`** — 2026-11-28, `2706.1.17`, #164: imported `block.stl` twice as mesh
 bodies `block` and `block (1)`, each with a bounding box
+
+**`import_step`** — 2026-12-27, `2707.1.23`, #270: imported `import-step-probe.step` (a
+2×1×0.5 cm box) into a fresh document — `component` `(Unsaved) (1)`, `occurrence`
+`(Unsaved) (1):1`, `bodies` [`Body1`], `bounding_box` min [-1.0, -0.5, -0.25] max
+[1.0, 0.5, 0.25] size [2.0, 1.0, 0.5], deltas `body_count` 0→1 and `mass_g`
+0.000→7.850. A missing path answered `INVALID_INPUT` `STEP file not found: …`; a text
+file named `.step` answered `FUSION_REFUSED` quoting Fusion's `2 :
+InternalValidationError : pResult` with import hints; a `.obj` path answered
+`INVALID_INPUT` `Not a STEP file: …`; and `import_mesh` on the same `.step` path
+answered `INVALID_INPUT` pointing at `import_step`
 
 **`export_stl`** — 2026-11-28, `2706.1.17`, #164: wrote a 10x10x10 cm body to
 `block.stl`: `exported: true` with the path echoed

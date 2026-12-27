@@ -49,6 +49,11 @@ FACE_SELECTIONS = ("all", "top", "bottom", "vertical")
 #: tuple, so the gate and the validator refuse one set, not two.
 EXPORT_FORMATS = ("stl", "step", "stp", "f3d")
 
+#: The two extensions a STEP file carries.  ``import_step`` accepts both, and
+#: ``import_mesh`` refuses both with the hint that names ``import_step`` - one tuple so
+#: the two tools cannot disagree about what a STEP path looks like.
+STEP_EXTENSIONS = (".step", ".stp")
+
 #: The directions ``extrude`` and ``thicken_surface`` accept, in the order ``tools.py``
 #: advertises them.  ``test_schema_gate`` pins **both** schema enums to this one tuple
 #: and ``direction_refusal`` tests membership against it, so the gate and the refusal
@@ -273,6 +278,13 @@ def document_untitled_refusal() -> _hints.Refusal:
 #: ``checkpoint_skipped`` because mock has no document to save - the same root cause as
 #: ``save_document_state``.
 MOCK_DIVERGENCES: dict[str, str] = {
+    "import_path_not_checked": (
+        "mock never looks at the filesystem: import_step answers ok for a .step "
+        "path that does not exist, where the add-in refuses it as INVALID_INPUT "
+        "'STEP file not found' - the path's shape (blank, wrong extension) is shared "
+        "through rules.py, the file itself is only read in real mode (import_mesh's "
+        "mock has behaved the same since #164)"
+    ),
     "operation_not_judged": (
         "mock answers ok for an `operation` outside the four that extrude, revolve, "
         "sweep and loft accept - the add-in's refusal there is a bare RuntimeError "
@@ -1699,6 +1711,58 @@ def export_body_refusal(params: Mapping[str, Any]) -> _hints.Refusal | None:
         message,
         hints=("Pass body_name naming the body to export.",),
     )
+
+
+def import_step_refusal(params: Mapping[str, Any]) -> _hints.Refusal | None:
+    """The refusal an ``import_step`` call whose ``file_path`` cannot name a STEP file
+    earns, or None.
+
+    Judged from the parameter alone - blank, not a string, or an extension that is not
+    ``.step``/``.stp`` - so the add-in and mock mode answer the same sentence.  Whether
+    the file exists at that path is the handler's check (it reads the filesystem, which
+    this module does not; ``MOCK_DIVERGENCES["import_path_not_checked"]`` records the
+    mock side).
+    """
+    raw = params.get("file_path")
+    if not isinstance(raw, str) or not raw.strip():
+        return _hints.Refusal(
+            "INVALID_INPUT",
+            "import_step needs a file_path naming a STEP file",
+            hints=("Pass the path to a .step or .stp file.",),
+        )
+    path = raw.strip()
+    if os.path.splitext(path)[1].lower() not in STEP_EXTENSIONS:
+        return _hints.Refusal(
+            "INVALID_INPUT",
+            f"Not a STEP file: {path}",
+            hints=(
+                "import_step takes a .step or .stp file.",
+                "For a mesh (STL, OBJ, 3MF), call import_mesh.",
+            ),
+        )
+    return None
+
+
+def import_mesh_step_refusal(params: Mapping[str, Any]) -> _hints.Refusal | None:
+    """The refusal a STEP path handed to ``import_mesh`` earns, or None.
+
+    ``import_mesh`` takes STL, OBJ and 3MF only; a ``.step``/``.stp`` path is the
+    common way a caller reaches the wrong import tool, so it is refused with the name
+    of the right one instead of Fusion's mesh-reader failure.
+    """
+    raw = params.get("file_path")
+    if (
+        isinstance(raw, str)
+        and os.path.splitext(raw.strip())[1].lower() in STEP_EXTENSIONS
+    ):
+        return _hints.Refusal(
+            "INVALID_INPUT",
+            f"Not a mesh file: {raw.strip()} — call import_step for a STEP file",
+            hints=(
+                "import_mesh takes STL, OBJ or 3MF; call import_step for a STEP file.",
+            ),
+        )
+    return None
 
 
 def cam_target_refusal(params: Mapping[str, Any]) -> _hints.Refusal | None:

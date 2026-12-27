@@ -48,6 +48,8 @@ from ._rules import (
     export_body_refusal,
     export_target_refusal,
     face_selector_refusal,
+    import_mesh_step_refusal,
+    import_step_refusal,
     joint_geometry_refusal,
     joint_selector_refusal,
     keep_cells_refusal,
@@ -1006,6 +1008,8 @@ def _export(p: dict) -> dict:
 
 
 def _import_mesh(p: dict) -> dict:
+    if refused := import_mesh_step_refusal(p):
+        return _refusal_error(refused)
     path = p.get("file_path", "/tmp/mesh.stl")
     units = p.get("units", "mm")
     component = p.get("component_name") or "RootComponent"
@@ -1019,6 +1023,32 @@ def _import_mesh(p: dict) -> dict:
             "min": [0.0, 0.0, 0.0],
             "max": [10.0, 5.0, 2.0],
             "size": [10.0, 5.0, 2.0],
+        },
+    }
+
+
+def _import_step(p: dict) -> dict:
+    """The handler's keys, with placeholder names for what only Fusion can report.
+
+    Mock looks at no file: the shared rule judges the path's shape (blank or wrong
+    extension), the existence check is real mode's alone - see
+    ``MOCK_DIVERGENCES["import_path_not_checked"]``.
+    """
+    if refused := import_step_refusal(p):
+        return _refusal_error(refused)
+    target = p.get("component_name") or "RootComponent"
+    return {
+        "imported": True,
+        "file_path": p["file_path"].strip(),
+        "target_component": target,
+        "component": "Imported1",
+        "occurrence": "Imported1:1",
+        "bodies": ["Body1"],
+        "body_count": 1,
+        "bounding_box": {
+            "min": [0.0, 0.0, 0.0],
+            "max": [1.0, 1.0, 1.0],
+            "size": [1.0, 1.0, 1.0],
         },
     }
 
@@ -2424,6 +2454,7 @@ _DISPATCH: dict[str, Any] = {
     "export_view_sheet": _export_view_sheet,
     "export": _export,
     "import_mesh": _import_mesh,
+    "import_step": _import_step,
     "create_box_parametric": _create_box_parametric,
     "get_parameters": _get_parameters,
     "create_parameter": _create_parameter,

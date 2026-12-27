@@ -103,6 +103,39 @@ class TestMockSceneQuery:
         assert "mesh_name" in result
         assert "bounding_box" in result
 
+    def test_import_mesh_refuses_a_step_path(self):
+        result = mock_command("import_mesh", {"file_path": "part.step"})
+        assert result["ok"] is False
+        assert result["error_kind"] == "INVALID_INPUT"
+        assert result["error_message"] == (
+            "Not a mesh file: part.step — call import_step for a STEP file"
+        )
+
+    def test_import_step(self):
+        result = mock_command(
+            "import_step",
+            {"file_path": "C:/parts/bolt.step", "component_name": "Holder"},
+        )
+        assert result["imported"] is True
+        assert result["file_path"] == "C:/parts/bolt.step"
+        assert result["target_component"] == "Holder"
+        assert result["component"] == "Imported1"
+        assert result["occurrence"] == "Imported1:1"
+        assert result["bodies"] == ["Body1"]
+        assert result["body_count"] == 1
+        assert result["bounding_box"]["size"] == [1.0, 1.0, 1.0]
+        assert result["deltas"]["body_count_delta"] == 1
+
+    def test_import_step_refuses_a_path_that_is_not_a_step_file(self):
+        result = mock_command("import_step", {"file_path": "part.obj"})
+        assert result["ok"] is False
+        assert result["error_kind"] == "INVALID_INPUT"
+        assert result["error_message"] == "Not a STEP file: part.obj"
+        assert result["hints"] == [
+            "import_step takes a .step or .stp file.",
+            "For a mesh (STL, OBJ, 3MF), call import_mesh.",
+        ]
+
     def test_create_box_parametric_numeric(self):
         result = mock_command(
             "create_box_parametric",

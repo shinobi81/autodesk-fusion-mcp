@@ -60,7 +60,7 @@ def test_get_tool_by_name_missing():
 
 
 def test_the_tool_count_is_pinned():
-    """104 tools, and the number this file pins by hand.
+    """105 tools, and the number this file pins by hand.
 
     The set of names used to be copied here - a 136-line literal that had to be
     edited whenever a tool was added, and whose only real invariant (every tool
@@ -69,7 +69,7 @@ def test_the_tool_count_is_pinned():
     ``tests/test_mock.py::TestMockDispatchCoverage``.  A list that restates the
     registry can only ever fail when the registry changes, which is not a bug.
     """
-    assert len(TOOLS) == 104
+    assert len(TOOLS) == 105
 
 
 def test_all_tools_have_annotations():
@@ -206,6 +206,7 @@ _TOOL_ARGUMENT_COUNTS = {
     "export_view_sheet": 5,
     "export": 3,
     "import_mesh": 3,
+    "import_step": 2,
     "get_parameters": 0,
     "create_parameter": 4,
     "set_parameter": 2,

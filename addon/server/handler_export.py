@@ -382,6 +382,9 @@ class ExportCommands(_Contract):
         self, file_path: str, component_name: str | None = None, units: str = "mm"
     ):
         """Import mesh file (STL/OBJ/3MF) as mesh body. Values returned in cm."""
+        if refusal := _rules.import_mesh_step_refusal({"file_path": file_path}):
+            raise refusal
+
         if not os.path.exists(file_path):
             raise _hints.Refusal(
                 "INVALID_INPUT",
@@ -443,6 +446,85 @@ class ExportCommands(_Contract):
                     bb.maxPoint.z - bb.minPoint.z,
                 ],
             },
+        }
+
+    def import_step(self, file_path: str, component_name: str | None = None):
+        """Import a STEP file as a component occurrence.  Values returned in cm.
+
+        Measured on Fusion 2707.1.23: ``importToTarget2`` returns an ObjectCollection
+        holding one Occurrence - the imported component placed under the target - and
+        the file's own units survive (a 10 mm cube lands as 1.0 cm).  The existence
+        check is real mode's alone (``MOCK_DIVERGENCES["import_path_not_checked"]``);
+        the path's shape is the shared ``rules.import_step_refusal``.
+        """
+        if refusal := _rules.import_step_refusal({"file_path": file_path}):
+            raise refusal
+
+        if not os.path.exists(file_path):
+            raise _hints.Refusal(
+                "INVALID_INPUT",
+                f"STEP file not found: {file_path}",
+                hints=("Pass a path to a file that exists.",),
+            )
+
+        target = (
+            self._component_by_name(component_name) if component_name else self._root()
+        )
+        import_manager = self.app.importManager
+        options = import_manager.createSTEPImportOptions(file_path)
+        try:
+            created = import_manager.importToTarget2(options, target)
+        except RuntimeError as exc:
+            # Fusion's raw answer for a corrupt or non-STEP file is the generic
+            # "InternalValidationError : pResult", whose table rule carries the shell
+            # hints; the import names its own cause instead.
+            raise _hints.Refusal(
+                "FUSION_REFUSED",
+                f"Fusion could not import {file_path}: {exc}",
+                hints=(
+                    "Check the file is a valid STEP file (ISO-10303-21) and is not "
+                    "corrupt.",
+                    "Nothing was written; no component was created.",
+                ),
+            ) from exc
+
+        if created is None or created.count == 0:
+            raise _hints.Refusal(
+                "FUSION_REFUSED",
+                f"Fusion imported nothing from {file_path}",
+                hints=("Check the file is a valid STEP file (ISO-10303-21).",),
+            )
+
+        occurrence = created.item(0)
+        bodies = occurrence.bRepBodies
+        names = [bodies.item(i).name for i in range(bodies.count)]
+        mn = [float("inf")] * 3
+        mx = [float("-inf")] * 3
+        for i in range(bodies.count):
+            bb = bodies.item(i).boundingBox
+            lo = (bb.minPoint.x, bb.minPoint.y, bb.minPoint.z)
+            hi = (bb.maxPoint.x, bb.maxPoint.y, bb.maxPoint.z)
+            for axis in range(3):
+                mn[axis] = min(mn[axis], lo[axis])
+                mx[axis] = max(mx[axis], hi[axis])
+        bounding_box = (
+            {
+                "min": mn,
+                "max": mx,
+                "size": [mx[i] - mn[i] for i in range(3)],
+            }
+            if names
+            else None
+        )
+        return {
+            "imported": True,
+            "file_path": file_path,
+            "target_component": target.name,
+            "component": occurrence.component.name,
+            "occurrence": occurrence.fullPathName,
+            "bodies": names,
+            "body_count": len(names),
+            "bounding_box": bounding_box,
         }
 
     def render_view(

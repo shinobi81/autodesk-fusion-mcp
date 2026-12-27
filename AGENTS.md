@@ -2,7 +2,7 @@
 
 ## Overview
 
-An MCP server (104 tools) connecting AI coding agents to Autodesk Fusion for CAD
+An MCP server (105 tools) connecting AI coding agents to Autodesk Fusion for CAD
 automation. Two pieces:
 
 1. **MCP server** (this repo) — speaks MCP over stdio, forwards commands over TCP
@@ -212,7 +212,7 @@ red `threads` check is never "fine, merge anyway", and failing to _query_ thread
 failure too: an unchecked merge is not a clean merge. Bot findings are review threads
 too — fix each one, or record in the thread why it does not apply.
 
-## Available tools (104)
+## Available tools (105)
 
 Grouped by area; `docs/TOOLS.md` has the argument-level description of each tool and
 `src/autodesk_fusion_mcp/tools.py` is the schema. A name not in this table is not a tool:
@@ -236,7 +236,7 @@ nothing has, and the build in the `Proven` cell beside it.
 | Assembly | `create_component`, `add_joint`, `create_as_built_joint`, `create_rigid_group`, `set_joint_value` |
 | Inspection & Analysis | `measure_distance`, `measure_angle`, `get_physical_properties`, `create_section_analysis`, `check_interference`, `compare_meshes` |
 | Appearance & Parameters | `set_appearance`, `set_color`, `get_parameters`, `create_parameter`, `set_parameter`, `delete_parameter` |
-| Import | `import_mesh` |
+| Import | `import_mesh`, `import_step` |
 | Export | `export_stl`, `export_step`, `export_f3d`, `export_view_sheet`, `export` |
 | CAM / Manufacturing | `cam_create_setup`, `cam_create_operation`, `cam_generate_toolpath`, `cam_post_process`, `cam_list_setups`, `cam_list_operations`, `cam_get_operation_info` |
 | Code Execution | `execute_code` |
