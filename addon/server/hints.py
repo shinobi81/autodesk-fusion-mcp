@@ -244,19 +244,30 @@ _RULES: list[tuple[str, str, list[str]]] = [
         "GEOMETRY_UNSUPPORTED",
         [
             "That body has no edges a point can select; nothing was written.",
-            "Choose a body whose face has edges, or check it with list_edges.",
+            "Choose a body that has edges, or check it with list_edges.",
         ],
     ),
     (
         # A point that misses every edge, or sits equally close to two, is an
-        # argument mistake; a malformed point too.  Every one names the measurement
-        # the caller needs to fix it rather than "no edges matched".
-        r"no edge within .* cm of|equally close to edges"
-        r"|edge point needs three coordinates",
+        # argument mistake; it names the measurement the caller needs to fix it
+        # rather than "no edges matched".  The malformed point has its own shape
+        # rule below.
+        r"no edge within .* cm of|equally close to edges",
         "INVALID_INPUT",
         [
             "No single edge matched that point; nothing was written.",
             "Call list_edges and select by edge_indices, or raise edge_tolerance.",
+        ],
+    ),
+    (
+        # A malformed point is a shape mistake, not a failed match: no edge was
+        # ever compared to it.  Its own rule keeps the match-failure hints from
+        # telling the caller to raise edge_tolerance for a two-element point.
+        r"edge point needs three coordinates",
+        "INVALID_INPUT",
+        [
+            "Each edge point is [x, y, z] in centimetres; nothing was written.",
+            "Pass edge_points as a list of three-number points, or use edge_indices.",
         ],
     ),
     (
@@ -327,7 +338,9 @@ _RULES: list[tuple[str, str, list[str]]] = [
         # edges (isDegenerate true, no geometry). It classified UNKNOWN with no
         # hints, so the caller learned nothing about why nothing was rounded.
         # GEOMETRY_UNSUPPORTED, the kind its twin "has no edges that can be
-        # rounded" rule answers: another edge is the fix, not another radius.
+        # rounded" rule answers: the edges given cannot take the fillet.  The
+        # cause may be a degenerate edge (pick another edge) or an edge shorter
+        # than the radius (use a smaller radius); the hints name both moves.
         r"fillet_no_edge_found|no fillet edge found",
         "GEOMETRY_UNSUPPORTED",
         [

@@ -484,6 +484,11 @@ def test_the_point_shape_refusal_names_the_count_it_found():
         "INVALID_INPUT",
         "Each edge point needs three coordinates, got 3",
     )
+    # The table answer too, so the malformed alternative cannot be dropped from its
+    # own shape rule without a failure.
+    kind, hints = addon_hints.classify("Each edge point needs three coordinates, got 2")
+    assert kind == "INVALID_INPUT"
+    assert any("[x, y, z]" in hint for hint in hints), hints
 
 
 @pytest.mark.parametrize(
