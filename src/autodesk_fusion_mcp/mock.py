@@ -599,7 +599,8 @@ def _shell(p: dict) -> dict:
     # Same order as the handler: the wall is judged before the selection, so a call
     # wrong in both ways reports the same first error here as in Fusion.  The rule is
     # the add-in's, so the sentence matches - including the 10**400 int the old type
-    # guard here admitted and float() could not convert.
+    # guard here admitted, which mock echoed as a success while the add-in's float
+    # conversion raised.
     if refusal := thickness_refusal(p):
         return _refusal_error(refusal)
 

@@ -1472,10 +1472,12 @@ def thickness_refusal(params: Mapping[str, Any]) -> _hints.Refusal | None:
 
     Four sentences, the shapes ``offset_distance_refusal`` judges: not a number (a
     ``Decimal`` and a bool land here too - the wire carries int and float, and ``True``
-    is not a distance), an int too large for a float, not finite, and zero or less.  A
-    ``null`` from a raw socket caller and a direct mock call are refused, where an
-    *absent* key is answered by the signature bind or the schema gate before this rule
-    in real mode; mock refuses the absent key too rather than inventing a default.
+    is not a thickness), an int too large for a float, not finite, and zero or less.
+    Each carries its own hints, so the caller is told which range or unit the value
+    missed rather than the generic fallback.  A ``null`` from a raw socket caller and a
+    direct mock call are refused, where an *absent* key is answered by the signature
+    bind or the schema gate before this rule in real mode; mock refuses the absent key
+    too rather than inventing a default.
 
     Judged from the parameter alone, so mock mode refuses what the add-in refuses
     instead of rehearsing success.
@@ -1485,6 +1487,8 @@ def thickness_refusal(params: Mapping[str, Any]) -> _hints.Refusal | None:
         return _hints.Refusal(
             "INVALID_INPUT",
             f"thickness must be a number of cm, not {thickness!r}",
+            hints=("Pass a number of centimetres; a thickness is never a string or a "
+                   "bool.",),
         )
     try:
         magnitude = float(thickness)
@@ -1493,17 +1497,22 @@ def thickness_refusal(params: Mapping[str, Any]) -> _hints.Refusal | None:
         return _hints.Refusal(
             "INVALID_INPUT",
             "thickness is outside the range Fusion can store",
+            hints=("Send a value in Fusion's numeric range.",),
         )
     if not math.isfinite(magnitude):
         return _hints.Refusal(
             "INVALID_INPUT",
             f"thickness must be finite, not {thickness!r}",
+            hints=("Pass a finite number in cm.",),
         )
     if magnitude <= 0:
         return _hints.Refusal(
             "INVALID_INPUT",
             f"thickness must be positive, not {thickness!r} - a thickness of zero or "
             "less builds nothing",
+            hints=(
+                "Pass a thickness greater than zero; a typical wall is 0.1-0.3 cm.",
+            ),
         )
     return None
 

@@ -1080,6 +1080,79 @@ PARAMETER_REFUSALS = [
         "z is outside the range Fusion can store",
         ("Send a value in Fusion's numeric range.",),
     ),
+    # A thickness no feature can build: one shared rule, four sentences, both tools.
+    (
+        "shell",
+        {"body_name": "Surf1", "thickness": "0.2"},
+        "INVALID_INPUT",
+        "thickness must be a number of cm, not '0.2'",
+        ("Pass a number of centimetres; a thickness is never a string or a bool.",),
+    ),
+    (
+        "shell",
+        {"body_name": "Surf1", "thickness": 10**400},
+        "INVALID_INPUT",
+        "thickness is outside the range Fusion can store",
+        ("Send a value in Fusion's numeric range.",),
+    ),
+    (
+        "shell",
+        {"body_name": "Surf1", "thickness": -(10**400)},
+        "INVALID_INPUT",
+        "thickness is outside the range Fusion can store",
+        ("Send a value in Fusion's numeric range.",),
+    ),
+    (
+        "shell",
+        {"body_name": "Surf1", "thickness": float("nan")},
+        "INVALID_INPUT",
+        "thickness must be finite, not nan",
+        ("Pass a finite number in cm.",),
+    ),
+    (
+        "shell",
+        {"body_name": "Surf1", "thickness": 0},
+        "INVALID_INPUT",
+        "thickness must be positive, not 0 - a thickness of zero or less "
+        + "builds nothing",
+        ("Pass a thickness greater than zero; a typical wall is 0.1-0.3 cm.",),
+    ),
+    (
+        "thicken_surface",
+        {"body_name": "Surf1", "thickness": "0.2"},
+        "INVALID_INPUT",
+        "thickness must be a number of cm, not '0.2'",
+        ("Pass a number of centimetres; a thickness is never a string or a bool.",),
+    ),
+    (
+        "thicken_surface",
+        {"body_name": "Surf1", "thickness": 10**400},
+        "INVALID_INPUT",
+        "thickness is outside the range Fusion can store",
+        ("Send a value in Fusion's numeric range.",),
+    ),
+    (
+        "thicken_surface",
+        {"body_name": "Surf1", "thickness": -(10**400)},
+        "INVALID_INPUT",
+        "thickness is outside the range Fusion can store",
+        ("Send a value in Fusion's numeric range.",),
+    ),
+    (
+        "thicken_surface",
+        {"body_name": "Surf1", "thickness": float("nan")},
+        "INVALID_INPUT",
+        "thickness must be finite, not nan",
+        ("Pass a finite number in cm.",),
+    ),
+    (
+        "thicken_surface",
+        {"body_name": "Surf1", "thickness": 0},
+        "INVALID_INPUT",
+        "thickness must be positive, not 0 - a thickness of zero or less "
+        + "builds nothing",
+        ("Pass a thickness greater than zero; a typical wall is 0.1-0.3 cm.",),
+    ),
 ]
 
 
@@ -1130,6 +1203,16 @@ PARAMETER_REFUSALS = [
         "move_component_angle_finite",
         "move_component_y_not_a_number",
         "move_component_z_overflow",
+        "shell_thickness_type",
+        "shell_thickness_range",
+        "shell_thickness_range_negative",
+        "shell_thickness_finite",
+        "shell_thickness_positive",
+        "thicken_surface_thickness_type",
+        "thicken_surface_thickness_range",
+        "thicken_surface_thickness_range_negative",
+        "thicken_surface_thickness_finite",
+        "thicken_surface_thickness_positive",
     ],
 )
 def test_the_validator_and_mock_agree(
