@@ -42,7 +42,7 @@ def dump(label, name, params=None):
     # of blocks; isinstance narrows both the container and each block, which is
     # what the previous hasattr/type-string dance was doing by hand.
     if isinstance(formatted, types.CallToolResult):
-        print(f"[isError={formatted.isError}]")
+        print(f"[isError={formatted.is_error}]")
         blocks = formatted.content
     else:
         blocks = formatted
@@ -50,7 +50,7 @@ def dump(label, name, params=None):
         if isinstance(block, types.TextContent):
             print(block.text)
         elif isinstance(block, types.ImageContent):
-            print(f"<IMAGE BLOCK: {block.mimeType}, {len(block.data)} b64 chars>")
+            print(f"<IMAGE BLOCK: {block.mime_type}, {len(block.data)} b64 chars>")
 
 
 dump("1. SUCCESS with deltas (extrude)", "extrude", {"height": 3.0})

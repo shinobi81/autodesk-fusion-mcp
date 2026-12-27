@@ -3,8 +3,8 @@
 Every handler in ``server.py`` used to be a closure inside ``main()``, so the
 wiring could only be exercised by launching the CLI — 104 of the module's 179
 statements had no test. ``build_server()`` makes the same wiring
-constructible, and ``create_connected_server_and_client_session`` drives it
-over the actual MCP protocol instead of calling the closures directly.
+constructible, and ``mcp.client.Client`` drives it over the actual MCP protocol
+instead of calling the closures directly.
 
 Socket-mode failures run against a fake add-in on a real loopback socket. The
 error envelopes are where the wiring used to lie about what happened, so they
@@ -19,12 +19,10 @@ import socket
 import subprocess
 import sys
 import threading
-from datetime import timedelta
 
 import click
 import pytest
-from mcp.shared.memory import create_connected_server_and_client_session
-from pydantic import AnyUrl
+from mcp.client import Client
 
 from autodesk_fusion_mcp import server as server_module
 from autodesk_fusion_mcp.connection import reset_connection
@@ -33,8 +31,9 @@ from autodesk_fusion_mcp.tools import TOOLS
 HOST = "127.0.0.1"
 
 # A wiring regression that registers a handler which never returns should fail
-# the job, not hang it — the client has no read timeout by default.
-READ_TIMEOUT = timedelta(seconds=10)
+# the job, not hang it — the client has no read timeout by default.  v2 takes
+# plain seconds.
+READ_TIMEOUT = 10.0
 
 
 def drive(mode: str, check, port: int = 9876):
@@ -42,9 +41,7 @@ def drive(mode: str, check, port: int = 9876):
 
     async def scenario():
         mcp_server = server_module.build_server(mode, HOST, port)
-        async with create_connected_server_and_client_session(
-            mcp_server, read_timeout_seconds=READ_TIMEOUT
-        ) as session:
+        async with Client(mcp_server, read_timeout_seconds=READ_TIMEOUT) as session:
             return await check(session)
 
     reset_connection()
@@ -166,14 +163,14 @@ class TestToolWiring:
 
         for tool in drive("mock", check):
             assert tool.description, tool.name
-            assert tool.inputSchema.get("type") == "object", tool.name
+            assert tool.input_schema.get("type") == "object", tool.name
 
     def test_a_tool_call_returns_content(self):
         async def check(session):
             return await session.call_tool("get_scene_info", {})
 
         result = drive("mock", check)
-        assert result.isError is False
+        assert result.is_error is False
         assert result.content[0].type == "text"
         assert "get_scene_info" in result.content[0].text
 
@@ -193,7 +190,7 @@ class TestToolWiring:
             return await session.call_tool("no_such_tool", {})
 
         result = drive("mock", check)
-        assert result.isError is True
+        assert result.is_error is True
         assert "no_such_tool" in result.content[0].text
 
 
@@ -218,14 +215,14 @@ class TestResources:
     )
     def test_reads_each_data_resource(self, uri: str, key: str):
         async def check(session):
-            return await session.read_resource(AnyUrl(uri))
+            return await session.read_resource(uri)
 
         payload = json.loads(drive("mock", check).contents[0].text)
         assert payload[key]
 
     def test_status_reports_a_live_addin(self):
         async def check(session):
-            return await session.read_resource(AnyUrl("autodesk-fusion-mcp://status"))
+            return await session.read_resource("autodesk-fusion-mcp://status")
 
         payload = json.loads(drive("mock", check).contents[0].text)
         assert payload["connected"] is True
@@ -233,9 +230,9 @@ class TestResources:
 
     def test_lists_the_two_resource_templates(self):
         async def check(session):
-            return (await session.list_resource_templates()).resourceTemplates
+            return (await session.list_resource_templates()).resource_templates
 
-        templates = {template.uriTemplate for template in drive("mock", check)}
+        templates = {template.uri_template for template in drive("mock", check)}
         assert templates == {
             "autodesk-fusion-mcp://body/{name}",
             "autodesk-fusion-mcp://component/{name}",
@@ -244,16 +241,14 @@ class TestResources:
     @pytest.mark.parametrize("kind", ["body", "component"])
     def test_reads_a_template_uri(self, kind: str):
         async def check(session):
-            return await session.read_resource(
-                AnyUrl(f"autodesk-fusion-mcp://{kind}/Shaft")
-            )
+            return await session.read_resource(f"autodesk-fusion-mcp://{kind}/Shaft")
 
         payload = json.loads(drive("mock", check).contents[0].text)
         assert payload["name"] == "Shaft"
 
     def test_an_unknown_resource_is_an_error(self):
         async def check(session):
-            return await session.read_resource(AnyUrl("autodesk-fusion-mcp://nope"))
+            return await session.read_resource("autodesk-fusion-mcp://nope")
 
         # anyio re-raises inside its task group, so the failure arrives wrapped;
         # error_text() flattens it.  pytest.raises(Exception) holds on every
@@ -322,7 +317,7 @@ class TestSocketFailures:
             result = drive("socket", check, port=addin.port)
 
         text = result.content[0].text
-        assert result.isError is True
+        assert result.is_error is True
         assert "BODY_NOT_FOUND" in text
         assert "call get_scene_info" in text
         assert addin.commands == [
@@ -338,7 +333,7 @@ class TestSocketFailures:
             result = drive("socket", check, port=addin.port)
 
         text = result.content[0].text
-        assert result.isError is True
+        assert result.is_error is True
         # The reply body, not a refused connection: the socket was used.
         assert "Expecting value" in text
         assert "Fusion" in text
@@ -347,9 +342,7 @@ class TestSocketFailures:
         with FakeAddIn(b"corrupt\n") as addin:
 
             async def check(session):
-                return await session.read_resource(
-                    AnyUrl("autodesk-fusion-mcp://status")
-                )
+                return await session.read_resource("autodesk-fusion-mcp://status")
 
             reply = drive("socket", check, port=addin.port)
             payload = json.loads(reply.contents[0].text)
@@ -365,7 +358,7 @@ class TestSocketFailures:
         with FakeAddIn(b"corrupt\n") as addin:
 
             async def check(session):
-                return await session.read_resource(AnyUrl(uri))
+                return await session.read_resource(uri)
 
             reply = drive("socket", check, port=addin.port)
             payload = json.loads(reply.contents[0].text)
@@ -378,7 +371,7 @@ class TestSocketFailures:
 
             async def check(session):
                 return await session.read_resource(
-                    AnyUrl(f"autodesk-fusion-mcp://{kind}/Shaft")
+                    f"autodesk-fusion-mcp://{kind}/Shaft"
                 )
 
             reply = drive("socket", check, port=addin.port)

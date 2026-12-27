@@ -2959,7 +2959,7 @@ def get_tool_list() -> list[types.Tool]:
             name=t["name"],
             title=t["title"],
             description=t["description"],
-            inputSchema=t["inputSchema"],
+            input_schema=t["inputSchema"],
             annotations=types.ToolAnnotations(**ann) if ann else None,
         )
         result.append(tool)
