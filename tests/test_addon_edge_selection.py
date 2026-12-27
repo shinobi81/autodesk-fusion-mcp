@@ -623,6 +623,11 @@ def test_a_body_with_no_edges_cannot_be_selected_by_a_point(select):
     assert raised.value.hints == (
         "Choose a body whose face has edges and reports a usable parameter range.",
     )
+    # The table agrees with the raise site: the same sentence as an untyped message
+    # must not classify back to INVALID_INPUT, where it contradicted production.
+    kind, rule_hints = addon_hints.classify(str(raised.value))
+    assert kind == "GEOMETRY_UNSUPPORTED"
+    assert any("no edges a point can select" in hint for hint in rule_hints), rule_hints
 
 
 def test_a_wider_tolerance_accepts_a_further_point(select):
@@ -650,6 +655,7 @@ def test_two_equidistant_edges_are_refused_rather_than_guessed(select):
             tolerance=1.0,
         )
     assert "equally close" in str(raised.value)
+    assert classify(raised.value)[0] == "INVALID_INPUT"
 
 
 def test_a_non_finite_point_coordinate_is_refused(select):

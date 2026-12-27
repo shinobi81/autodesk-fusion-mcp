@@ -377,7 +377,9 @@ def test_a_zero_length_axis_is_refused_instead_of_reported(joint):
         joint(axis="y", frame=degenerate)
 
     kind, hints = classify(raised.value)
-    assert kind == "INVALID_INPUT"
+    # A degenerate face frame wants another face, so the taxonomy's kind is
+    # GEOMETRY_UNSUPPORTED rather than INVALID_INPUT.
+    assert kind == "GEOMETRY_UNSUPPORTED"
     assert hints
     assert "zero-length" in str(raised.value)
 
@@ -399,7 +401,7 @@ def test_a_frame_with_no_axes_at_all_is_refused(joint):
         joint(axis="z", frame=empty)
 
     assert "zero-length" in str(raised.value)
-    assert classify(raised.value)[0] == "INVALID_INPUT"
+    assert classify(raised.value)[0] == "GEOMETRY_UNSUPPORTED"
 
 
 def test_a_rigid_joint_does_not_need_a_usable_frame(bound_handler):
