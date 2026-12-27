@@ -27,7 +27,7 @@ jobs:
       # actions/checkout v7
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
-      # github/codeql-action v4.39.5. Python is interpreted, so there is no build
+      # github/codeql-action v4.39.6. Python is interpreted, so there is no build
       # step to intercept: init then analyze is the whole pipeline.
       # The suppression covers only line-length, which SHA pinning forces.
       - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3  # yamllint disable-line rule:line-length
