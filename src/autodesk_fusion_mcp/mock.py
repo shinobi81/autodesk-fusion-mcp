@@ -602,6 +602,8 @@ def _shell(p: dict) -> dict:
             return _mock_error(f"Unknown face_selection '{selection}' — use top/bottom")
         faces_removed = 1
     return {
+        # Reply-key drift (#240 class): body_name and face_selection are mock's own;
+        # the add-in answers feature_name, thickness and faces_removed.
         "body_name": p.get("body_name", "Body1"),
         "thickness": p.get("thickness", 0.1),
         "face_selection": selection,

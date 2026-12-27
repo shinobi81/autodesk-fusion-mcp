@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import pytest
 
+from addon.server import rules
 from autodesk_fusion_mcp.hints import classify
 from autodesk_fusion_mcp.mock import mock_command
 from tests.fakes.bodies import FakeBody, FakeBoundingBox, FakeFace
@@ -450,7 +451,7 @@ def test_mock_accepts_face_indices_on_each_tool():
         assert mock_command(command, params)["ok"], command
 
 
-def test_mock_unknown_face_selection_matches_the_handler_on_draft_and_offset():
+def test_mock_refuses_unknown_face_selection_with_four_value_hints():
     for command, params in (
         ("draft_faces", {"body_name": "Body1", "angle": 2}),
         ("offset_faces", {"body_name": "Body1", "distance": 0.2}),
@@ -460,6 +461,33 @@ def test_mock_unknown_face_selection_matches_the_handler_on_draft_and_offset():
         assert refused["error_kind"] == "INVALID_INPUT"
         assert "use all/top/bottom/vertical" in refused["error_message"]
         assert any("all / top / bottom / vertical" in h for h in refused["hints"])
+
+
+def test_every_face_selection_value_is_accepted_and_one_outside_is_refused(
+    bound_handler,
+):
+    handler = bound_handler(_design(box_faces()))
+    body = handler._root().bRepBodies.item(0)
+
+    for selection in rules.FACE_SELECTIONS:
+        assert handler._select_faces(body, selection).count > 0, selection
+        for command, params in (
+            ("draft_faces", {"body_name": "Body1", "angle": 2}),
+            ("offset_faces", {"body_name": "Body1", "distance": 0.2}),
+        ):
+            assert mock_command(command, {**params, "face_selection": selection})[
+                "ok"
+            ], selection
+
+    with pytest.raises(RuntimeError) as raised:
+        handler._select_faces(body, "diagonal")
+    assert "Unknown face_selection 'diagonal'" in str(raised.value)
+    refused = mock_command(
+        "draft_faces",
+        {"body_name": "Body1", "angle": 2, "face_selection": "diagonal"},
+    )
+    assert refused["ok"] is False
+    assert refused["error_message"] == str(raised.value)
 
 
 def test_mock_shell_defaults_and_indices_echo_what_was_used():

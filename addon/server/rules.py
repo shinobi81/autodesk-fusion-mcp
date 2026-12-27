@@ -41,7 +41,7 @@ EDGE_SELECTIONS = ("all", "top", "bottom", "vertical")
 #: The four face selectors ``_select_faces`` accepts for ``draft_faces`` and
 #: ``offset_faces``; ``shell`` takes top/bottom only.  ``tools.py`` advertises this
 #: tuple as the schema enum for both tools, and ``test_schema_gate`` pins them to it,
-#: so the gate and the refusal message name one set.
+#: so the schema enum and mock's accepted set name one set.
 FACE_SELECTIONS = ("all", "top", "bottom", "vertical")
 
 #: The formats ``export`` dispatches to, in the order ``tools.py`` advertises them.
@@ -310,7 +310,8 @@ MOCK_DIVERGENCES: dict[str, str] = {
         "mock has no design, body, face or setup, so a name it is handed is echoed "
         "rather than resolved - a name that exists nowhere still answers ok, and a "
         "bare name several components share answers ok where the add-in refuses it "
-        "as BODY_AMBIGUOUS (that takes the live bodies to see)"
+        "as BODY_AMBIGUOUS (that takes the live bodies to see); an index range "
+        "(edge or face) needs the live body too, so mock answers ok for a stale index"
     ),
 }
 

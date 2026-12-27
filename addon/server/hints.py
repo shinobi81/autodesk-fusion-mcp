@@ -260,7 +260,7 @@ _RULES: list[tuple[str, str, list[str]]] = [
     (
         # A face selection and a list of face indices name the same faces two ways;
         # accepting both would silently drop one, so the rule refuses the pair.
-        r"only one of face_indices|cannot be combined with face_indices",
+        r"cannot be combined with face_indices",
         "INVALID_INPUT",
         [
             "Only one face selector applies at a time; nothing was written.",

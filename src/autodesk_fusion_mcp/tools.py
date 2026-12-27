@@ -1635,7 +1635,8 @@ TOOLS: list[dict] = [
             "items": {"type": "integer", "minimum": 0},
             "description": (
                 "Exact faces to draft, indexed as list_faces reports them. "
-                "Pass face_indices or face_selection, not both."
+                "Pass face_indices or face_selection, not both. "
+                "Pass is_tangent_chain=false to draft only these faces."
             ),
         },
         pull_direction_plane={
