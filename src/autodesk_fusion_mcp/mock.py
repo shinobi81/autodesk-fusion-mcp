@@ -1488,9 +1488,12 @@ def _create_thread(p: dict) -> dict:
 
 def _draft_faces(p: dict) -> dict:
     # The bind guard refuses a missing required argument in signature order:
-    # body_name before angle.  Through _send the schema gate answers first in both
-    # modes; a direct mock call answers the bind guard's sentence.  Only key absence
-    # is mirrored here - a present non-number is the schema gate's to refuse.
+    # body_name before angle.  Through ``_send`` the schema gate answers first in both
+    # modes; a direct mock call answers the bind guard's sentence.  Of the bind guard's
+    # checks, only key absence is mirrored here - a present non-number is the schema
+    # gate's to refuse.  The split tools keep body_name_required_refusal for an absent
+    # name, as other body commands do; this tool mirrors bind order because its
+    # required angle already had to.
     if "body_name" not in p:
         return _refusal_error(missing_argument_refusal("draft_faces", "body_name"))
     if "angle" not in p:
@@ -1568,8 +1571,8 @@ def _offset_faces(p: dict) -> dict:
     # this path reaches here; through ``_send`` the schema gate answers first, in both
     # modes.  `distance` is required by the schema, so 0.5 as a default was a number
     # nobody sent.  ``draft_faces`` answers the bind guard's sentence for an absent
-    # ``angle`` (``missing_argument_refusal``); this older rule keeps its own sentence
-    # for ``distance``.
+    # ``body_name`` or ``angle`` (``missing_argument_refusal``); this older rule keeps
+    # its own sentence for ``distance``.
     if refusal := offset_distance_refusal(p):
         return _refusal_error(refusal)
     if refused := _body_name_error(p):

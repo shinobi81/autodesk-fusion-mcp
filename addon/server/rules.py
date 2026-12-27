@@ -1074,10 +1074,11 @@ def missing_argument_refusal(command: str, argument: str) -> _hints.Refusal:
 
     ``execute_command`` refuses an absent argument through
     ``inspect.signature(...).bind``; mock mode has no signature bind, so a direct
-    mock call that skips the schema gate answers the same sentence.  The wording
-    mirrors CPython's bind message and is pinned against a live bind by
-    ``tests/test_rules.py``; a call missing several arguments answers the first in
-    signature order, as bind does.
+    mock call that skips the schema gate answers the same sentence.  Mock-side
+    mirror of the dispatch bind guard: the add-in's message is produced by
+    ``Signature.bind``.  The wording mirrors CPython's bind message and is pinned
+    against a live bind by ``tests/test_rules.py``; a call missing several arguments
+    answers the first in signature order, as bind does.
     """
     return _hints.Refusal(
         "INVALID_INPUT",

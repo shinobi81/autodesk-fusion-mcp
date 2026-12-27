@@ -1637,9 +1637,10 @@ def test_a_missing_draft_argument_is_refused_like_the_bind_guard(
 
     ``execute_command``'s bind guard refuses absent arguments in signature order
     (``body_name`` before ``angle``) and the schema gate refuses them on the shipped
-    path; mock must answer that refusal rather than invent a number.  The hint text
-    is pinned literally too: both sides read one constant after the refactor, so
-    comparing them alone would not catch a reworded or emptied tuple.
+    path; mock must answer that refusal rather than invent or misname the missing
+    argument.  The hint text is pinned literally too: both sides read one constant
+    after the refactor, so comparing them alone would not catch a reworded or emptied
+    tuple.
     """
     handler = bound_handler(FakeDesign(bodies=[]))
 
