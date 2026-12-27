@@ -624,7 +624,7 @@ def test_a_body_with_no_edges_cannot_be_selected_by_a_point(select):
         "Choose a body whose face has edges and reports a usable parameter range.",
     )
     # The table agrees with the raise site: the same sentence as an untyped message
-    # must not classify back to INVALID_INPUT, which is what contradicted production.
+    # must not classify back to INVALID_INPUT, which contradicted the raise site.
     kind, rule_hints = addon_hints.classify(str(raised.value))
     assert kind == "GEOMETRY_UNSUPPORTED"
     assert any("no edges a point can select" in hint for hint in rule_hints), rule_hints

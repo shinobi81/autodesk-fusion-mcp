@@ -262,12 +262,12 @@ _RULES: list[tuple[str, str, list[str]]] = [
     (
         # A malformed point is a shape mistake, not a failed match: no edge was
         # ever compared to it.  Its own rule keeps the match-failure hints from
-        # telling the caller to raise edge_tolerance for a two-element point.
+        # telling the caller to raise edge_tolerance for a malformed point.
         r"edge point needs three coordinates",
         "INVALID_INPUT",
         [
             "Each edge point is [x, y, z] in centimetres; nothing was written.",
-            "Pass edge_points as a list of three-number points, or use edge_indices.",
+            "Pass edge_points as a list of [x, y, z] triples, or use edge_indices.",
         ],
     ),
     (
@@ -345,7 +345,7 @@ _RULES: list[tuple[str, str, list[str]]] = [
         "GEOMETRY_UNSUPPORTED",
         [
             "Fusion found no edge it can round among those given; nothing was written.",
-            "Check list_edges for is_degenerate.",
+            "Check list_edges for is_degenerate and pick another edge.",
             "Use a smaller radius: an edge shorter than the radius cannot take it.",
         ],
     ),
