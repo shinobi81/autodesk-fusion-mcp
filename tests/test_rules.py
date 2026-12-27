@@ -1659,7 +1659,7 @@ def test_a_missing_draft_argument_is_refused_like_the_bind_guard(
     assert add_in["hints"] == [
         "An argument is missing, or is not one this tool declares.",
         "Compare the call against the tool's inputSchema (list_tools) or its row in "
-        "docs/TOOLS.md.",
+        + "docs/TOOLS.md.",
     ]
     assert refused["hints"] == add_in["hints"]
 
