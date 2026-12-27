@@ -104,6 +104,63 @@ def test_no_manufacture_workspace_is_workspace_unavailable(handler_module):
     assert raised.value.hints == ("Open the Manufacturing workspace once, then retry.",)
 
 
+def test_get_cam_activates_the_workspace_then_finds_the_product(handler_module):
+    """A fresh document has no CAM product until Manufacture is opened once."""
+    product = _cam(_setup("Setup1"))
+    state = {"product": None, "activated": 0}
+
+    def item_by_product_type(_product_type):
+        if state["product"] is None:
+            raise RuntimeError("no CAM product")
+        return state["product"]
+
+    def activate():
+        state["activated"] += 1
+        state["product"] = product
+
+    looked_up: list[str] = []
+
+    def item_by_id(workspace_id):
+        looked_up.append(workspace_id)
+        return SimpleNamespace(activate=activate)
+
+    handler = _handler(handler_module)
+    handler.app = SimpleNamespace(
+        activeDocument=SimpleNamespace(
+            products=SimpleNamespace(itemByProductType=item_by_product_type)
+        )
+    )
+    handler.ui = SimpleNamespace(workspaces=SimpleNamespace(itemById=item_by_id))
+
+    assert handler._get_cam() is product
+    assert state["activated"] == 1
+    assert looked_up == ["CAMEnvironment"]
+
+
+def test_a_failed_workspace_activation_ends_in_workspace_unavailable(handler_module):
+    """Activation can refuse; the caller still gets the typed refusal, not a crash."""
+
+    def activate():
+        raise RuntimeError("workspace activation is busy")
+
+    handler = _handler(handler_module)
+    handler.app = SimpleNamespace(
+        activeDocument=SimpleNamespace(
+            products=SimpleNamespace(itemByProductType=_no_cam_product)
+        )
+    )
+    handler.ui = SimpleNamespace(
+        workspaces=SimpleNamespace(
+            itemById=lambda _id: SimpleNamespace(activate=activate)
+        )
+    )
+
+    with pytest.raises(addon_hints.Refusal) as raised:
+        handler._get_cam()
+
+    assert raised.value.error_kind == "WORKSPACE_UNAVAILABLE"
+
+
 def test_a_rejected_strategy_is_fusion_refused(handler_module):
     """The schema's enum refuses a typo; this is a name Fusion itself rejects."""
     handler = _handler(handler_module)
@@ -652,6 +709,18 @@ def test_a_program_number_the_caller_names_reaches_the_post(handler_module, tmp_
 
     assert posted[0][1].programName == "2048"
     assert reply["program_number"] == 2048
+
+
+def test_a_program_number_below_one_is_refused_before_the_cam_product(handler_module):
+    """Pins the exact sentence and hint; tests/test_rules.py exercises the branch."""
+    handler = _handler(handler_module)
+
+    with pytest.raises(addon_hints.Refusal) as raised:
+        handler.cam_post_process("Setup1", program_number=0)
+
+    assert raised.value.error_kind == "INVALID_INPUT"
+    assert str(raised.value) == "program_number must be at least 1, not 0"
+    assert raised.value.hints == ("Pass a positive whole number, e.g. 1001.",)
 
 
 def test_operation_info_describes_the_one_operation_named(handler_module):
@@ -1276,6 +1345,63 @@ def _recording_setup(operation):
     )
 
 
+class _RefusingToolOp:
+    """An operation whose ``tool`` setter refuses, as a different build's would."""
+
+    def __init__(self, refusal: Exception):
+        self._refusal = refusal
+        self.deleted = 0
+
+    @property
+    def tool(self):
+        return None
+
+    @tool.setter
+    def tool(self, _value):
+        raise self._refusal
+
+    def deleteMe(self):
+        self.deleted += 1
+
+
+def test_an_operation_whose_tool_assignment_raises_attribute_error_is_internal_error(
+    handler_module,
+):
+    """Assigning Operation.tool hitting AttributeError is this build, not the caller."""
+    operation = _RefusingToolOp(
+        AttributeError("'Operation' object has no attribute 'tool'")
+    )
+    handler = _handler(handler_module)
+
+    with pytest.raises(addon_hints.Refusal) as raised:
+        handler._set_operation_tool(operation, object())
+
+    assert raised.value.error_kind == "INTERNAL_ERROR"
+    assert str(raised.value) == (
+        "This Fusion build does not take a tool on an operation: 'Operation' "
+        "object has no attribute 'tool'. The operation was removed."
+    )
+    assert raised.value.hints == ("This is an add-in defect, not an input problem.",)
+    assert addon_hints.classify(raised.value)[0] == "INTERNAL_ERROR"
+    assert operation.deleted == 1
+
+
+def test_a_tool_the_operation_refuses_is_fusion_refused(handler_module):
+    """Fusion refusing the assignment removes the operation before the refusal."""
+    operation = _RefusingToolOp(RuntimeError("3 : tool is already assigned"))
+    handler = _handler(handler_module)
+
+    with pytest.raises(addon_hints.Refusal) as raised:
+        handler._set_operation_tool(operation, object())
+
+    assert raised.value.error_kind == "FUSION_REFUSED"
+    assert str(raised.value) == (
+        "Fusion refused the tool on the operation: 3 : tool is already assigned. "
+        "The operation was removed."
+    )
+    assert operation.deleted == 1
+
+
 def test_a_diameter_attaches_a_tool_the_operation_can_generate_with(handler_module):
     operation = _tool_op()
     handler = _handler(handler_module)
@@ -1574,6 +1700,28 @@ def test_fusion_refusing_the_tool_object_is_a_refusal(handler_module, monkeypatc
     assert raised.value.error_kind == "FUSION_REFUSED"
     assert "tool definition is invalid" in str(raised.value)
     assert operation.deleted == 1, "no refusal leaves a half-built operation"
+
+
+def test_a_build_without_tool_create_from_json_is_internal_error(
+    handler_module, monkeypatch
+):
+    """Without Tool.createFromJson the add-in lacks an API, not the caller bad JSON."""
+    operation = _tool_op()
+    handler = _handler(handler_module)
+    handler._get_cam = lambda: _cam(_setup("Setup1", operation))
+
+    monkeypatch.setattr(adsk.cam, "Tool", SimpleNamespace())
+
+    with pytest.raises(addon_hints.Refusal) as raised:
+        handler.cam_create_operation(
+            "Setup1", "pocket2d", tool_diameter=0.6, coolant=None
+        )
+
+    assert raised.value.error_kind == "INTERNAL_ERROR"
+    assert "has no usable Tool.createFromJson" in str(raised.value)
+    assert "The operation was removed" in str(raised.value)
+    assert raised.value.hints == ("This is an add-in defect, not an input problem.",)
+    assert operation.deleted == 1, "the half-built operation is removed"
 
 
 def test_an_operation_without_a_tool_says_generation_will_fail(handler_module):
@@ -1949,6 +2097,49 @@ def test_a_stock_mode_fusion_will_not_take_is_reported_not_claimed(handler_modul
     assert result["stock_failed"] == {"stock_mode": "solid"}
     assert "stock_applied" not in result
     assert result["warning"]
+
+
+def test_a_stock_offset_the_setup_does_not_expose_is_reported_not_claimed(
+    handler_module,
+):
+    """A missing offset parameter belongs in stock_failed, with its warning."""
+    handler = _handler(handler_module)
+    cam, _created = _setup_cam(accepted={"job_stockMode"})
+    handler._get_cam = lambda: cam
+    handler._body_by_name = lambda name: SimpleNamespace(name=name)
+
+    result = handler.cam_create_setup("Body1", name="Setup1", stock_offset_sides=0.5)
+
+    assert result["stock_failed"] == {"job_stockOffset": 0.5}
+    assert result["stock_applied"] == {"stock_mode": "default"}
+    assert result["warning"]
+
+
+def test_an_unknown_operation_type_is_refused_before_a_setup_exists(handler_module):
+    """A mistyped type names the three accepted values and creates no setup."""
+    handler = _handler(handler_module)
+    cam, created = _setup_cam()
+    handler._get_cam = lambda: cam
+    handler._body_by_name = lambda name: SimpleNamespace(name=name)
+
+    with pytest.raises(RuntimeError) as raised:
+        handler.cam_create_setup("Body1", name="Setup1", operation_type="laser")
+
+    assert str(raised.value) == (
+        "Unknown operation_type 'laser' — use milling/turning/cutting"
+    )
+    assert addon_hints.classify(raised.value)[0] == "INVALID_INPUT"
+    assert cam.seen == []
+    assert created == []
+
+
+def test_setting_a_parameter_on_a_target_without_parameters_is_false(handler_module):
+    """A setup whose ``parameters`` is absent answers False rather than raising."""
+    handler = _handler(handler_module)
+
+    assert (
+        handler._set_cam_parameter(SimpleNamespace(), "job_stockOffset", 0.5) is False
+    )
 
 
 @pytest.mark.parametrize(
