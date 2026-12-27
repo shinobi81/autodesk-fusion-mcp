@@ -9,15 +9,17 @@ import json
 import logging
 import re
 import traceback
+from collections.abc import Awaitable, Callable
 from pathlib import Path
+from typing import TypedDict
 
 import anyio
 import click
 import jsonschema.exceptions
 import jsonschema.validators
 import mcp.types as types
-from mcp.server.lowlevel import Server
-from pydantic import AnyUrl
+from mcp.server import Server, ServerRequestContext
+from mcp.shared.exceptions import MCPError
 
 from . import _token, addon_install, reporting
 from . import hints as _hints
@@ -217,7 +219,8 @@ def _send(
 
 
 def _fusion_error_result(name: str, exc: FusionError) -> types.CallToolResult:
-    """Render a structured add-in error as an isError tool result."""
+    """Render a structured add-in error as a tool result with ``is_error`` (wire
+    ``isError``)."""
     lines = [f"**{name}** ERROR ({exc.error_kind})", f"  {exc}"]
     if exc.hints:
         lines.append("  hints:")
@@ -228,7 +231,7 @@ def _fusion_error_result(name: str, exc: FusionError) -> types.CallToolResult:
         lines.append(exc.traceback)
     return types.CallToolResult(
         content=[types.TextContent(type="text", text="\n".join(lines))],
-        isError=True,
+        is_error=True,
     )
 
 
@@ -303,7 +306,8 @@ def _format_result(
 ) -> list[types.ContentBlock] | types.CallToolResult:
     """Render an addon/mock result into MCP content blocks.
 
-    * Error responses (``ok: False``) → text block with hints + isError=True.
+    * Error responses (``ok: False``) → text block with hints and ``is_error`` (wire
+      ``isError``).
     * ``render_view`` success → text metadata + ImageContent for the PNG.
     * Everything else → text block listing result fields (+ deltas if any).
     """
@@ -328,7 +332,7 @@ def _format_result(
             lines.append(tb)
         return types.CallToolResult(
             content=[types.TextContent(type="text", text="\n".join(lines))],
-            isError=True,
+            is_error=True,
         )
 
     # Success path.
@@ -359,7 +363,7 @@ def _format_result(
             types.ImageContent(
                 type="image",
                 data=image_b64,
-                mimeType=f"image/{img_format}",
+                mime_type=f"image/{img_format}",
             )
         )
     return content
@@ -378,19 +382,19 @@ _RESOURCE_TEMPLATES = {
     re.compile(r"^autodesk-fusion-mcp://body/(.+)$"): (
         "get_object_info",
         types.ResourceTemplate(
-            uriTemplate="autodesk-fusion-mcp://body/{name}",
+            uri_template="autodesk-fusion-mcp://body/{name}",
             name="Body Info",
             description="Detailed info about a named body",
-            mimeType="application/json",
+            mime_type="application/json",
         ),
     ),
     re.compile(r"^autodesk-fusion-mcp://component/(.+)$"): (
         "get_object_info",
         types.ResourceTemplate(
-            uriTemplate="autodesk-fusion-mcp://component/{name}",
+            uri_template="autodesk-fusion-mcp://component/{name}",
             name="Component Info",
             description="Info about a named component",
-            mimeType="application/json",
+            mime_type="application/json",
         ),
     ),
 }
@@ -400,25 +404,74 @@ _RESOURCE_TEMPLATES = {
 # One function per family, so the wiring reads a family at a time and
 # :func:`build_server` is four calls.  ``mode``/``host``/``port`` belong to the two
 # families that reach Fusion; templates and prompts are static.
+type _ListHandler[Result] = Callable[
+    [ServerRequestContext, types.PaginatedRequestParams | None],
+    Awaitable[Result],
+]
 
 
-def _register_tools(app: Server, mode: str, host: str, port: int) -> None:
+class _ToolHandlers(TypedDict):
+    on_list_tools: _ListHandler[types.ListToolsResult]
+    on_call_tool: Callable[
+        [ServerRequestContext, types.CallToolRequestParams],
+        Awaitable[types.CallToolResult],
+    ]
+
+
+class _ResourceHandlers(TypedDict):
+    on_list_resources: _ListHandler[types.ListResourcesResult]
+    on_read_resource: Callable[
+        [ServerRequestContext, types.ReadResourceRequestParams],
+        Awaitable[types.ReadResourceResult],
+    ]
+
+
+class _TemplateHandlers(TypedDict):
+    on_list_resource_templates: _ListHandler[types.ListResourceTemplatesResult]
+
+
+class _PromptHandlers(TypedDict):
+    on_list_prompts: _ListHandler[types.ListPromptsResult]
+    on_get_prompt: Callable[
+        [ServerRequestContext, types.GetPromptRequestParams],
+        Awaitable[types.GetPromptResult],
+    ]
+
+
+class _Handlers(
+    _ToolHandlers,
+    _ResourceHandlers,
+    _TemplateHandlers,
+    _PromptHandlers,
+):
+    """Every handler :func:`build_server` passes to ``Server(...)``.
+
+    TypedDicts rather than ``dict[str, Any]``: the checker then compares each
+    handler's signature with the ``on_*`` parameter the SDK declares, instead of
+    accepting any callable under any keyword.
+    """
+
+
+def _register_tools(mode: str, host: str, port: int) -> _ToolHandlers:
     """Advertise the tool list, and route each call through :func:`_send`."""
 
-    @app.list_tools()
-    async def list_tools() -> list[types.Tool]:
-        return get_tool_list()
+    async def list_tools(
+        ctx: ServerRequestContext, params: types.PaginatedRequestParams | None
+    ) -> types.ListToolsResult:
+        return types.ListToolsResult(tools=get_tool_list())
 
-    @app.call_tool()
     async def call_tool(
-        name: str,
-        arguments: dict,
-    ) -> list[types.ContentBlock] | types.CallToolResult:
+        ctx: ServerRequestContext, params: types.CallToolRequestParams
+    ) -> types.CallToolResult:
+        name = params.name
         if get_tool_by_name(name) is None:
-            raise ValueError(f"Unknown tool: {name}")
+            return types.CallToolResult(
+                content=[types.TextContent(type="text", text=f"Unknown tool: {name}")],
+                is_error=True,
+            )
 
         try:
-            result = _send(mode, name, arguments, host=host, port=port)
+            result = _send(mode, name, params.arguments or {}, host=host, port=port)
         except FusionError as exc:
             # Structured failure from the add-in (or a non-retried
             # mutation timeout) — the connection itself is healthy.
@@ -435,40 +488,64 @@ def _register_tools(app: Server, mode: str, host: str, port: int) -> None:
             ]
             return types.CallToolResult(
                 content=content,
-                isError=True,
+                is_error=True,
             )
 
-        return _format_result(name, result)
+        # v2 no longer turns a handler exception into an is_error result, so the
+        # formatting stays inside the tool-result contract too: a bug there is an
+        # error the caller reads, not a JSON-RPC internal error it cannot.
+        try:
+            formatted = _format_result(name, result)
+        except Exception as exc:
+            return types.CallToolResult(
+                content=[
+                    types.TextContent(
+                        type="text", text=f"Error ({name}): {type(exc).__name__}: {exc}"
+                    )
+                ],
+                is_error=True,
+            )
+        if isinstance(formatted, types.CallToolResult):
+            return formatted
+        return types.CallToolResult(content=formatted)
+
+    return {"on_list_tools": list_tools, "on_call_tool": call_tool}
 
 
-def _register_resources(app: Server, mode: str, host: str, port: int) -> None:
+def _register_resources(mode: str, host: str, port: int) -> _ResourceHandlers:
     """The three fixed URIs, read from the add-in or degraded to an error."""
 
-    @app.list_resources()
-    async def list_resources() -> list[types.Resource]:
-        return [
-            types.Resource(
-                uri=AnyUrl("autodesk-fusion-mcp://status"),
-                name="Connection Status",
-                description=(
-                    "Check whether Fusion's socket is reachable (answered by the "
-                    "add-in's socket thread). Use the health tool for the main thread."
+    async def list_resources(
+        ctx: ServerRequestContext, params: types.PaginatedRequestParams | None
+    ) -> types.ListResourcesResult:
+        return types.ListResourcesResult(
+            resources=[
+                types.Resource(
+                    uri="autodesk-fusion-mcp://status",
+                    name="Connection Status",
+                    description=(
+                        "Check whether Fusion's socket is reachable (answered by the "
+                        "add-in's socket thread). Use the health tool for the main "
+                        "thread."
+                    ),
+                    mime_type="application/json",
                 ),
-                mimeType="application/json",
-            ),
-            types.Resource(
-                uri=AnyUrl("autodesk-fusion-mcp://design"),
-                name="Design Tree",
-                description="Full design tree: bodies, sketches, features, components",
-                mimeType="application/json",
-            ),
-            types.Resource(
-                uri=AnyUrl("autodesk-fusion-mcp://parameters"),
-                name="User Parameters",
-                description="All user-defined parameters in the design",
-                mimeType="application/json",
-            ),
-        ]
+                types.Resource(
+                    uri="autodesk-fusion-mcp://design",
+                    name="Design Tree",
+                    description=(
+                        "Full design tree: bodies, sketches, features, components"
+                    ),
+                    mime_type="application/json",
+                ),
+                types.Resource(
+                    uri="autodesk-fusion-mcp://parameters",
+                    name="User Parameters",
+                    description="All user-defined parameters in the design",
+                    mime_type="application/json",
+                ),
+            ]
+        )
 
     def _read(
         command: str, params: dict | None = None
@@ -487,9 +564,21 @@ def _register_resources(app: Server, mode: str, host: str, port: int) -> None:
             reset_connection()
             return None, str(exc)
 
-    @app.read_resource()
-    async def read_resource(uri: AnyUrl) -> str:
-        uri_str = str(uri)
+    def _text(uri: str, payload: object) -> types.ReadResourceResult:
+        return types.ReadResourceResult(
+            contents=[
+                types.TextResourceContents(
+                    uri=uri,
+                    text=json.dumps(payload, indent=2),
+                    mime_type="application/json",
+                )
+            ]
+        )
+
+    async def read_resource(
+        ctx: ServerRequestContext, params: types.ReadResourceRequestParams
+    ) -> types.ReadResourceResult:
+        uri_str = params.uri
         if uri_str == "autodesk-fusion-mcp://status":
             result, error = _read("ping")
             payload = (
@@ -497,28 +586,38 @@ def _register_resources(app: Server, mode: str, host: str, port: int) -> None:
                 if error is not None
                 else {"connected": True, "ping": result}
             )
-            return json.dumps(payload, indent=2)
+            return _text(uri_str, payload)
 
         if command := _RESOURCES.get(uri_str):
             result, error = _read(*command)
-            return json.dumps(result if error is None else {"error": error}, indent=2)
+            return _text(uri_str, result if error is None else {"error": error})
 
         for pattern, (handler_name, _template) in _RESOURCE_TEMPLATES.items():
             if found := pattern.match(uri_str):
                 result, error = _read(handler_name, {"name": found.group(1)})
-                return json.dumps(
-                    result if error is None else {"error": error}, indent=2
-                )
+                return _text(uri_str, result if error is None else {"error": error})
 
-        raise ValueError(f"Unknown resource: {uri_str}")
+        raise MCPError(types.INVALID_PARAMS, f"Unknown resource: {uri_str}")
+
+    return {
+        "on_list_resources": list_resources,
+        "on_read_resource": read_resource,
+    }
 
 
-def _register_templates(app: Server) -> None:
+def _register_templates() -> _TemplateHandlers:
     """Advertise the templates the read dispatches on, so both tables agree."""
 
-    @app.list_resource_templates()
-    async def list_resource_templates() -> list[types.ResourceTemplate]:
-        return [template for _command, template in _RESOURCE_TEMPLATES.values()]
+    async def list_resource_templates(
+        ctx: ServerRequestContext, params: types.PaginatedRequestParams | None
+    ) -> types.ListResourceTemplatesResult:
+        return types.ListResourceTemplatesResult(
+            resource_templates=[
+                template for _command, template in _RESOURCE_TEMPLATES.values()
+            ]
+        )
+
+    return {"on_list_resource_templates": list_resource_templates}
 
 
 # ── prompts ─────────────────────────────────────────────────────────
@@ -614,22 +713,24 @@ _PROMPTS = {
 }
 
 
-def _register_prompts(app: Server) -> None:
+def _register_prompts() -> _PromptHandlers:
     """Advertise the workflow prompts, and render one on request."""
 
-    @app.list_prompts()
-    async def list_prompts() -> list[types.Prompt]:
-        return [prompt for prompt, _render in _PROMPTS.values()]
+    async def list_prompts(
+        ctx: ServerRequestContext, params: types.PaginatedRequestParams | None
+    ) -> types.ListPromptsResult:
+        return types.ListPromptsResult(
+            prompts=[prompt for prompt, _render in _PROMPTS.values()]
+        )
 
-    @app.get_prompt()
     async def get_prompt(
-        name: str,
-        arguments: dict | None = None,
+        ctx: ServerRequestContext, params: types.GetPromptRequestParams
     ) -> types.GetPromptResult:
+        name = params.name
         try:
             prompt, render = _PROMPTS[name]
         except KeyError:
-            raise ValueError(f"Unknown prompt: {name}") from None
+            raise MCPError(types.INVALID_PARAMS, f"Unknown prompt: {name}") from None
         return types.GetPromptResult(
             description=prompt.description,
             messages=[
@@ -637,11 +738,13 @@ def _register_prompts(app: Server) -> None:
                     role="user",
                     content=types.TextContent(
                         type="text",
-                        text=render(arguments or {}),
+                        text=render(params.arguments or {}),
                     ),
                 ),
             ],
         )
+
+    return {"on_list_prompts": list_prompts, "on_get_prompt": get_prompt}
 
 
 def build_server(mode: str, host: str, port: int) -> Server:
@@ -652,12 +755,15 @@ def build_server(mode: str, host: str, port: int) -> Server:
     ``mode``/``host``/``port`` are forwarded to :func:`_send`.
     """
 
-    app = Server("autodesk-fusion-mcp")
-    _register_tools(app, mode, host, port)
-    _register_resources(app, mode, host, port)
-    _register_templates(app)
-    _register_prompts(app)
-    return app
+    handlers: _Handlers = {
+        **_register_tools(mode, host, port),
+        **_register_resources(mode, host, port),
+        **_register_templates(),
+        **_register_prompts(),
+    }
+    return Server(
+        "autodesk-fusion-mcp", version=reporting.package_version(), **handlers
+    )
 
 
 @click.command()

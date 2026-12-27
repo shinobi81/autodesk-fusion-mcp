@@ -330,7 +330,7 @@ class TestMockRenderView:
 class TestFormatResult:
     """_format_result converts mock/addon envelopes to MCP content blocks."""
 
-    def test_error_path_sets_isError(self):
+    def test_error_path_sets_is_error(self):
         result = {
             "ok": False,
             "error_kind": "PROFILE_NOT_CLOSED",
@@ -340,7 +340,7 @@ class TestFormatResult:
         }
         out = _format_result("extrude", result)
         assert isinstance(out, types.CallToolResult)
-        assert out.isError is True
+        assert out.is_error is True
         text = _text_of(out)
         assert "PROFILE_NOT_CLOSED" in text
         assert "close the loop" in text
@@ -483,7 +483,7 @@ class TestFormatResult:
         assert kinds == ["text", "image"]
         image = out[1]
         assert isinstance(image, types.ImageContent)
-        assert image.mimeType == "image/png"
+        assert image.mime_type == "image/png"
         assert image.data == result["image_base64"]
 
     def test_non_dict_result(self):

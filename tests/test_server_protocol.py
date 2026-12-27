@@ -1,10 +1,13 @@
-"""The MCP wiring, driven through the real protocol.
+"""The MCP wiring, driven through the server.
 
 Every handler in ``server.py`` used to be a closure inside ``main()``, so the
 wiring could only be exercised by launching the CLI — 104 of the module's 179
 statements had no test. ``build_server()`` makes the same wiring
-constructible, and ``create_connected_server_and_client_session`` drives it
-over the actual MCP protocol instead of calling the closures directly.
+constructible, and ``mcp.client.Client`` drives it instead of calling the
+closures directly: ``drive()`` defaults to v2's in-process dispatch (``auto``
+probes ``server/discover``, falling back to ``initialize`` only if the probe
+is refused — this server answers it), and ``era="legacy"`` forces the
+``initialize`` handshake and JSON-RPC framing a pre-2026 host uses.
 
 Socket-mode failures run against a fake add-in on a real loopback socket. The
 error envelopes are where the wiring used to lie about what happened, so they
@@ -19,13 +22,16 @@ import socket
 import subprocess
 import sys
 import threading
-from datetime import timedelta
+from typing import Literal
 
 import click
+import mcp.types as types
 import pytest
-from mcp.shared.memory import create_connected_server_and_client_session
-from pydantic import AnyUrl
+from mcp.client import Client
+from mcp.shared.exceptions import MCPError
+from mcp.types.version import LATEST_HANDSHAKE_VERSION, LATEST_MODERN_VERSION
 
+from autodesk_fusion_mcp import reporting
 from autodesk_fusion_mcp import server as server_module
 from autodesk_fusion_mcp.connection import reset_connection
 from autodesk_fusion_mcp.tools import TOOLS
@@ -33,17 +39,29 @@ from autodesk_fusion_mcp.tools import TOOLS
 HOST = "127.0.0.1"
 
 # A wiring regression that registers a handler which never returns should fail
-# the job, not hang it — the client has no read timeout by default.
-READ_TIMEOUT = timedelta(seconds=10)
+# the job, not hang it — the client has no read timeout by default.  v2 takes
+# plain seconds.
+READ_TIMEOUT = 10.0
 
 
-def drive(mode: str, check, port: int = 9876):
-    """Run ``check`` against one in-process client session."""
+def drive(
+    mode: str,
+    check,
+    port: int = 9876,
+    era: Literal["auto", "legacy"] = "auto",
+):
+    """Run ``check`` against one in-process client session.
+
+    ``era`` is the client's protocol mode: ``auto`` probes ``server/discover``
+    in-process, falling back to ``initialize`` only if the probe is refused
+    (this server answers it); ``legacy`` forces the ``initialize`` handshake
+    and JSON-RPC framing a pre-2026 host uses.
+    """
 
     async def scenario():
         mcp_server = server_module.build_server(mode, HOST, port)
-        async with create_connected_server_and_client_session(
-            mcp_server, read_timeout_seconds=READ_TIMEOUT
+        async with Client(
+            mcp_server, mode=era, read_timeout_seconds=READ_TIMEOUT
         ) as session:
             return await check(session)
 
@@ -54,12 +72,11 @@ def drive(mode: str, check, port: int = 9876):
         reset_connection()
 
 
-def error_text(exc: BaseException) -> str:
-    """Flatten an ExceptionGroup (3.11+) into its leaf messages."""
-    nested = getattr(exc, "exceptions", None)
-    if nested:
-        return " ".join(error_text(child) for child in nested)
-    return f"{type(exc).__name__}: {exc}"
+def leaf_errors(exc: BaseException) -> list[BaseException]:
+    """Every leaf exception of a BaseExceptionGroup (3.11+) chain."""
+    if not isinstance(exc, BaseExceptionGroup):
+        return [exc]
+    return [leaf for child in exc.exceptions for leaf in leaf_errors(child)]
 
 
 def capture_main(monkeypatch, args: list[str]) -> list[tuple]:
@@ -166,14 +183,14 @@ class TestToolWiring:
 
         for tool in drive("mock", check):
             assert tool.description, tool.name
-            assert tool.inputSchema.get("type") == "object", tool.name
+            assert tool.input_schema.get("type") == "object", tool.name
 
     def test_a_tool_call_returns_content(self):
         async def check(session):
             return await session.call_tool("get_scene_info", {})
 
         result = drive("mock", check)
-        assert result.isError is False
+        assert result.is_error is False
         assert result.content[0].type == "text"
         assert "get_scene_info" in result.content[0].text
 
@@ -193,8 +210,51 @@ class TestToolWiring:
             return await session.call_tool("no_such_tool", {})
 
         result = drive("mock", check)
-        assert result.isError is True
+        assert result.is_error is True
         assert "no_such_tool" in result.content[0].text
+
+    def test_invalid_arguments_come_back_as_a_tool_result(self):
+        """v1's wrapper validated arguments too, in jsonschema's wording; the
+        gate's own message is what reaches the caller now, as a tool result."""
+
+        async def check(session):
+            return await session.call_tool(
+                "extrude", {"height": 1.0, "direction": "both"}
+            )
+
+        result = drive("mock", check)
+        assert result.is_error is True
+        text = result.content[0].text
+        assert "INVALID_INPUT" in text
+        assert "Unknown direction: 'both'" in text
+
+
+class TestNegotiation:
+    def test_the_discover_probe_reports_the_package_version(self):
+        """v2 reports an empty version unless one is passed: the SDK's version is
+        not ours, so the server names its own.  ``drive()`` defaults to the
+        modern era, which probes ``server/discover`` in-process."""
+
+        async def check(session):
+            return session.server_info, session.protocol_version
+
+        info, protocol = drive("mock", check)
+        assert info.name == "autodesk-fusion-mcp"
+        assert info.version == reporting.package_version()
+        assert protocol == LATEST_MODERN_VERSION
+
+    def test_the_legacy_initialize_handshake_reports_the_package_version(self):
+        """A pre-2026 host sends ``initialize``; the in-process auto path never
+        does, so the other era is driven here — protocol version and serverInfo
+        both come from the initialize result."""
+
+        async def check(session):
+            return session.server_info, session.protocol_version
+
+        info, protocol = drive("mock", check, era="legacy")
+        assert info.name == "autodesk-fusion-mcp"
+        assert info.version == reporting.package_version()
+        assert protocol == LATEST_HANDSHAKE_VERSION
 
 
 class TestResources:
@@ -218,14 +278,14 @@ class TestResources:
     )
     def test_reads_each_data_resource(self, uri: str, key: str):
         async def check(session):
-            return await session.read_resource(AnyUrl(uri))
+            return await session.read_resource(uri)
 
         payload = json.loads(drive("mock", check).contents[0].text)
         assert payload[key]
 
     def test_status_reports_a_live_addin(self):
         async def check(session):
-            return await session.read_resource(AnyUrl("autodesk-fusion-mcp://status"))
+            return await session.read_resource("autodesk-fusion-mcp://status")
 
         payload = json.loads(drive("mock", check).contents[0].text)
         assert payload["connected"] is True
@@ -233,9 +293,9 @@ class TestResources:
 
     def test_lists_the_two_resource_templates(self):
         async def check(session):
-            return (await session.list_resource_templates()).resourceTemplates
+            return (await session.list_resource_templates()).resource_templates
 
-        templates = {template.uriTemplate for template in drive("mock", check)}
+        templates = {template.uri_template for template in drive("mock", check)}
         assert templates == {
             "autodesk-fusion-mcp://body/{name}",
             "autodesk-fusion-mcp://component/{name}",
@@ -244,23 +304,24 @@ class TestResources:
     @pytest.mark.parametrize("kind", ["body", "component"])
     def test_reads_a_template_uri(self, kind: str):
         async def check(session):
-            return await session.read_resource(
-                AnyUrl(f"autodesk-fusion-mcp://{kind}/Shaft")
-            )
+            return await session.read_resource(f"autodesk-fusion-mcp://{kind}/Shaft")
 
         payload = json.loads(drive("mock", check).contents[0].text)
         assert payload["name"] == "Shaft"
 
     def test_an_unknown_resource_is_an_error(self):
         async def check(session):
-            return await session.read_resource(AnyUrl("autodesk-fusion-mcp://nope"))
+            return await session.read_resource("autodesk-fusion-mcp://nope")
 
         # anyio re-raises inside its task group, so the failure arrives wrapped;
-        # error_text() flattens it.  pytest.raises(Exception) holds on every
+        # leaf_errors() flattens it.  pytest.raises(Exception) holds on every
         # supported version because the group only ever wraps Exceptions.
         with pytest.raises(Exception) as caught:
             drive("mock", check)
-        assert "Unknown resource" in error_text(caught.value)
+        errors = [e for e in leaf_errors(caught.value) if isinstance(e, MCPError)]
+        assert len(errors) == 1, errors
+        assert errors[0].code == types.INVALID_PARAMS
+        assert str(errors[0]) == "Unknown resource: autodesk-fusion-mcp://nope"
 
 
 class TestPrompts:
@@ -303,7 +364,10 @@ class TestPrompts:
 
         with pytest.raises(Exception) as caught:
             drive("mock", check)
-        assert "Unknown prompt" in error_text(caught.value)
+        errors = [e for e in leaf_errors(caught.value) if isinstance(e, MCPError)]
+        assert len(errors) == 1, errors
+        assert errors[0].code == types.INVALID_PARAMS
+        assert str(errors[0]) == "Unknown prompt: no-such-prompt"
 
 
 class TestSocketFailures:
@@ -322,7 +386,7 @@ class TestSocketFailures:
             result = drive("socket", check, port=addin.port)
 
         text = result.content[0].text
-        assert result.isError is True
+        assert result.is_error is True
         assert "BODY_NOT_FOUND" in text
         assert "call get_scene_info" in text
         assert addin.commands == [
@@ -338,18 +402,61 @@ class TestSocketFailures:
             result = drive("socket", check, port=addin.port)
 
         text = result.content[0].text
-        assert result.isError is True
+        assert result.is_error is True
         # The reply body, not a refused connection: the socket was used.
         assert "Expecting value" in text
-        assert "Fusion" in text
+        assert "**ping** ERROR" in text
+
+    def test_a_dead_socket_is_reported_not_raised(self):
+        """Nothing listening on the port: the connection failure must arrive as
+        an ``is_error`` tool result, not a protocol-level ``INTERNAL_ERROR`` the
+        caller would have to catch."""
+
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            probe.bind((HOST, 0))
+            dead_port = probe.getsockname()[1]
+
+        async def check(session):
+            return await session.call_tool("ping", {})
+
+        result = drive("socket", check, port=dead_port)
+        assert result.is_error is True
+        text = result.content[0].text
+        assert "Error (ping)" in text
+        assert "Not connected to Fusion" in text
+
+    def test_a_formatting_failure_stays_a_tool_result(self):
+        """v2 turns a handler exception into a protocol-level ``INTERNAL_ERROR``
+        the caller would get instead of an ``is_error`` result; the tool-result
+        contract keeps it readable, so the formatting call is guarded."""
+
+        envelope = {
+            "status": "ok",
+            "result": {
+                "ok": True,
+                "deltas": {
+                    "body_count_before": 1,
+                    "body_count_after": 1,
+                    "body_count_delta": "not a number",
+                },
+            },
+        }
+        with FakeAddIn(envelope) as addin:
+
+            async def check(session):
+                return await session.call_tool("extrude", {"height": 1.0})
+
+            result = drive("socket", check, port=addin.port)
+
+        text = result.content[0].text
+        assert result.is_error is True
+        assert "ValueError" in text
 
     def test_status_resource_reports_a_disconnected_addin(self):
         with FakeAddIn(b"corrupt\n") as addin:
 
             async def check(session):
-                return await session.read_resource(
-                    AnyUrl("autodesk-fusion-mcp://status")
-                )
+                return await session.read_resource("autodesk-fusion-mcp://status")
 
             reply = drive("socket", check, port=addin.port)
             payload = json.loads(reply.contents[0].text)
@@ -365,7 +472,7 @@ class TestSocketFailures:
         with FakeAddIn(b"corrupt\n") as addin:
 
             async def check(session):
-                return await session.read_resource(AnyUrl(uri))
+                return await session.read_resource(uri)
 
             reply = drive("socket", check, port=addin.port)
             payload = json.loads(reply.contents[0].text)
@@ -378,7 +485,7 @@ class TestSocketFailures:
 
             async def check(session):
                 return await session.read_resource(
-                    AnyUrl(f"autodesk-fusion-mcp://{kind}/Shaft")
+                    f"autodesk-fusion-mcp://{kind}/Shaft"
                 )
 
             reply = drive("socket", check, port=addin.port)

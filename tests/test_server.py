@@ -555,7 +555,7 @@ class TestStructuredErrors:
             ),
         )
 
-        assert result.isError is True
+        assert result.is_error is True
         # ``content[0]`` is TextContent | ImageContent; a structured error renders text,
         # so say which one this is instead of reading the attribute blindly.
         block = result.content[0]
