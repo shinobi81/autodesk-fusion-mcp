@@ -259,16 +259,16 @@ at all is refused instead — `INVALID_INPUT`, where Fusion's own message is
 | `loft` | ✅ lofted a square at z=0 to a circle at z=10 | 2706.1.17 | Loft between two or more profiles; `target_body` limits a cut/join/intersect |
 | `fillet` | ✅ filleted the four top edges at r=0.3<br>❌ radius above half an edge — `3 : Fillet1 / Compute Failed // ASM_BL_SETBACK_TOO_LARGE -   The fillet/chamfer could not be created where edges meet at a corner.` — `radius=50` on a 10 cm box, 2706.1.17 (#191) | 2706.1.17 | Round edges: all/top/bottom/vertical, or `edge_indices` / `edge_points` |
 | `chamfer` | ✅ chamfered edge 0 at 0.4 | 2706.1.17 | Chamfer edges: same three selectors as `fillet` |
-| `shell` | ✅ removed the top face at a 0.25 cm wall | 2706.1.17 | Hollow out a body; `face_selection` (top/bottom) is the face left **open** |
+| `shell` | ✅ removed the top face at a 0.25 cm wall<br>✅ removed face 0 by `face_indices` (2707.1.23) (#268)<br>❌ `face_indices` [99] — `INVALID_INPUT` naming the body's 0..10 range and `list_faces` (2707.1.23) (#268)<br>❌ `face_selection` beside `face_indices` — `INVALID_INPUT`, pass one selector (2707.1.23) (#268) | 2707.1.23 | Hollow out a body; `face_selection` (top/bottom) is the face left **open**, or `face_indices` names them from `list_faces` (pass one selector, not both) |
 | `mirror` | ✅ mirrored a body across yz | 2706.1.17 | Mirror a body across a plane |
 | `create_hole` | ✅ cut a 1 cm hole 3 cm deep into a box's top face | 2706.1.17 | Hole feature on a body face |
 | `rectangular_pattern` | ✅ copied a body 2x1 at 8 cm X spacing | 2706.1.17 | Pattern in rows and columns |
 | `circular_pattern` | ✅ three copies about z | 2706.1.17 | Pattern around an axis |
 | `create_thread` | ✅ cut an M10x1.5 6g thread on a Ø10 mm cylinder's lateral face | 2706.1.17 | Add threads (cosmetic or modeled). **Refuses** a designation that does not match the face - Fusion would resize the body to it (an `M6x1` thread on a 20 mm shaft leaves a 5.88 mm one) - and names the thread that fits; `allow_resize=true` accepts the resize. `thread_class` defaults to 6H internal / 6g external (ISO 965) |
-| `draft_faces` | ✅ drafted a body's vertical faces by 2 deg | 2706.1.17 | Draft/taper faces for mold release |
+| `draft_faces` | ✅ drafted a body's vertical faces by 2 deg<br>✅ drafted face 2 by `face_indices`, `face_count: 1` (2707.1.23) (#268)<br>❌ `face_indices` [99] — `INVALID_INPUT` naming the body's 0..10 range and `list_faces` (2707.1.23) (#268) | 2707.1.23 | Draft/taper faces for mold release; `face_selection` or `face_indices` from `list_faces` (pass one selector, not both) |
 | `split_body` | ✅ split a body across xz | 2706.1.17 | Split a body using a plane |
-| `split_face` | ✅ split face 0 with the yz plane | 2706.1.17 | Split faces of a body |
-| `offset_faces` | ✅ pushed a 4x3x2 box's top face 0.2 cm out — `mass_g_delta` 18.84, `body_count_delta` 0 (2707.1.23) (#233)<br>✅ pushed the same face 0.2 cm in — `mass_g_delta` −18.84, volume 21.6 (2707.1.23) (#233)<br>✅ offset every face of that box 0.2 cm out — volume 24.0 → 35.904 (2707.1.23) (#233)<br>✅ a cylinder r=2 h=4 with every face 0.3 cm out — volume 50.265 → 76.448, radially (2707.1.23) (#233)<br>❌ `distance` 0 — refused as `INVALID_INPUT` by the shared rule, nothing was built (2707.1.23) (#241)<br>❌ `distance` `10**400` — refused as `INVALID_INPUT`, "Offset distance is outside the range Fusion can store", rather than an `OverflowError`, whose message matches no rule and so classifies `UNKNOWN` (2707.1.23) (#241) | 2707.1.23 | Push/pull faces by a distance; the named body is edited, not copied |
+| `split_face` | ✅ split face 0 with the yz plane<br>✅ split face 0 by `face_indices` (2707.1.23) (#268)<br>❌ `face_indices` [99] — `INVALID_INPUT` naming the body's 0..10 range and `list_faces` (2707.1.23) (#268)<br>❌ `face_indices` [] — `INVALID_INPUT`, "face_indices was empty — name at least one face, or omit it to use the default selection" (2707.1.23) (#268) | 2707.1.23 | Split faces of a body; `face_indices` from `list_faces` names them (default: all faces) |
+| `offset_faces` | ✅ pushed a 4x3x2 box's top face 0.2 cm out — `mass_g_delta` 18.84, `body_count_delta` 0 (2707.1.23) (#233)<br>✅ pushed the same face 0.2 cm in — `mass_g_delta` −18.84, volume 21.6 (2707.1.23) (#233)<br>✅ offset every face of that box 0.2 cm out — volume 24.0 → 35.904 (2707.1.23) (#233)<br>✅ a cylinder r=2 h=4 with every face 0.3 cm out — volume 50.265 → 76.448, radially (2707.1.23) (#233)<br>✅ pushed face 0 by `face_indices` — `mass_g_delta` 125.6 (2707.1.23) (#268)<br>❌ `distance` 0 — refused as `INVALID_INPUT` by the shared rule, nothing was built (2707.1.23) (#241)<br>❌ `distance` `10**400` — refused as `INVALID_INPUT`, "Offset distance is outside the range Fusion can store", rather than an `OverflowError`, whose message matches no rule and so classifies `UNKNOWN` (2707.1.23) (#241)<br>❌ `face_indices` [99] — `INVALID_INPUT` naming the body's 0..10 range and `list_faces` (2707.1.23) (#268) | 2707.1.23 | Push/pull faces by a distance; the named body is edited, not copied; `face_selection` or `face_indices` from `list_faces` (pass one selector, not both) |
 | `scale_body` | ✅ `Scale1` about (1,2,3) at 1.5x | 2706.1.17 | Scale uniformly or non-uniformly about `anchor_*`. The anchor is a *reference*: it becomes a sketch point in a hidden reference sketch (named in the reply), because Fusion refuses a bare coordinate with `3 : invalid ref point` |
 | `suppress_feature` | ✅ suppressed `Hole1` | 2706.1.17 | Suppress a timeline feature |
 | `unsuppress_feature` | ✅ restored `Hole1` | 2706.1.17 | Re-enable a suppressed feature |
@@ -305,6 +305,15 @@ the vertical model axis at x=10: `body_count` 1 -> 2, `axis_model_start` (10,0,0
 **`shell`** — 2026-11-28, `2706.1.17`, #164: removed the top face at a 0.25 cm wall:
 mass 623.14 -> 168.67 g, `faces_removed: 1`
 
+**`shell` face indices** — 2026-12-27, `2707.1.23`, #268: on the 10×8×2 cm box
+`Body1` (after the `offset_faces` and `draft_faces` probes), `shell(thickness=0.25,
+face_indices=[0])` answered `Shell1`,
+`faces_removed: 1`, `mass_g_delta` −1089.49; `face_indices=[99]` answered
+`INVALID_INPUT`, "Face index 99 is out of range — body 'Body1' has 11 face(s), so the
+valid indices run 0..10; call list_faces for its faces"; `face_selection="top"` beside
+`face_indices=[0]` answered "face_selection 'top' cannot be combined with face_indices
+— pass one selector, not two".
+
 **`mirror`** — 2026-11-28, `2706.1.17`, #164: mirrored a body across yz: `body_count` 5
 -> 6
 
@@ -324,11 +333,22 @@ mm cylinder's lateral face: `face_diameter_cm` 1.0, `thread_diameter_cm` 0.9997,
 **`draft_faces`** — 2026-11-28, `2706.1.17`, #164: drafted a body's vertical faces by 2
 deg, `face_count` reported
 
+**`draft_faces` face indices** — 2026-12-27, `2707.1.23`, #268: on `Body1` (after the
+`offset_faces` probe), `draft_faces(angle=2, face_indices=[2])` answered `Draft1`,
+`face_count: 1`, `mass_g_delta` −0.603; `face_indices=[99]` answered the same
+`INVALID_INPUT` range refusal.
+
 **`split_body`** — 2026-11-28, `2706.1.17`, #164: split a body across xz: `body_count` 7
 -> 8, `Split1`
 
 **`split_face`** — 2026-11-28, `2706.1.17`, #164: split face 0 with the yz plane:
 `SplitFace1`
+
+**`split_face` face indices** — 2026-12-27, `2707.1.23`, #268: on `Body2`,
+`split_face(face_indices=[0], splitting_plane="yz")` answered `SplitFace1`, `ok: true`,
+and `face_indices=[]` answered `INVALID_INPUT`, "face_indices was empty — name at least
+one face, or omit it to use the default selection"; `face_indices=[99]` on the 11-face
+`Body1` (after the shell probe) answered the same `INVALID_INPUT` range refusal (0..10).
 
 **`offset_faces` body edit** — 2026-12-07, `2707.1.23`, #233: pushed a 4x3x2 box's top
 face 0.2 cm out — `body_count_delta` 0, `mass_g_delta` 18.84, `z` max 1.001 → 1.201,
@@ -352,6 +372,12 @@ outside the range Fusion can store" instead of an `OverflowError`, whose message
 matches no rule (`classify` reads it `UNKNOWN`). `+0.2` still builds (`OffsetFaces3`,
 `body_count_delta` 0, `mass_g_delta` 18.84) and `-0.2` returns the box to 188.4 g
 (`mass_g_delta` −18.84), so among the distances Fusion can store only 0 is refused.
+
+**`offset_faces` face indices** — 2026-12-27, `2707.1.23`, #268: on `Body1`,
+`offset_faces(distance=0.2, face_indices=[0])` answered `OffsetFaces1`,
+`mass_g_delta` 125.6, the top face's z max 1.001 → 1.201; `face_indices=[99]` after
+the shell probe (11-face `Body1`) answered the same `INVALID_INPUT` range refusal
+(0..10).
 
 **`scale_body`** — 2026-11-28, `2706.1.17`, #164: `Scale1` about (1,2,3) at 1.5x: mass
 502.4 -> 1695.6 g with `reference_sketch` named; the anchor is a sketch point, because a

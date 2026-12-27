@@ -24,6 +24,7 @@ from ._rules import (
     CAM_NO_TOOL_WARNING,
     CAM_STOCK_MODES,
     DEFAULT_PROGRAM_NUMBER,
+    FACE_SELECTIONS,
     as_built_geometry_refusal,
     body_name_refusal,
     cam_geometry_refusal,
@@ -46,6 +47,7 @@ from ._rules import (
     edge_selector_refusal,
     export_body_refusal,
     export_target_refusal,
+    face_selector_refusal,
     joint_geometry_refusal,
     joint_selector_refusal,
     keep_cells_refusal,
@@ -500,6 +502,27 @@ def _edge_selector_error(p: dict) -> dict | None:
     return None if refusal is None else _refusal_error(refusal)
 
 
+def _face_selector_error(p: dict) -> dict | None:
+    """The add-in's refusals of a face-selector combination, or None.
+
+    Mock mode cannot count a body's faces, but the selector conflict and the list
+    shape are pure parameter checks that ``face_selector_refusal`` owns for both
+    sides.  Echoing an accepted call here would teach a sequence Fusion refuses.
+
+    What mock cannot know is the range: an index past ``body.faces.count`` - or a
+    negative one - answers ``ok`` here where the add-in refuses it, exactly as
+    ``edge_indices`` does.  The tool's schema owns the negative case on the shipped
+    path; the range check needs the live body.  As with ``_edge_selector_error`` the
+    combination fires inside the handler after a body lookup for most tools, so mock
+    has no bodies to look up and a bad body plus a bad selector reports the selector.
+    The unknown-selection check in ``draft_faces``/``offset_faces`` fires after the
+    body lookup too, so a bad body plus an unknown selection answers BODY_NOT_FOUND
+    live and INVALID_INPUT here.
+    """
+    refusal = face_selector_refusal(p)
+    return None if refusal is None else _refusal_error(refusal)
+
+
 def _selected_edge_count(p: dict) -> int:
     """How many edges the call named, so the echo matches the real response.
 
@@ -564,13 +587,27 @@ def _shell(p: dict) -> dict:
             "shell removes material, so the wall has to be a real distance"
         )
 
-    selection = p.get("face_selection", "top")
-    if selection not in _SHELL_SELECTIONS:
-        return _mock_error(f"Unknown face_selection '{selection}' — use top/bottom")
+    if refused := _face_selector_error(p):
+        return refused
+
+    face_indices = p.get("face_indices")
+    if face_indices is not None:
+        selection = None
+        faces_removed = len(dict.fromkeys(face_indices))
+    else:
+        selection = p.get("face_selection")
+        if selection is None:
+            selection = "top"
+        if selection not in _SHELL_SELECTIONS:
+            return _mock_error(f"Unknown face_selection '{selection}' — use top/bottom")
+        faces_removed = 1
     return {
+        # Reply-key drift (#240 class): body_name and face_selection are mock's own;
+        # the add-in answers feature_name, thickness and faces_removed.
         "body_name": p.get("body_name", "Body1"),
         "thickness": p.get("thickness", 0.1),
         "face_selection": selection,
+        "faces_removed": faces_removed,
     }
 
 
@@ -1401,10 +1438,24 @@ def _draft_faces(p: dict) -> dict:
     # not apply.
     if refused := _body_name_error(p):
         return refused
+    if refused := _face_selector_error(p):
+        return refused
+    face_indices = p.get("face_indices")
+    if face_indices is None:
+        selection = p.get("face_selection")
+        if selection is None:
+            selection = "vertical"
+        if selection not in FACE_SELECTIONS:
+            return _mock_error(
+                f"Unknown face_selection '{selection}' — use all/top/bottom/vertical"
+            )
     return {
         "body_name": p.get("body_name", "Body1"),
         "angle": p.get("angle", 5),
-        "face_count": 4,
+        # A coarse selection has no body to count; 4 is the placeholder, as before.
+        "face_count": (
+            len(dict.fromkeys(face_indices)) if face_indices is not None else 4
+        ),
     }
 
 
@@ -1425,6 +1476,10 @@ def _split_face(p: dict) -> dict:
     # answers ``body_name`` and a ``faces_split`` count the add-in never sends.
     if refused := _body_name_error(p):
         return refused
+    # No face_selection argument on this tool, so a stray key must not earn the
+    # conflict sentence the handler's bind would refuse as undeclared.
+    if refused := _face_selector_error({"face_indices": p.get("face_indices")}):
+        return refused
     return {
         "body_name": p.get("body_name", "Body1"),
         "faces_split": 2,
@@ -1442,6 +1497,16 @@ def _offset_faces(p: dict) -> dict:
         return _refusal_error(refusal)
     if refused := _body_name_error(p):
         return refused
+    if refused := _face_selector_error(p):
+        return refused
+    if p.get("face_indices") is None:
+        selection = p.get("face_selection")
+        if selection is None:
+            selection = "top"
+        if selection not in FACE_SELECTIONS:
+            return _mock_error(
+                f"Unknown face_selection '{selection}' — use all/top/bottom/vertical"
+            )
     return {
         # The add-in's keys: it answers the feature it created, not the body it was
         # handed.  The name is fabricated because mock resolves no features, the same

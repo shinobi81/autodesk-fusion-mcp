@@ -221,6 +221,8 @@ class TestMockFeatures:
     def test_shell(self):
         result = mock_command("shell", {"thickness": 0.3, "body_name": "Box"})
         assert result["body_name"] == "Box"
+        assert result["face_selection"] == "top"
+        assert result["faces_removed"] == 1
 
     def test_mirror(self):
         result = mock_command("mirror", {"mirror_plane": "xz", "body_name": "Box"})
@@ -814,6 +816,14 @@ class TestMockAdvancedFeatures:
         )
         assert result["body_name"] == "Housing"
         assert result["angle"] == 3
+        assert result["face_count"] == 4
+
+    def test_draft_faces_counts_the_named_faces(self):
+        result = mock_command(
+            "draft_faces",
+            {"body_name": "Housing", "angle": 3, "face_indices": [1, 3, 1]},
+        )
+        assert result["face_count"] == 2
 
     def test_split_body(self):
         result = mock_command("split_body", {"body_name": "Block"})

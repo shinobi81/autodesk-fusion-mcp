@@ -258,6 +258,42 @@ _RULES: list[tuple[str, str, list[str]]] = [
         ],
     ),
     (
+        # A face selection and a list of face indices name the same faces two ways;
+        # accepting both would silently drop one, so the rule refuses the pair.
+        r"cannot be combined with face_indices",
+        "INVALID_INPUT",
+        [
+            "Only one face selector applies at a time; nothing was written.",
+            "Pass face_indices, or face_selection — not both.",
+        ],
+    ),
+    (
+        # Indices are positional: a stale one and an empty list are both caller
+        # mistakes Fusion cannot detect, so the refusal has to explain them.
+        r"face index \S+ is out of range|face_indices was empty",
+        "INVALID_INPUT",
+        [
+            "Face indices are positional and come from list_faces.",
+            "Re-run list_faces after the body changes — an index can move.",
+        ],
+    ),
+    (
+        r"face index .* is not a whole number",
+        "INVALID_INPUT",
+        [
+            "Face indices are whole numbers from list_faces; nothing was written.",
+            "Call list_faces (body_name=...) and pass one of its indices.",
+        ],
+    ),
+    (
+        r"face_indices needs a list",
+        "INVALID_INPUT",
+        [
+            "A face selector is a list; nothing was written.",
+            "Pass face_indices as whole numbers from list_faces.",
+        ],
+    ),
+    (
         # The face selectors mean "the faces lying in the top/bottom PLANE", so a
         # body whose top is a curved surface has none there.  That is the body's
         # geometry, not a mistyped selector - the selector's own enum is refused by
@@ -282,6 +318,16 @@ _RULES: list[tuple[str, str, list[str]]] = [
             "Fusion found no edge it can round among those given; nothing was written.",
             "Check list_edges for is_degenerate.",
             "Use a smaller radius: an edge shorter than the radius cannot take it.",
+        ],
+    ),
+    (
+        # draft_faces and offset_faces share _select_faces' four values; shell keeps
+        # its own top/bottom pair below.
+        r"unknown face_selection.*use all/top/bottom/vertical",
+        "INVALID_INPUT",
+        [
+            "face_selection is one of all / top / bottom / vertical.",
+            "Use face_indices (from list_faces) to name exact faces.",
         ],
     ),
     (

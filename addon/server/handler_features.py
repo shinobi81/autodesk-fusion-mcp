@@ -365,10 +365,56 @@ class FeatureCommands(_Contract):
                 chosen.append(edge)
         return chosen
 
-    def _select_faces(self, body, selection: str):
-        """Return an ObjectCollection of faces based on *selection*."""
-        coll = adsk.core.ObjectCollection.create()
+    def _faces_by_index(self, body, indices) -> list:
+        """The faces at *indices*, de-duplicated and range-checked.
 
+        Fusion's face indices are positional, so one goes stale as soon as the
+        body changes.  ``rules.face_selector_refusal`` has already refused a
+        non-integer index and an empty list, so the range is what is left to check.
+        """
+        count = body.faces.count
+        wanted: list[int] = []
+        for index in indices:
+            if not 0 <= index < count:
+                valid = (
+                    f"the valid indices run 0..{count - 1}"
+                    if count
+                    else "it has no faces to index"
+                )
+                raise RuntimeError(
+                    f"Face index {index} is out of range — body '{body.name}' has "
+                    f"{count} face(s), so {valid}; call list_faces for its faces"
+                )
+            if index not in wanted:
+                wanted.append(index)
+        return [body.faces.item(index) for index in wanted]
+
+    def _select_faces(
+        self,
+        body,
+        selection: str | None = None,
+        indices: list | None = None,
+        default: str = "all",
+    ):
+        """Return an ObjectCollection of faces from *selection* or *indices*.
+
+        One selector at a time: ``rules.face_selector_refusal`` refuses a selection
+        passed beside indices.  Indices name faces exactly (the indices
+        ``list_faces`` reports); ``selection`` is the coarse geometric filter.
+        ``None`` means unset, resolved to *default* after the rule.
+        """
+        if refusal := _rules.face_selector_refusal(
+            {"face_selection": selection, "face_indices": indices}
+        ):
+            raise refusal
+
+        coll = adsk.core.ObjectCollection.create()
+        if indices is not None:
+            for face in self._faces_by_index(body, indices):
+                coll.add(face)
+            return coll
+
+        selection = default if selection is None else selection
         if selection == "all":
             for face in body.faces:
                 coll.add(face)
@@ -756,7 +802,8 @@ class FeatureCommands(_Contract):
         thickness: float,
         body_name: str | None = None,
         body_index: int = 0,
-        face_selection: str = "top",
+        face_selection: str | None = None,
+        face_indices: list | None = None,
     ):
         # Judged before the body is looked up: a wall Fusion cannot honour is the
         # caller's value, not the design's problem.  NaN and infinity are deliverable
@@ -786,16 +833,25 @@ class FeatureCommands(_Contract):
         root = self._root()
         body = self._body_or_index(body_name, body_index)
 
-        if face_selection not in ("top", "bottom"):
-            raise RuntimeError(
-                f"Unknown face_selection '{face_selection}' — use top/bottom"
-            )
-        faces = adsk.core.ObjectCollection.create()
-        for face in self._faces_in_extreme_plane(body, face_selection):
-            faces.add(face)
+        if refusal := _rules.face_selector_refusal(
+            {"face_selection": face_selection, "face_indices": face_indices}
+        ):
+            raise refusal
 
-        if faces.count == 0:
-            raise RuntimeError(f"No faces matched '{face_selection}'")
+        faces = adsk.core.ObjectCollection.create()
+        if face_indices is not None:
+            for face in self._faces_by_index(body, face_indices):
+                faces.add(face)
+        else:
+            selection = "top" if face_selection is None else face_selection
+            if selection not in ("top", "bottom"):
+                raise RuntimeError(
+                    f"Unknown face_selection '{selection}' — use top/bottom"
+                )
+            for face in self._faces_in_extreme_plane(body, selection):
+                faces.add(face)
+            if faces.count == 0:
+                raise RuntimeError(f"No faces matched '{selection}'")
 
         shells = root.features.shellFeatures
         # The faces to remove go IN the input collection, and the body does not:
@@ -1140,13 +1196,16 @@ class FeatureCommands(_Contract):
         self,
         body_name: str,
         angle: float,
-        face_selection: str = "vertical",
+        face_selection: str | None = None,
         pull_direction_plane: str = "xy",
         is_tangent_chain: bool = True,
+        face_indices: list | None = None,
     ):
         root = self._root()
         body = self._body_by_name(body_name)
-        faces = self._select_faces(body, face_selection)
+        faces = self._select_faces(
+            body, face_selection, indices=face_indices, default="vertical"
+        )
 
         drafts = root.features.draftFeatures
         # createInput wants a BRepFace array and three arguments; the angle is
@@ -1193,13 +1252,9 @@ class FeatureCommands(_Contract):
         root = self._root()
         body = self._body_by_name(body_name)
 
-        faces = adsk.core.ObjectCollection.create()
-        if face_indices:
-            for idx in face_indices:
-                faces.add(body.faces.item(idx))
-        else:
-            for face in body.faces:
-                faces.add(face)
+        # No face_selection on this tool: the shared rule checks the index list
+        # itself, and an omitted list still means every face.
+        faces = self._select_faces(body, None, indices=face_indices, default="all")
 
         splits = root.features.splitFaceFeatures
         inp = splits.createInput(
@@ -1212,7 +1267,7 @@ class FeatureCommands(_Contract):
         self,
         body_name: str,
         distance: float,
-        face_selection: str = "top",
+        face_selection: str | None = None,
         face_indices: list | None = None,
     ):
         # The distance first: 0 moves no face, so it is judged from the parameter alone
@@ -1226,12 +1281,9 @@ class FeatureCommands(_Contract):
         root = self._root()
         body = self._body_by_name(body_name)
 
-        if face_indices:
-            faces = adsk.core.ObjectCollection.create()
-            for idx in face_indices:
-                faces.add(body.faces.item(idx))
-        else:
-            faces = self._select_faces(body, face_selection)
+        faces = self._select_faces(
+            body, face_selection, indices=face_indices, default="top"
+        )
 
         # ``Offset Faces`` edits the body; the surface offset this used to call can
         # only build a new body, which is why a pushed face came back as a sheet.

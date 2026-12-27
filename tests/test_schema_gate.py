@@ -253,7 +253,12 @@ def test_every_declared_enum_matches_the_set_the_add_in_refuses():
     subset - ``value_kind`` per joint type - moves to its domain task as a site
     ``Refusal`` instead.
     """
-    from addon.server.rules import DIRECTION_NAMES, EDGE_SELECTIONS, EXPORT_FORMATS
+    from addon.server.rules import (
+        DIRECTION_NAMES,
+        EDGE_SELECTIONS,
+        EXPORT_FORMATS,
+        FACE_SELECTIONS,
+    )
 
     answered = [
         ("fillet", "edge_selection", EDGE_SELECTIONS),
@@ -264,6 +269,11 @@ def test_every_declared_enum_matches_the_set_the_add_in_refuses():
         # row fails - not a caller.
         ("extrude", "direction", DIRECTION_NAMES),
         ("thicken_surface", "direction", DIRECTION_NAMES),
+        # The face selectors: shell keeps its two-value subset; draft_faces and
+        # offset_faces share the four values _select_faces accepts.
+        ("shell", "face_selection", ("top", "bottom")),
+        ("draft_faces", "face_selection", FACE_SELECTIONS),
+        ("offset_faces", "face_selection", FACE_SELECTIONS),
         # The guards restored for a direct-wire caller: the add-in refuses these
         # too, so deleting the enum would reopen the hole rather than move it.
         ("draw_circles", "axis", ("x", "y")),

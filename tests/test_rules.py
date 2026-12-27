@@ -76,6 +76,201 @@ def test_a_usable_edge_selector_is_refused_by_neither_side():
     assert rules.edge_selector_refusal({"edge_points": [[0, 0, 0]]}) is None
 
 
+BAD_FACE_SELECTORS = [
+    {"face_selection": "top", "face_indices": [0]},
+    {"face_indices": 3},
+    {"face_indices": []},
+    {"face_indices": [1.9]},
+    {"face_indices": [True]},
+    {"face_indices": ["0"]},
+    {"face_indices": [0, "1"]},
+    # A repr containing whitespace must still classify through the hint rule.
+    {"face_indices": [[0, 1]]},
+]
+
+
+@pytest.mark.parametrize("params", BAD_FACE_SELECTORS)
+def test_the_handler_and_the_mock_refuse_a_face_selector_alike(bare_handler, params):
+    with pytest.raises(addon_hints.Refusal) as raised:
+        bare_handler._select_faces(
+            object(),
+            params.get("face_selection"),
+            indices=params.get("face_indices"),
+        )
+
+    refused = mock._face_selector_error(params)
+
+    assert refused is not None
+    assert refused["error_kind"] == raised.value.error_kind
+    assert refused["error_message"] == str(raised.value)
+    assert refused["hints"] == addon_hints.classify(raised.value)[1]
+
+
+@pytest.mark.parametrize(
+    ("params", "message", "expected_hints"),
+    [
+        (
+            {"face_selection": "top", "face_indices": [0]},
+            "face_selection 'top' cannot be combined with face_indices — "
+            "pass one selector, not two",
+            [
+                "Only one face selector applies at a time; nothing was written.",
+                "Pass face_indices, or face_selection — not both.",
+            ],
+        ),
+        (
+            {"face_indices": 3},
+            "face_indices needs a list of whole numbers, got 3",
+            [
+                "A face selector is a list; nothing was written.",
+                "Pass face_indices as whole numbers from list_faces.",
+            ],
+        ),
+        (
+            {"face_indices": []},
+            "face_indices was empty — name at least one face, or omit it to use "
+            "the default selection",
+            [
+                "Face indices are positional and come from list_faces.",
+                "Re-run list_faces after the body changes — an index can move.",
+            ],
+        ),
+        (
+            {"face_indices": [0.5]},
+            "Face index 0.5 is not a whole number — indices are whole numbers from "
+            "list_faces",
+            [
+                "Face indices are whole numbers from list_faces; nothing was written.",
+                "Call list_faces (body_name=...) and pass one of its indices.",
+            ],
+        ),
+    ],
+)
+def test_face_selector_refusals_are_one_sentence_each(params, message, expected_hints):
+    refused = rules.face_selector_refusal(params)
+
+    assert refused is not None
+    assert (refused.error_kind, str(refused)) == ("INVALID_INPUT", message)
+    kind, hints = addon_hints.classify(refused)
+    assert kind == "INVALID_INPUT"
+    assert hints == expected_hints
+
+
+def test_a_usable_face_selector_is_refused_by_neither_side():
+    for params in ({"face_selection": "top"}, {"face_indices": [0, 1]}, {}):
+        assert rules.face_selector_refusal(params) is None
+        assert mock._face_selector_error(params) is None
+
+
+@pytest.mark.parametrize(
+    ("command", "params"),
+    [
+        (
+            "shell",
+            {
+                "thickness": 0.2,
+                "body_name": "Plate",
+                "face_selection": "top",
+                "face_indices": [0],
+            },
+        ),
+        (
+            "draft_faces",
+            {
+                "body_name": "Plate",
+                "angle": 2,
+                "face_selection": "vertical",
+                "face_indices": [0],
+            },
+        ),
+        (
+            "offset_faces",
+            {
+                "body_name": "Plate",
+                "distance": 0.2,
+                "face_selection": "top",
+                "face_indices": [0],
+            },
+        ),
+        ("split_face", {"body_name": "Plate", "face_indices": []}),
+        ("shell", {"thickness": 0.2, "body_name": "Plate", "face_indices": 3}),
+        (
+            "draft_faces",
+            {"body_name": "Plate", "angle": 2, "face_indices": 3},
+        ),
+        (
+            "offset_faces",
+            {"body_name": "Plate", "distance": 0.2, "face_indices": 3},
+        ),
+        ("split_face", {"body_name": "Plate", "face_indices": 3}),
+        ("shell", {"thickness": 0.2, "body_name": "Plate", "face_indices": []}),
+        ("draft_faces", {"body_name": "Plate", "angle": 2, "face_indices": []}),
+        (
+            "offset_faces",
+            {"body_name": "Plate", "distance": 0.2, "face_indices": []},
+        ),
+        ("shell", {"thickness": 0.2, "body_name": "Plate", "face_indices": [True]}),
+        (
+            "draft_faces",
+            {"body_name": "Plate", "angle": 2, "face_indices": [True]},
+        ),
+        (
+            "offset_faces",
+            {"body_name": "Plate", "distance": 0.2, "face_indices": [True]},
+        ),
+        ("split_face", {"body_name": "Plate", "face_indices": [True]}),
+        ("shell", {"thickness": 0.2, "body_name": "Plate", "face_indices": [2.5]}),
+        ("split_face", {"body_name": "Plate", "face_indices": ["0"]}),
+    ],
+)
+def test_the_four_face_tools_refuse_a_bad_selector_like_mock(
+    bound_handler, command, params
+):
+    body = FakeBody("Plate", faces=FakeCollection([FakeFace(), FakeFace()]))
+    handler = bound_handler(FakeDesign(bodies=[body]))
+
+    with pytest.raises(addon_hints.Refusal) as raised:
+        getattr(handler, command)(**params)
+
+    refused = mock.mock_command(command, params)
+
+    assert refused["ok"] is False
+    assert refused["error_kind"] == raised.value.error_kind
+    assert refused["error_message"] == str(raised.value)
+    assert refused["hints"] == addon_hints.classify(raised.value)[1]
+
+
+@pytest.mark.parametrize(
+    ("command", "params"),
+    [
+        (
+            "draft_faces",
+            {"body_name": "Plate", "angle": 2, "face_selection": "sideways"},
+        ),
+        (
+            "offset_faces",
+            {"body_name": "Plate", "distance": 0.2, "face_selection": "sideways"},
+        ),
+    ],
+)
+def test_unknown_face_selection_is_the_same_sentence_on_both_sides(
+    bound_handler, command, params
+):
+    body = FakeBody("Plate", faces=FakeCollection([FakeFace(), FakeFace()]))
+    handler = bound_handler(FakeDesign(bodies=[body]))
+
+    with pytest.raises(RuntimeError) as raised:
+        getattr(handler, command)(**params)
+
+    refused = mock.mock_command(command, params)
+
+    assert refused["ok"] is False
+    assert refused["error_kind"] == "INVALID_INPUT"
+    assert refused["error_message"] == str(raised.value)
+    assert refused["hints"] == addon_hints.classify(raised.value)[1]
+    assert any("all / top / bottom / vertical" in h for h in refused["hints"])
+
+
 def test_the_handler_and_the_mock_refuse_a_target_body_on_a_new_body(bare_handler):
     with pytest.raises(addon_hints.Refusal) as raised:
         bare_handler._resolve_target_body("Body1", "new_body")

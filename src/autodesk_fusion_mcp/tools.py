@@ -16,6 +16,7 @@ from ._rules import (
     CAM_STOCK_MODES,
     CAM_STRATEGIES,
     EDGE_SELECTIONS,
+    FACE_SELECTIONS,
     JOINT_KEY_POINTS,
     JOINT_QUADRANTS,
     JOINT_TYPES,
@@ -501,6 +502,14 @@ TOOLS: list[dict] = [
             "type": "string",
             "enum": ["top", "bottom"],
             "default": "top",
+        },
+        face_indices={
+            "type": "array",
+            "items": {"type": "integer", "minimum": 0},
+            "description": (
+                "Exact faces to leave open, indexed as list_faces reports them. "
+                "Pass face_indices or face_selection, not both."
+            ),
         },
     ),
     _tool(
@@ -1617,9 +1626,18 @@ TOOLS: list[dict] = [
         },
         face_selection={
             "type": "string",
-            "enum": ["all", "top", "bottom", "vertical"],
+            "enum": list(FACE_SELECTIONS),
             "default": "vertical",
             "description": "Which faces to draft",
+        },
+        face_indices={
+            "type": "array",
+            "items": {"type": "integer", "minimum": 0},
+            "description": (
+                "Exact faces to draft, indexed as list_faces reports them. "
+                "Pass face_indices or face_selection, not both. "
+                "Pass is_tangent_chain=false to draft only these faces."
+            ),
         },
         pull_direction_plane={
             "type": "string",
@@ -1666,7 +1684,10 @@ TOOLS: list[dict] = [
         face_indices={
             "type": "array",
             "items": {"type": "integer", "minimum": 0},
-            "description": ("Indices of faces to split (default: all faces)"),
+            "description": (
+                "Indices of faces to split, indexed as list_faces reports them "
+                "(default: all faces)"
+            ),
         },
         splitting_plane={
             "type": "string",
@@ -1690,14 +1711,17 @@ TOOLS: list[dict] = [
         },
         face_selection={
             "type": "string",
-            "enum": ["all", "top", "bottom"],
+            "enum": list(FACE_SELECTIONS),
             "default": "top",
             "description": "Which faces to offset",
         },
         face_indices={
             "type": "array",
             "items": {"type": "integer", "minimum": 0},
-            "description": ("Specific face indices (overrides face_selection)"),
+            "description": (
+                "Exact faces to offset, indexed as list_faces reports them. "
+                "Pass face_indices or face_selection, not both."
+            ),
         },
     ),
     _tool(
