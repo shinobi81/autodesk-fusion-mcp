@@ -520,10 +520,14 @@ def test_a_fillet_with_nothing_to_round_is_classified():
         "3 : Fillet2 / Compute Failed // FILLET_NO_EDGE_FOUND - No fillet edge found."
     )
 
-    kind, hints = classify(message)
-
-    assert kind == "GEOMETRY_UNSUPPORTED"
-    assert any("is_degenerate" in hint for hint in hints), hints
+    assert classify(message) == (
+        "GEOMETRY_UNSUPPORTED",
+        [
+            "Fusion found no edge it can round among those given; nothing was written.",
+            "Check list_edges for is_degenerate and pick another edge.",
+            "Use a smaller radius: an edge shorter than the radius cannot take it.",
+        ],
+    )
 
 
 class TestFusionRefusals:

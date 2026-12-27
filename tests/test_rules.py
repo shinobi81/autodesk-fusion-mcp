@@ -485,7 +485,8 @@ def test_the_point_shape_refusal_names_the_count_it_found():
         "Each edge point needs three coordinates, got 3",
     )
     # The table answer too, so the malformed point cannot lose its own shape rule
-    # without a failure; the refusal path and mock mode carry the same full list.
+    # without a failure; classify(short) (what the add-in's refusal path calls) and
+    # mock mode carry the same full list.
     expected_hints = [
         "Each edge point is [x, y, z] in centimetres; nothing was written.",
         "Pass edge_points as a list of [x, y, z] triples, or use edge_indices.",
