@@ -1467,13 +1467,14 @@ def thickness_refusal(params: Mapping[str, Any]) -> _hints.Refusal | None:
     ``ValueInput.createByReal`` (a quarter of it for a symmetric thicken), and neither
     refused an int too large for a float - ``shell``'s type guard admitted it and
     ``thicken_surface`` had no guard at all.  ``10**400`` is a valid JSON number, its
-    ``float()`` raises ``OverflowError``, and no hints rule matches "int too large to
-    convert to float" - so real mode answered ``UNKNOWN`` with no hints while mock mode
-    answered ``ok: true`` for the same call.
+    float conversion raises ``OverflowError``, and no hints rule matches "int too large
+    to convert to float" - so real mode answered ``UNKNOWN`` with no hints while mock
+    mode answered ``ok: true`` for the same call.
 
-    Four sentences, the shapes ``offset_distance_refusal`` judges: not a number (a
-    ``Decimal`` and a bool land here too - the wire carries int and float, and ``True``
-    is not a thickness), an int too large for a float, not finite, and zero or less.
+    Four sentences, mirroring ``offset_distance_refusal`` except that a thickness also
+    refuses a negative value: not a number (a ``Decimal`` and a bool land here too -
+    the wire carries int and float, and ``True`` is not a thickness), an int too large
+    for a float, not finite, and zero or less.
     Each carries its own hints, so the caller is told which range or unit the value
     missed rather than the generic fallback.  A ``null`` from a raw socket caller and a
     direct mock call are refused, where an *absent* key is answered by the signature
@@ -1488,9 +1489,7 @@ def thickness_refusal(params: Mapping[str, Any]) -> _hints.Refusal | None:
         return _hints.Refusal(
             "INVALID_INPUT",
             f"thickness must be a number of cm, not {thickness!r}",
-            hints=(
-                "Pass a thickness in cm; a string, bool or null is not one.",
-            ),
+            hints=("Pass a thickness in cm; a string, bool or null is not one.",),
         )
     try:
         magnitude = float(thickness)

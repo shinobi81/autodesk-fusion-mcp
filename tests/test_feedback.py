@@ -583,11 +583,14 @@ class TestFusionRefusals:
         assert kind == "FUSION_REFUSED"
         assert hints, "an opaque Fusion refusal still needs a next step"
 
-    def test_a_non_positive_shell_thickness_is_advice_not_unknown(self):
+    def test_a_non_positive_thickness_is_advice_not_unknown(self):
         kind, hints = classify("thickness must be positive, got 0.0 cm")
 
         assert kind == "INVALID_INPUT"
-        assert any("cm" in hint for hint in hints)
+        assert hints == [
+            "thickness is a distance in cm and must be greater than zero.",
+            "A typical wall is 0.1-0.3 cm; the schema floor is 0.001.",
+        ]
 
 
 class TestLiveRefusalsFromFusion:

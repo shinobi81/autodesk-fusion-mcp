@@ -561,7 +561,6 @@ _RULES: list[tuple[str, str, list[str]]] = [
         [
             "thickness is a distance in cm and must be greater than zero.",
             "A typical wall is 0.1-0.3 cm; the schema floor is 0.001.",
-            "A thickness is a positive distance in cm, whichever feature uses it.",
         ],
     ),
     (
