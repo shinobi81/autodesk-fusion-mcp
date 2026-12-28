@@ -10,7 +10,7 @@ FUSION_MCP_HTTP_PORT override).
 Host/port override via env vars FUSION_MCP_HOST and FUSION_MCP_PORT.
 Set FUSION_MCP_HOST=0.0.0.0 to expose the add-in on all interfaces for
 cross-machine setups (MCP server on a different host).  Any host other than
-loopback requires a token: the add-in refuses to start without one, and
+loopback requires a token: the TCP socket refuses to start without one, and
 every connection must present it before a command is dispatched (#253).  The
 Streamable HTTP endpoint uses the same token: when one exists every request
 must present `Authorization: Bearer <token>` (loopback included), a

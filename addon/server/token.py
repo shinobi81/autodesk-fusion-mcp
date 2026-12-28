@@ -336,6 +336,7 @@ def write_token(
     # folder's ACL there and "(mode 600)" would be a promise the platform never made.
     where = "" if os.name == "nt" else f" (mode {TOKEN_MODE:o})"
     return 0, (
-        f"Wrote {target}{where}.  The add-in and the MCP server read it; restart the "
-        "add-in to load it."
+        f"Wrote {target}{where}.  The add-in and the MCP server read it; HTTP clients "
+        "send the value as `Authorization: Bearer <token>`.  Restart the add-in to "
+        "load it."
     )

@@ -1,7 +1,7 @@
-"""The secret in front of the add-in socket: where it lives, refusals, writing it.
+"""The secret in front of the add-in's listeners: where it lives, refusals, writing it.
 
-One shared secret for one trusted LAN (#253).  The module under test is canonical in
-the add-in (`addon/server/token.py`) and adopted by the package
+One shared secret for one trusted LAN (#253, #303).  The module under test is
+canonical in the add-in (`addon/server/token.py`) and adopted by the package
 (`src/autodesk_fusion_mcp/_token.py`), so these tests are the contract for both ends:
 the filename, the two environment variables, the comparison and the refusal factories.
 

@@ -1640,7 +1640,7 @@ def test_unsupported_attribute_lookup_raises_attribute_error():
     request = object.__new__(addon_http._MCPRequest)
     assert request.do_NOPE.__func__ is addon_http._MCPRequest._non_post
     with pytest.raises(AttributeError) as raised:
-        getattr(request, "miss" + "ing")
+        getattr(request, "missing")  # noqa: B009
     assert "object has no attribute 'missing'" in str(raised.value)
 
 
@@ -2573,12 +2573,15 @@ def test_an_empty_token_is_no_token_for_a_non_loopback_bind(monkeypatch, caplog)
         raise OSError("should not bind")
 
     monkeypatch.setattr(addon_http, "_HTTPServer", fake_bind)
-    server = StreamableHTTPServer(_RecordingBridge(), host="0.0.0.0", port=0, token="")
-    with caplog.at_level("ERROR", logger="autodeskfusionmcp.http"):
-        assert server.start() is False
+    for blank in ("", "   "):
+        server = StreamableHTTPServer(
+            _RecordingBridge(), host="0.0.0.0", port=0, token=blank
+        )
+        with caplog.at_level("ERROR", logger="autodeskfusionmcp.http"):
+            assert server.start() is False
+        assert server.is_running() is False
     assert called == []
     assert "--init-token" in caplog.text
-    assert server.is_running() is False
 
 
 def test_unsupported_methods_are_gated_before_the_501_branch(token_server):

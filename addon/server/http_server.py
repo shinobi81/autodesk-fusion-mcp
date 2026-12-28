@@ -15,8 +15,9 @@ The endpoint serves both protocol eras on one path (``/mcp``):
   with no ``Mcp-Session-Id``, ``notifications/initialized`` -> 202, classic shapes.
 
 Authentication reuses the one token in ``token.py`` (#303).  When a token is
-configured (``FUSION_MCP_TOKEN``, or the token file whose path is
-``FUSION_MCP_TOKEN_FILE``), every HTTP request must present it as
+configured (``FUSION_MCP_TOKEN``, or the token file, default
+``~/.autodesk-fusion-mcp-token`` with ``FUSION_MCP_TOKEN_FILE`` overriding the path),
+every HTTP request must present it as
 ``Authorization: Bearer <token>``; anything else gets a typed ``401`` refusal before
 dispatch, on loopback too, matching the TCP socket.  Loopback with no token is
 unchanged and needs no header.  A non-loopback ``FUSION_MCP_HTTP_HOST`` without a
