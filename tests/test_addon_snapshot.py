@@ -161,6 +161,30 @@ def test_the_root_box_unions_occurrence_and_nested_occurrence_bodies(handler_mod
     }
 
 
+def test_the_snapshot_reads_an_occurrence_only_design(handler_module):
+    """The root's box and mass cover an occurrence body even with no root bodies."""
+    design = FakeDesign(features=0, bodies=[])
+    occurrence = design.rootComponent.occurrences.addNewComponent(FakeMatrix3D())
+    occurrence.component.name = "Probe"
+    occurrence.name = "Probe"
+    occurrence.component.bRepBodies.add_existing(
+        FakeBody(
+            "Block",
+            bounding_box=FakeBoundingBox((2.0, 3.0, 4.0), (6.0, 8.0, 10.0)),
+            physical_properties=FakePhysicalProperties(0.5),
+        )
+    )
+
+    snapshot = _handler(handler_module, design)._snapshot()
+
+    assert snapshot["body_count"] == 1
+    assert snapshot["bbox"] == {
+        "min": [2.0, 3.0, 4.0],
+        "max": [6.0, 8.0, 10.0],
+    }
+    assert snapshot["mass_g"] == pytest.approx(500.0)
+
+
 def test_an_empty_root_has_no_bounding_box():
     """No reachable body leaves the box absent, as ``_snapshot`` already guards."""
     assert FakeDesign(features=0).rootComponent.boundingBox is None

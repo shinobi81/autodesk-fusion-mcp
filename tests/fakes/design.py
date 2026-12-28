@@ -229,8 +229,9 @@ def _component_bounding_box(component) -> FakeBoundingBox | None:
     The root's box is read by ``_snapshot`` and ``_orient_camera``; deriving it from
     the children keeps it in step with fixture bodies added after construction, the
     same way ``physicalProperties`` derives the mass.  Occurrence placement transforms
-    are not applied because ``FakeOccurrence.bRepBodies`` returns the component's
-    unplaced bodies; ``None`` means no body was reachable.
+    are not applied: the helper unions each body's fixture box without consulting
+    ``occurrence.transform``, because the fake does not model placed body geometry.
+    ``None`` means no body was reachable.
     """
     boxes = [body.boundingBox for body in component.bRepBodies]
     for occurrence in component.occurrences:

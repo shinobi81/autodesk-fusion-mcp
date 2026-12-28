@@ -97,8 +97,9 @@ a snapshot of a design holding at least one body reports numbers instead of `nul
 (#185). `render_view`'s named views read that box when the root holds a body and aim
 at the model centroid rather than the origin fallback. The fixture body's box and mass
 are the numbers a test reads; tests that need an unreadable measure subclass `FakeRoot`
-to raise. The fake does not apply occurrence placement transforms to the box because
-`FakeOccurrence.bRepBodies` returns the component's unplaced bodies, a fake-only limit.
+to raise. The fake does not apply occurrence placement transforms to the box: it unions
+each body's fixture box and never consults `occurrence.transform`, because the fake does
+not model placed body geometry.
 
 **A body name is not an identity, so the resolver gets its own fixtures.**
 `tests/test_addon_body_resolution.py` builds the state Fusion actually produces - several
