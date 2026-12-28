@@ -321,11 +321,11 @@ class FakeSketchPoint:
 class FakeSketchPoints:
     """``sketch.sketchPoints``: ``count``, a 0-based ``item``, and ``add``.
 
-    ``midpoint`` resolves its first entity through this collection rather than
-    through the curves, so it has to be indexable for the constraint handler to
-    run at all - hence the sketch's own origin point, which Fusion gives every
-    sketch and which ``add`` appends after.  ``add`` is where ``create_hole``
-    parks its centre.
+    ``midpoint`` and ``coincident`` resolve their first entity through this
+    collection rather than through the curves, so it has to be indexable for the
+    constraint handler to run at all - hence the sketch's own origin point, which
+    Fusion gives every sketch and which ``add`` appends after.  ``add`` is where
+    ``create_hole`` parks its centre.
     """
 
     def __init__(self, points: list | None = None):
@@ -392,9 +392,10 @@ class FakeGeometricConstraints:
         """``addCoincident(point: SketchPoint, entity: SketchEntity)``.
 
         Fusion's binding takes a ``SketchPoint`` first and a ``SketchPoint`` or
-        sketch curve second.  A curve in the first slot reaches the caller as a
-        raw SWIG TypeError (measured on 2707.1.38, #291), so this fake declares
-        the real arity and types instead of accepting ``*args``.
+        sketch curve second.  A curve in the first slot reaches Fusion as a SWIG
+        TypeError, which the add-in reports as UNKNOWN with that message (measured
+        on 2707.1.38, #291), so this fake declares the real arity and types
+        instead of accepting ``*args``.
         """
         if not isinstance(point, FakeSketchPoint):
             raise TypeError(

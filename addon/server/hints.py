@@ -580,8 +580,8 @@ _RULES: list[tuple[str, str, list[str]]] = [
         [
             "Point indices are 0-based: a sketch with N points offers 0 to N-1.",
             "A negative index is refused, never wrapped: -1 is not the last point.",
-            "midpoint and coincident take a POINT for entity_one and a CURVE for "
-            "entity_two.",
+            "midpoint and coincident take a POINT for entity_one.",
+            "entity_two is a CURVE index for both.",
         ],
     ),
     (
