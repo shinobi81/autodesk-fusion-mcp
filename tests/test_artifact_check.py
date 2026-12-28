@@ -837,7 +837,7 @@ def test_a_finding_naming_an_awkward_file_stays_one_line(
     ]
 
 
-def test_the_repository_tracks_twenty_three_add_on_files():
+def test_the_repository_tracks_every_add_on_file():
     tracked = CHECK.tracked_add_on(REPO_ROOT)
 
     assert set(tracked) == {
@@ -859,9 +859,13 @@ def test_the_repository_tracks_twenty_three_add_on_files():
         "server/handler_surface.py",
         "server/hints.py",
         "server/hole_geometry.py",
+        "server/mcp_surface.py",
         "server/mutation_commands.py",
         "server/parameter_units.py",
+        "server/reporting.py",
         "server/rules.py",
+        "server/schema_gate.py",
         "server/socket_server.py",
         "server/token.py",
+        "server/tools.py",
     }

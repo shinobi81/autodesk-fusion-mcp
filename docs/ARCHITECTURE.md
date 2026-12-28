@@ -42,32 +42,39 @@ explains most of the system's design:
 
 | Path | Role |
 | --- | --- |
-| `src/autodesk_fusion_mcp/server.py` | MCP surface: stdio transport, tools, resources, prompts, result formatting |
+| `src/autodesk_fusion_mcp/server.py` | stdio transport: wires the canonical surface to the MCP SDK and the TCP connection |
 | `src/autodesk_fusion_mcp/connection.py` | TCP client, newline-delimited JSON, per-command timeouts |
-| `src/autodesk_fusion_mcp/tools.py` | tool schemas — the contract agents read |
+| `src/autodesk_fusion_mcp/tools.py` | package name for the add-in's canonical registry, plus its `mcp.types.Tool` conversion |
+| `src/autodesk_fusion_mcp/reporting.py` | package name for the add-in's canonical `report_issue` module |
+| `src/autodesk_fusion_mcp/_schema_gate.py` | package name for the add-in's stdlib JSON-Schema gate |
+| `src/autodesk_fusion_mcp/_mcp_surface.py` | package name for the add-in's result formatting, resources and prompts |
 | `src/autodesk_fusion_mcp/hints.py` | error-kind table, imported from the add-in's file by `_canonical.py` |
 | `src/autodesk_fusion_mcp/_mutation_commands.py` | mutation set, the no-op exemptions and their judgement (imported the same way) |
 | `src/autodesk_fusion_mcp/_rules.py` | validation the add-in and mock mode share: refusals, and the sketch-plane `z` note (imported the same way) |
 | `src/autodesk_fusion_mcp/_token.py` | the socket token: filename, environment variables, comparison and refusals (imported the same way) |
 | `src/autodesk_fusion_mcp/mock.py` | `--mode mock` responses, so the envelope is testable without Fusion |
-| `src/autodesk_fusion_mcp/_canonical.py` | finds the add-in's `server/` directory and imports the four tables above through a private namespace package |
+| `src/autodesk_fusion_mcp/_canonical.py` | finds the add-in's `server/` directory and imports the canonical modules above through a private namespace package |
 | `addon/server/socket_server.py` | listener, per-client threads, framing, malformed-input handling, the token handshake |
 | `addon/server/token.py` | the socket token: filename, env names, constant-time comparison and both refusals (imported the same way) |
 | `addon/server/event_bridge.py` | CustomEvent bridge and the work queue |
 | `addon/server/command_handler.py` | the composed `CommandHandler`: `HandlerBase` plus one class per domain, declaring no command itself |
 | `addon/server/handler_base.py` | dispatch (`__init__`, `execute_command`), the attribute tables, and every helper two domains call |
 | `addon/server/handler_*.py` | one module per domain — the list is `COMMAND_MODULES` in `event_bridge.py` — holding its commands and the helpers only they call |
-| `addon/server/{hints,rules,mutation_commands}.py` | the canonical error table, validation rules and mutation set; each `src/` module above imports its file by path |
+| `addon/server/{hints,rules,mutation_commands,token}.py` | the canonical error table, validation rules, mutation set and socket token |
+| `addon/server/tools.py` | the canonical 106-tool registry, as plain MCP wire dicts |
+| `addon/server/schema_gate.py` | canonical stdlib schema validator and `INVALID_INPUT` refusal |
+| `addon/server/mcp_surface.py` | canonical MCP result formatting, resource/template definitions and prompts |
+| `addon/server/reporting.py` | canonical `report_issue`: journal, scrubber, draft and best-effort filing |
 
 `addon/` and `src/` are separate installables: the add-in is copied into Fusion's AddIns
 directory and cannot import from the package, so `src/autodesk_fusion_mcp/_canonical.py`
-finds
-the add-in's `server/` directory and imports the four tables through it — beside the
-package inside a wheel, beside `src/` in a checkout. They are one object, not a copy,
-and `tests/test_shared_tables.py` fails if the two ever become two objects.
-`token.py` is the fourth file imported that way: the client and the add-in must agree on
-the filename, the two environment variables and the comparison, and only one copy can
-guarantee that.
+finds the add-in's `server/` directory and imports the canonical modules through it —
+beside the package inside a wheel, beside `src/` in a checkout. They are one object,
+not a copy, and `tests/test_shared_tables.py` fails if the two ever become two objects.
+`token.py`, `tools.py`, `schema_gate.py`, `mcp_surface.py` and `reporting.py` are
+imported that way for the same reason: both transports must agree on the tool
+contract, the refusal wording, the payload shape and the report journal, and only one
+copy can guarantee that.
 
 ## The error envelope
 

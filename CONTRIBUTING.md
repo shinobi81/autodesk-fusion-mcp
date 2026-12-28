@@ -71,7 +71,7 @@ Guidelines that actually get followed here:
   to do), not on mock internals.
 - **Keep the mock in step.** Every tool has a handler in `src/autodesk_fusion_mcp/mock.py`;
   `tests/test_mock.py` fails if one is missing, and `tests/test_addon_sync.py` if the
-  command list and `tools.py` drift apart.
+  command list and `addon/server/tools.py` drift apart.
 - **Errors are data.** Return `{"ok": false, "error_kind": ..., "hints": [...]}`, don't
   raise through the bridge. New failure modes get a rule in `addon/server/hints.py` — the
   canonical table, since the add-in cannot import this package;

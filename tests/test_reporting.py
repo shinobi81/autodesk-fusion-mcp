@@ -638,17 +638,22 @@ class TestTemplateUrl:
         assert ids == set(reporting.TEMPLATE_FIELDS)
         assert set(reporting.PREFILLED_FIELDS) == ids - {"log"}
 
-    def test_the_package_version_is_read_not_typed(self):
-        assert reporting.package_version() != ""
+    def test_the_package_version_is_read_from_the_add_in_manifest(self):
+        import json
+        from pathlib import Path
 
-    def test_an_uninstalled_distribution_is_unknown_not_a_crash(self, monkeypatch):
-        """A source run still imports the module; the distribution may not be there."""
-        import importlib.metadata
+        manifest = Path("addon/AutodeskFusionMCP.manifest")
+        assert (
+            reporting.package_version()
+            == json.loads(manifest.read_text(encoding="utf-8"))["version"]
+        )
 
-        def _missing(name):
-            raise importlib.metadata.PackageNotFoundError(name)
+    def test_an_unreadable_manifest_is_unknown_not_a_crash(self, monkeypatch, tmp_path):
+        """A source run still imports the module; the manifest may be missing."""
+        from autodesk_fusion_mcp import _canonical
 
-        monkeypatch.setattr(importlib.metadata, "version", _missing)
+        canonical = _canonical.load("reporting")
+        monkeypatch.setattr(canonical, "MANIFEST_PATH", tmp_path / "missing.manifest")
 
         assert reporting.package_version() == "unknown"
 
