@@ -240,6 +240,7 @@ class ExportCommands(_Contract):
             "target": (orig.target.x, orig.target.y, orig.target.z),
             "up": (orig.upVector.x, orig.upVector.y, orig.upVector.z),
             "type": orig.cameraType,
+            "fit": orig.isFitView,
         }
 
         center, radius = self._scene_center_and_radius()
@@ -258,6 +259,7 @@ class ExportCommands(_Contract):
             cam.eye = adsk.core.Point3D.create(*orig_state["eye"])
             cam.target = adsk.core.Point3D.create(*orig_state["target"])
             cam.upVector = adsk.core.Vector3D.create(*orig_state["up"])
+            cam.isFitView = orig_state["fit"]
             vp.camera = cam
             vp.refresh()
 

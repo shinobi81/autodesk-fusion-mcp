@@ -868,7 +868,7 @@ parameter list
 | `export_stl` | ✅ wrote a 10x10x10 cm body to `block.stl` | 2706.1.17 | Export body as STL (supports bodies inside components) |
 | `export_step` | ✅ wrote `one.step` (8,941 bytes) for a single-body component | 2706.1.17 | Export as STEP. Fusion's factory takes a **Component**, not a body (`3 : invlid argument geometry`), so this writes the component that owns the named body and the reply says `scope: component`, names it and counts `bodies_in_component`; a component holding more than one body carries a `note`. Use `export_stl` for one body |
 | `export_f3d` | ✅ wrote the design to `design.f3d` | 2706.1.17 | Export design as Fusion archive |
-| `export_view_sheet` | ✅ wrote an HTML sheet and the `iso`+`front` PNGs | 2706.1.17 | Export multi-view PNG sheet (iso/front/top/right) for visual inspection, plus a shareable HTML sheet |
+| `export_view_sheet` | ✅ wrote an HTML sheet and the `iso`+`front` PNGs<br>✅ wrote a two-view sheet and left the caller's camera unchanged — `eye`, `target`, `up`, `cameraType` and `isFitView` `False` before and after (#293 — on 2707.1.38) | 2707.1.38 | Export multi-view PNG sheet (iso/front/top/right) for visual inspection, plus a shareable HTML sheet |
 | `export` | ✅ `format: stl` exported a body | 2706.1.17 | Unified dispatcher — routes to `export_stl`/`export_step`/`export_f3d` based on explicit `format` or file-extension inference |
 
 <details><summary>Record</summary>
@@ -900,6 +900,17 @@ body, never the body
 
 **`export_view_sheet`** — 2026-11-28, `2706.1.17`, #164: wrote an HTML sheet and the
 `iso`+`front` PNGs to the Desktop default: `html_path` returned
+
+**`export_view_sheet`** — 2026-12-28, `2707.1.38`, #293: on `issue-186-probe` with a
+10x5x5 box, a two-view sheet (`iso`, `front`) wrote `iso.png` (42,950 bytes),
+`front.png` (26,600 bytes), `view_sheet.html` (94,464 bytes) and `manifest.json`; the
+camera read through `execute_code` before and after was identical — eye [25.611,
+-25.611, 25.611], target [0, 0, 0], up [0, 0, 1], `cameraType` 0 and `isFitView` `False`
+— and `get_scene_info`'s eye, target and up_vector matched. A follow-up
+`render_view(view="iso", width=320, height=240)` answered `bytes: 9369` and left the
+same camera state. `isFitView` assigned `True` reads back `False` in a fresh call on
+this build, so the probe shows no regression rather than the restore at work; the
+snapshot/restore shape is pinned by the unit test
 
 **`export`** — 2026-11-28, `2706.1.17`, #165: `format: stl` exported a body (`exported:
 true`, body and path echoed) and `format: step` wrote the component that owns it
