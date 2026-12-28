@@ -43,7 +43,7 @@ A client still using the deprecated 0.22.x stdio sidecar can point at
 The wrapper starts a TCP relay for `localhost:9876` and execs
 `uvx autodesk-fusion-mcp --mode socket`; it warns on stderr because the TCP socket,
 `--mode socket` and the wrapper are removed in 0.24.0. Migrate to the HTTP URL above
-before then ([../docs/DEPRECATIONS.md](../docs/DEPRECATIONS.md)).  Remove old TCP
+before then ([../docs/DEPRECATIONS.md](../docs/DEPRECATIONS.md)). Remove old TCP
 portproxy/firewall rules with `.\devcontainer\fusion-mcp-bridge.ps1 -Port 9876 -Remove`
 (the default `-Remove` now targets 9877).
 
@@ -149,8 +149,8 @@ and required on loopback when the token exists), the client must also send
 
 ### 5. Test
 
-Ask your MCP client to call the `ping` tool. If it answers `pong` true (`**ping** OK`
-with `pong: True` in the text result), you're connected end-to-end.
+Ask your MCP client to call the `ping` tool. If the text result starts `**ping** OK`
+and carries `status: pong`, you're connected end-to-end.
 
 ## Prerequisites
 

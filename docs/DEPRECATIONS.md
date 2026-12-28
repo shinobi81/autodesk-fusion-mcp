@@ -3,9 +3,8 @@
 This page records the one-minor compatibility window agreed in
 [#255](https://github.com/shinobi81/autodesk-fusion-mcp/issues/255) and the
 [streamable HTTP design](https://github.com/shinobi81/autodesk-fusion-mcp/pull/304):
-0.23.0 introduces
-the embedded Streamable HTTP endpoint as the default transport and **0.24.0** removes
-the legacy TCP socket and the socket-backed stdio sidecar.
+0.23.0 introduces the embedded Streamable HTTP endpoint as the default transport and
+**0.24.0** removes the legacy TCP socket and the socket-backed stdio sidecar.
 
 ## 0.23.0: embedded Streamable HTTP default, TCP deprecated
 
@@ -82,7 +81,7 @@ and only accepts this endpoint's loopback/configured origins.
 | `devcontainer/fusion-mcp-bridge.ps1` | Defaults to the HTTP port `9877` | Stays |
 | `devcontainer/fusion-mcp-wrapper.sh` | Legacy TCP relay/wrapper for 0.23.x clients; warns on stderr | Removed; point the client at `http://host.docker.internal:9877/mcp` |
 | `addon/server/socket_server.py`, `socket_server` reload note | Still listening for 0.23.x compatibility | Removed with TCP in 0.24.0 |
-| `fuzz/fuzz_socket_framing.py`, `tests/test_fuzz_targets.py` | Fuzz the 0.23.x socket framing and token gate | Removed with the socket in 0.24.0 |
+| `fuzz/fuzz_socket_framing.py` (and its cases in `tests/test_fuzz_targets.py`) | Fuzz the 0.23.x socket framing and token gate | Removed with the socket in 0.24.0; the other three targets' tests stay |
 | `docs/TESTING.md` | Describes HTTP scripts and the deprecated socket | Socket-wording removed with the socket |
 | `--mode socket` | Works with stderr `DeprecationWarning` | Removed |
 | `--mode mock` | Opt-in stdio development fixture | Stays opt-in |

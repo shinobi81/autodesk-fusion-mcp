@@ -29,7 +29,7 @@ log = logging.getLogger("autodesk_fusion_mcp.http_client")
 
 
 class HttpProtocolError(FusionError):
-    """An HTTP or JSON-RPC failure before the request reached a tool handler."""
+    """An HTTP or JSON-RPC failure rather than a tool result the add-in rendered."""
 
 
 DEFAULT_HTTP_HOST = "127.0.0.1"

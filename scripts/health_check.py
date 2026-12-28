@@ -16,8 +16,9 @@ version, the open document and how many commands are waiting behind the poll.
 Exit codes are the contract, because a supervisor scripts against them:
 
     0  the main thread answered
-    1  it did not answer inside the bound (wedged, or a modal dialog is up front), or it
-       answered with a failure (`error_kind` says which)
+    1  it did not answer inside the bound (wedged, or a modal dialog is up front), or
+       it answered with a failure, or the HTTP endpoint refused/faulted before a tool
+       result (`error_kind` says which)
     2  there is no add-in to ask (nothing listening on the port) - `argparse` also
        exits 2 on a usage error, so read the message, not only the code
     3  the add-in is running but has no `health` command: reload or restart it

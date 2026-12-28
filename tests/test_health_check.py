@@ -250,7 +250,7 @@ def test_a_failed_command_is_reported_as_an_answer_not_a_wedge(
 
 
 def test_an_http_protocol_error_is_not_a_main_thread_answer(connection_factory, capsys):
-    """HTTP 4xx/5xx never reached Fusion's main thread, so it is not an answer."""
+    """An HTTP protocol fault is not a main-thread answer."""
     connection_factory(
         raises=HttpProtocolError("Fusion HTTP endpoint returned HTTP 503", "UNKNOWN")
     )

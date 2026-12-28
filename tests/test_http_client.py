@@ -160,7 +160,7 @@ def test_parse_error_reads_header_message_hints_and_traceback():
 
 
 def test_first_text_requires_a_text_block():
-    with pytest.raises(FusionError) as raised:
+    with pytest.raises(HttpProtocolError) as raised:
         _first_text({"content": [{"type": "image", "data": "x"}]})
     assert raised.value.error_kind == "INTERNAL_ERROR"
 
@@ -268,7 +268,7 @@ def test_bearer_token_is_sent_when_configured(endpoint, clean_token, monkeypatch
     token = "a" * 64
     server.token = token
     conn = HttpConnection(host="127.0.0.1", port=server.port)
-    with pytest.raises(FusionError) as refused:
+    with pytest.raises(HttpProtocolError) as refused:
         conn.connect()
     assert refused.value.error_kind == "UNAUTHORIZED"
     assert refused.value.hints
@@ -291,16 +291,16 @@ def test_http_refusals_and_malformed_replies_are_errors(endpoint, clean_token):
         good_path._request("no/such/method", {}, timeout=5.0)
     assert "Method not found" in str(unknown_method.value)
 
-    with pytest.raises(FusionError) as non_json:
+    with pytest.raises(HttpProtocolError) as non_json:
         good_path._parse_response(200, b"not json")
     assert "non-JSON" in str(non_json.value)
-    with pytest.raises(FusionError) as no_result:
+    with pytest.raises(HttpProtocolError) as no_result:
         good_path._parse_response(200, b'{"jsonrpc":"2.0","id":1}')
     assert "without a result" in str(no_result.value)
-    with pytest.raises(FusionError) as server_error:
+    with pytest.raises(HttpProtocolError) as server_error:
         good_path._parse_response(500, b'{"error":{"code":-32603,"message":"boom"}}')
     assert "boom" in str(server_error.value)
-    with pytest.raises(FusionError) as plain_error:
+    with pytest.raises(HttpProtocolError) as plain_error:
         good_path._parse_response(503, b"")
     assert "HTTP 503" in str(plain_error.value)
 
