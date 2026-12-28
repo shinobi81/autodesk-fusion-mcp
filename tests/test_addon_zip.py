@@ -168,7 +168,10 @@ def test_the_builder_refuses_two_tracked_manifests(tmp_path, capsys):
 def test_the_builder_refuses_a_manifest_without_its_entry_point(tmp_path, capsys):
     root = _git_tree(
         tmp_path,
-        {"Addon.manifest": '{"version": "0.22.0"}\n'},
+        {
+            "Addon.manifest": '{"version": "0.22.0"}\n',
+            "Other.py": "x = 1\n",
+        },
         manifests=(),
     )
 
@@ -278,6 +281,48 @@ def test_the_builder_refuses_an_unwritable_output(tmp_path, capsys):
 
     assert refused.value.code == 2
     stderr = capsys.readouterr().err
+    assert len(stderr.strip().splitlines()) == 1, stderr
+
+
+def test_the_builder_refuses_when_the_checker_cannot_be_located(monkeypatch, capsys):
+    monkeypatch.setattr(
+        BUILD.importlib.util, "spec_from_file_location", lambda *_a, **_k: None
+    )
+
+    with pytest.raises(SystemExit) as refused:
+        BUILD._load_checker()
+
+    assert refused.value.code == 2
+    stderr = capsys.readouterr().err
+    assert "cannot load" in stderr
+    assert len(stderr.strip().splitlines()) == 1, stderr
+
+
+def test_the_builder_refuses_when_the_checker_fails_to_import(monkeypatch, capsys):
+    class FailingLoader:
+        def create_module(self, spec):
+            return None
+
+        def exec_module(self, module):
+            raise RuntimeError("boom")
+
+    real = BUILD.importlib.util.spec_from_file_location
+
+    def failing_spec(*args, **kwargs):
+        spec = real(*args, **kwargs)
+        assert spec is not None
+        spec.loader = FailingLoader()
+        return spec
+
+    monkeypatch.setattr(BUILD.importlib.util, "spec_from_file_location", failing_spec)
+
+    with pytest.raises(SystemExit) as refused:
+        BUILD._load_checker()
+
+    assert refused.value.code == 2
+    stderr = capsys.readouterr().err
+    assert "cannot load" in stderr
+    assert "boom" in stderr
     assert len(stderr.strip().splitlines()) == 1, stderr
 
 

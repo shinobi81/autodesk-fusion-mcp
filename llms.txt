@@ -17,7 +17,7 @@
 - [CONTRIBUTING.md](https://github.com/shinobi81/autodesk-fusion-mcp/blob/main/CONTRIBUTING.md):
   dev setup, the PR rules (`main` needs a reviewed PR), and the release process.
 
-- [ARCHITECTURE.md](https://github.com/shinobi81/autodesk-fusion-mcp/blob/main/ARCHITECTURE.md):
+- [docs/ARCHITECTURE.md](https://github.com/shinobi81/autodesk-fusion-mcp/blob/main/docs/ARCHITECTURE.md):
   the main-thread bridge, the error envelope, and the sketch/undo semantics that
   surprise people.
 - [SUPPORT.md](https://github.com/shinobi81/autodesk-fusion-mcp/blob/main/SUPPORT.md):

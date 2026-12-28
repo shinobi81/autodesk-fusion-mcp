@@ -31,7 +31,6 @@ import sys
 import tarfile
 import warnings
 import zipfile
-import zlib
 from collections.abc import Iterable
 from pathlib import Path, PurePosixPath
 from typing import NoReturn
@@ -181,15 +180,9 @@ def read_artifact(path: Path) -> dict[str, bytes]:
             return _read_sdist(path)
         if path.name.endswith(_ZIP_SUFFIX):
             return _read_addon_zip(path)
-    except (
-        OSError,
-        zipfile.BadZipFile,
-        tarfile.ReadError,
-        zlib.error,
-        EOFError,
-        RuntimeError,
-        NotImplementedError,
-    ) as error:
+    except Exception as error:
+        # Any failure reading an artifact - a bad archive, encrypted or unsupported
+        # compression, a malformed filename - is cannot-check, not a traceback.
         # `tarfile` names every compression it tried, one per line, so collapse it.
         _refuse(f"{path}: cannot be read as an artifact: {_one_line(str(error))}")
     _refuse(
@@ -223,7 +216,7 @@ def _read_addon_zip(path: Path) -> dict[str, bytes]:
     add-in, so each is a refusal here rather than a file silently ignored.
     """
     with warnings.catch_warnings():
-        # A duplicate name warns on stderr; a refusal must stay one line.
+        # zipfile emits UserWarnings while reading some archives; a refusal is one line.
         warnings.simplefilter("ignore", UserWarning)
         with zipfile.ZipFile(path) as archive:
             entries = archive.infolist()

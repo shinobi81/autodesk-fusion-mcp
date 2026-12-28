@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import io
+import struct
 import subprocess
 import sys
 import tarfile
@@ -239,10 +240,8 @@ def test_a_zip_with_two_manifests_is_refused(tmp_path: Path, capsys):
 
 
 def test_a_zip_without_its_entry_point_is_refused(tmp_path: Path, capsys):
-    path = _addon_zip(
-        tmp_path / "addon.zip",
-        {k: v for k, v in TRACKED.items() if k != "AutodeskFusionMCP.py"},
-    )
+    entries = {k: v for k, v in TRACKED.items() if k != "AutodeskFusionMCP.py"}
+    path = _addon_zip(tmp_path / "addon.zip", {**entries, "Other.py": b""})
 
     with pytest.raises(SystemExit) as refused:
         CHECK.read_artifact(path)
@@ -251,6 +250,25 @@ def test_a_zip_without_its_entry_point_is_refused(tmp_path: Path, capsys):
     stderr = capsys.readouterr().err
     assert "AutodeskFusionMCP.py" in stderr
     assert len(stderr.strip().splitlines()) == 1, stderr
+
+
+def test_a_zip_with_directory_entries_reads_its_files(tmp_path: Path):
+    path = _addon_zip(tmp_path / "addon.zip", TRACKED)
+    with zipfile.ZipFile(path, "a") as archive:
+        archive.writestr("AutodeskFusionMCP/", b"")
+        archive.writestr("AutodeskFusionMCP/server/", b"")
+
+    assert CHECK.read_artifact(path) == TRACKED
+
+
+def test_root_manifests_ignores_hidden_and_nested_manifests():
+    names = [
+        ".Hidden.manifest",
+        "Nested/Addon.manifest",
+        "AutodeskFusionMCP.manifest",
+    ]
+
+    assert CHECK.root_manifests(names) == ["AutodeskFusionMCP.manifest"]
 
 
 def test_a_zip_with_a_traversal_entry_is_refused(tmp_path: Path, capsys):
@@ -315,6 +333,38 @@ def test_a_zip_with_a_backslash_entry_is_refused(tmp_path: Path, capsys):
     assert len(stderr.strip().splitlines()) == 1, stderr
 
 
+def test_a_zip_with_a_control_character_entry_is_refused(tmp_path: Path, capsys):
+    path = _addon_zip(tmp_path / "addon.zip", TRACKED)
+    with zipfile.ZipFile(path, "a") as archive:
+        archive.writestr("AutodeskFusionMCP/a\x01b.py", b"")
+
+    with pytest.raises(SystemExit) as refused:
+        CHECK.read_artifact(path)
+
+    assert refused.value.code == 2
+    stderr = capsys.readouterr().err
+    assert "unsafe entry" in stderr
+    assert len(stderr.strip().splitlines()) == 1, stderr
+
+
+@pytest.mark.parametrize(
+    "entry",
+    ["AutodeskFusionMCP/./evil.py", "AutodeskFusionMCP//evil.py"],
+)
+def test_a_zip_with_an_unsafe_entry_is_refused(tmp_path: Path, capsys, entry):
+    path = _addon_zip(tmp_path / "addon.zip", TRACKED)
+    with zipfile.ZipFile(path, "a") as archive:
+        archive.writestr(entry, b"")
+
+    with pytest.raises(SystemExit) as refused:
+        CHECK.read_artifact(path)
+
+    assert refused.value.code == 2
+    stderr = capsys.readouterr().err
+    assert "unsafe entry" in stderr
+    assert len(stderr.strip().splitlines()) == 1, stderr
+
+
 def test_a_zip_with_a_repeated_entry_is_refused(tmp_path: Path, capsys):
     path = _addon_zip(tmp_path / "addon.zip", TRACKED)
     with (
@@ -353,6 +403,8 @@ def test_a_duplicate_entry_refusal_is_one_line_on_the_cli(tmp_path: Path):
     )
 
     assert completed.returncode == 2
+    assert "repeats entry" in completed.stderr
+    assert "server/hints.py" in completed.stderr
     assert len(completed.stderr.strip().splitlines()) == 1, completed.stderr
 
 
@@ -397,6 +449,53 @@ def test_a_zip_with_unsupported_compression_is_refused_not_a_traceback(
 ):
     path = _addon_zip(tmp_path / "addon.zip", TRACKED)
     _replace_first_entry(path, local_offset=8, central_offset=10, value=99)
+
+    with pytest.raises(SystemExit) as refused:
+        CHECK.read_artifact(path)
+
+    assert refused.value.code == 2
+    stderr = capsys.readouterr().err
+    assert len(stderr.strip().splitlines()) == 1, stderr
+
+
+def test_a_zip_with_malformed_utf8_entry_name_is_refused_not_a_traceback(
+    tmp_path: Path, capsys
+):
+    path = tmp_path / "addon.zip"
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("AutodeskFusionMCP/x.py", b"")
+    old = b"AutodeskFusionMCP/x.py"
+    new = b"AutodeskFusionMCP/\xff.py"
+    assert len(old) == len(new)
+    data = bytearray(path.read_bytes().replace(old, new))
+    for signature, offset in ((b"PK\x03\x04", 6), (b"PK\x01\x02", 8)):
+        index = bytes(data).find(signature)
+        flags = int.from_bytes(data[index + offset : index + offset + 2], "little")
+        data[index + offset : index + offset + 2] = (flags | 0x800).to_bytes(
+            2, "little"
+        )
+    path.write_bytes(bytes(data))
+
+    with pytest.raises(SystemExit) as refused:
+        CHECK.read_artifact(path)
+
+    assert refused.value.code == 2
+    stderr = capsys.readouterr().err
+    assert len(stderr.strip().splitlines()) == 1, stderr
+
+
+def test_a_zip_with_corrupt_lzma_data_is_refused_not_a_traceback(tmp_path, capsys):
+    path = tmp_path / "addon.zip"
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_LZMA) as archive:
+        archive.writestr(
+            "AutodeskFusionMCP/AutodeskFusionMCP.manifest",
+            b'{"version": "0.22.0"}' * 20,
+        )
+    data = bytearray(path.read_bytes())
+    name_length, extra_length = struct.unpack_from("<HH", data, 26)
+    payload = 30 + name_length + extra_length
+    data[payload + 4] ^= 0xFF
+    path.write_bytes(bytes(data))
 
     with pytest.raises(SystemExit) as refused:
         CHECK.read_artifact(path)

@@ -1625,7 +1625,7 @@ def test_the_release_builds_checks_and_attaches_the_community_store_zip():
     assert 'zip="assets/AutodeskFusionMCP-${GITHUB_REF_NAME}.zip"' in workflow, (
         "the zip path must be built and attached under the tag's name"
     )
-    assert "scripts/build_addon_zip.py --tag" in workflow, (
+    assert 'scripts/build_addon_zip.py --tag "${GITHUB_REF_NAME}" "$zip"' in workflow, (
         "the zip build must refuse a tag that is not the manifest's version"
     )
     assert 'scripts/check_artifacts_ship_addon.py "$zip"' in workflow
