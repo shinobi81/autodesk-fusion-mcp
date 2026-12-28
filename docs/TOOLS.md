@@ -464,7 +464,7 @@ what a selection returns.
 **`move_body`** — 2026-11-26, `2706.1.17`, #158: moved a body and the root bbox
 followed, measured (#157). 2026-12-06, `2707.1.23`, #298:
 `move_body(body_name="Base", x=0.1)` answered `feature_name: Move1`, `body: Body1`,
-`translation: [0.1, 0, 0]`, and `deltas` bbox max x 2.101 (was 2.001) — the body
+`translation: [0.1, 0, 0]`, and `deltas` `bbox_after` max x 2.101 (was 2.001) — the body
 `Base` holds really moved
 
 **`rename_body`** — 2026-11-26, `2706.1.17`, #158: renamed a body, reporting `old_name`
@@ -834,7 +834,7 @@ the same STL imported twice: 20 nodes, every deviation 0.0
 
 **`set_color`** — 2026-11-26, `2706.1.17`, #158: answered `ok` with identical deltas and
 no no-op warning (#157). 2026-12-06, `2707.1.23`, #298:
-`set_color(body_name="Sopra", 255, 0, 0)` answered `body: Body1` and
+`set_color(body_name="Sopra", red=255, green=0, blue=0)` answered `body: Body1` and
 `appearance: MCP_255_0_0_255` — the resolved body, not the echoed argument
 
 </details>
@@ -903,7 +903,7 @@ second body it wrote both (14,479 bytes) and carried the note. Fusion's
 body, never the body. 2026-12-28, `2707.1.38`, #298:
 `export_step(body_name="Probe/Block", file_path="…/issue215-probe-block.step")`
 answered `exported: true`, `body: Block`, `scope: component`, `component: Probe`,
-`bodies_in_component: 1` (8,922 bytes, header `ISO-10303-21`); with a second body in
+`bodies_in_component: 1` (8,922 bytes, header `ISO-10303-21;`); with a second body in
 `Probe` it answered `bodies_in_component: 2` and the note `Step exports a component,
 not a body: 2 bodies from 'Probe' were written. Isolate the body in its own component
 to export one.` (14,433 bytes)
