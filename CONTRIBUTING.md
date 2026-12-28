@@ -186,6 +186,11 @@ and this rule replaces them.
 6. Annotated tag on the merge commit: `git tag -a vX.Y.Z -m "…"`, then
    `git push origin vX.Y.Z`.
 
+   The workflow refuses a tag that does not name the tree's version: before it builds,
+   `release.yml` compares the pushed tag with `pyproject.toml`'s `version` and exits
+   naming both, so a hand-cut tag failing there reads as the rule rather than as a
+   mystery.
+
    **The push publishes the release, to GitHub *and* to PyPI.** `release.yml` triggers
    on `v*`; its `Publish to PyPI` step uploads the wheel and sdist through Trusted
    Publishing (no token, no secret — the OIDC token from `id-token: write` proves the

@@ -25,6 +25,15 @@ jobs:
       # actions/checkout v7
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
+      # The release builds what is checked out, so the tag must name the tree's version.
+      # A mismatch fails before the build, rather than later at the zip's tag check.
+      - name: Check the tag names the tree's version
+        run: |
+          version=$(sed -n '/^\[project\]/,/^\[/s/^version = "\(.*\)"$/\1/p' pyproject.toml)
+          [ -n "$version" ] || { echo 'pyproject.toml has no version = "..." line under [project]'; exit 1; }
+          [ "v$version" = "$GITHUB_REF_NAME" ] || {
+            echo "tag $GITHUB_REF_NAME does not name the tree's version $version"; exit 1; }
+
       # astral-sh/setup-uv v10.4.2
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
 
