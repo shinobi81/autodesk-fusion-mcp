@@ -23,7 +23,7 @@ with failures returned as structured data instead of exceptions.
 
 ## Quick start
 
-### Option A: Community Store (Fusion users; no terminal, updates)
+### Option A: Community Store (installs and updates the add-in inside Fusion)
 
 1. Install [Community Store](https://4fusionlab.github.io/CommunityStore/) and open it
    from Fusion's Add-Ins panel.

@@ -15,9 +15,9 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 def _load_checker():
-    """Load `scripts/check_artifacts_ship_addon.py` by path, as `test_addon_sync.py`
-    loads the add-in: loaded by path so this test needs no `sys.path` insertion and no
-    lint suppression."""
+    """Load `scripts/check_artifacts_ship_addon.py` by path: `scripts/` is not a
+    package, so loading by path needs no `sys.path` insertion and no lint
+    suppression."""
     path = REPO_ROOT / "scripts" / "check_artifacts_ship_addon.py"
     spec = importlib.util.spec_from_file_location("check_artifacts_ship_addon", path)
     assert spec is not None and spec.loader is not None, f"cannot load {path}"
@@ -170,6 +170,59 @@ def _replace_first_entry(
     data[data.index(b"PK\x03\x04") + local_offset] = value
     data[data.index(b"PK\x01\x02") + central_offset] = value
     path.write_bytes(bytes(data))
+
+
+def _duplicate_wheel(path: Path, name: str, entries: dict[str, bytes]) -> Path:
+    with (
+        pytest.warns(UserWarning, match="Duplicate name"),
+        zipfile.ZipFile(path, "w") as archive,
+    ):
+        for data in entries.values():
+            archive.writestr(f"autodesk_fusion_mcp/addon/{name}", data)
+    return path
+
+
+def _duplicate_sdist(path: Path, name: str, entries: dict[str, bytes]) -> Path:
+    with tarfile.open(path, "w:gz") as archive:
+        for data in entries.values():
+            info = tarfile.TarInfo(f"pkg-0.7.3/addon/{name}")
+            info.size = len(data)
+            archive.addfile(info, io.BytesIO(data))
+    return path
+
+
+def test_a_wheel_with_a_repeated_entry_is_refused(tmp_path: Path, capsys):
+    path = _duplicate_wheel(
+        tmp_path / "addon.whl",
+        "server/hints.py",
+        {"first": b"X = 1\n", "second": b"X = 2\n"},
+    )
+
+    with pytest.raises(SystemExit) as refused:
+        CHECK.read_artifact(path)
+
+    assert refused.value.code == 2
+    stderr = capsys.readouterr().err
+    assert "repeats entry" in stderr
+    assert "server/hints.py" in stderr
+    assert len(stderr.strip().splitlines()) == 1, stderr
+
+
+def test_an_sdist_with_a_repeated_entry_is_refused(tmp_path: Path, capsys):
+    path = _duplicate_sdist(
+        tmp_path / "addon.tar.gz",
+        "server/hints.py",
+        {"first": b"X = 1\n", "second": b"X = 2\n"},
+    )
+
+    with pytest.raises(SystemExit) as refused:
+        CHECK.read_artifact(path)
+
+    assert refused.value.code == 2
+    stderr = capsys.readouterr().err
+    assert "repeats entry" in stderr
+    assert "server/hints.py" in stderr
+    assert len(stderr.strip().splitlines()) == 1, stderr
 
 
 def test_a_zip_folder_not_named_after_its_manifest_is_refused(tmp_path: Path, capsys):
@@ -349,7 +402,14 @@ def test_a_zip_with_a_control_character_entry_is_refused(tmp_path: Path, capsys)
 
 @pytest.mark.parametrize(
     "entry",
-    ["AutodeskFusionMCP/./evil.py", "AutodeskFusionMCP//evil.py"],
+    [
+        "AutodeskFusionMCP/./evil.py",
+        "AutodeskFusionMCP//evil.py",
+        "AutodeskFusionMCP/evil.py.",
+        "AutodeskFusionMCP/evil.py ",
+        "AutodeskFusionMCP/CON.txt",
+        "AutodeskFusionMCP/\x80evil.py",
+    ],
 )
 def test_a_zip_with_an_unsafe_entry_is_refused(tmp_path: Path, capsys, entry):
     path = _addon_zip(tmp_path / "addon.zip", TRACKED)
@@ -463,9 +523,10 @@ def test_a_zip_with_malformed_utf8_entry_name_is_refused_not_a_traceback(
 ):
     path = tmp_path / "addon.zip"
     with zipfile.ZipFile(path, "w") as archive:
-        archive.writestr("AutodeskFusionMCP/x.py", b"")
-    old = b"AutodeskFusionMCP/x.py"
-    new = b"AutodeskFusionMCP/\xff.py"
+        for name, content in TRACKED.items():
+            archive.writestr(f"AutodeskFusionMCP/{name}", content)
+    old = b"AutodeskFusionMCP/AutodeskFusionMCP.manifest"
+    new = b"AutodeskFusionMCP/\xffutodeskFusionMCP.manifest"
     assert len(old) == len(new)
     data = bytearray(path.read_bytes().replace(old, new))
     for signature, offset in ((b"PK\x03\x04", 6), (b"PK\x01\x02", 8)):
@@ -481,20 +542,20 @@ def test_a_zip_with_malformed_utf8_entry_name_is_refused_not_a_traceback(
 
     assert refused.value.code == 2
     stderr = capsys.readouterr().err
+    assert "cannot be read as an artifact" in stderr
     assert len(stderr.strip().splitlines()) == 1, stderr
 
 
 def test_a_zip_with_corrupt_lzma_data_is_refused_not_a_traceback(tmp_path, capsys):
     path = tmp_path / "addon.zip"
     with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_LZMA) as archive:
-        archive.writestr(
-            "AutodeskFusionMCP/AutodeskFusionMCP.manifest",
-            b'{"version": "0.22.0"}' * 20,
-        )
+        for name, content in TRACKED.items():
+            archive.writestr(f"AutodeskFusionMCP/{name}", content)
     data = bytearray(path.read_bytes())
     name_length, extra_length = struct.unpack_from("<HH", data, 26)
     payload = 30 + name_length + extra_length
-    data[payload + 4] ^= 0xFF
+    for offset in range(4, 8):
+        data[payload + offset] ^= 0xFF
     path.write_bytes(bytes(data))
 
     with pytest.raises(SystemExit) as refused:
@@ -502,6 +563,7 @@ def test_a_zip_with_corrupt_lzma_data_is_refused_not_a_traceback(tmp_path, capsy
 
     assert refused.value.code == 2
     stderr = capsys.readouterr().err
+    assert "cannot be read as an artifact" in stderr
     assert len(stderr.strip().splitlines()) == 1, stderr
 
 
@@ -665,6 +727,36 @@ def test_a_directory_holding_only_a_wheel_is_cannot_check(tmp_path: Path, capsys
     stderr = capsys.readouterr().err
     assert str(tmp_path) in stderr
     assert ".tar.gz" in stderr
+    assert len(stderr.strip().splitlines()) == 1, stderr
+
+
+def test_a_directory_named_like_an_artifact_is_not_counted(
+    tmp_path: Path, monkeypatch, capsys
+):
+    tracked = CHECK.tracked_add_on(REPO_ROOT)
+    _wheel(tmp_path / "clean.whl", tracked)
+    (tmp_path / "fake.tar.gz").mkdir()
+
+    with pytest.raises(SystemExit) as refused:
+        CHECK.main([str(tmp_path)])
+
+    assert refused.value.code == 2
+    stderr = capsys.readouterr().err
+    assert ".tar.gz" in stderr
+    assert len(stderr.strip().splitlines()) == 1, stderr
+
+
+def test_no_tracked_add_on_files_is_cannot_check(tmp_path: Path, monkeypatch, capsys):
+    tracked = CHECK.tracked_add_on(REPO_ROOT)
+    wheel = _wheel(tmp_path / "clean.whl", tracked)
+    monkeypatch.setattr(CHECK, "tracked_add_on", lambda _root: {})
+
+    with pytest.raises(SystemExit) as refused:
+        CHECK.main([str(wheel)])
+
+    assert refused.value.code == 2
+    stderr = capsys.readouterr().err
+    assert "tracks no files" in stderr
     assert len(stderr.strip().splitlines()) == 1, stderr
 
 

@@ -1,9 +1,11 @@
 """Build the add-in zip that Community Store installs from a GitHub Release.
 
-Community Store expects one add-in folder in the archive, named after the manifest stem,
-holding the manifest, its same-stem entry module and `server/`.  The wheel already
-carries the same tracked files for `--install-addon`; this is the second packaging of
-that set, so `git ls-files addon` is the source of truth and nothing untracked - a
+Community Store expects one add-in folder in the archive, named after the manifest stem
+(its extractor matches the two, and the publisher guide asks for the same spelling and
+case), holding the manifest, its same-stem entry module and `server/`.  The wheel
+already carries the same tracked files for `--install-addon`; this is the second
+packaging of that set, so `git ls-files addon` is the source of truth and nothing
+untracked - a
 `__pycache__`, a `.env`, an editor file, an untracked manifest - can reach a release.
 
 Entries are written in sorted order with a fixed timestamp and Unix file mode, so a
@@ -16,8 +18,10 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import sys
 import zipfile
+from contextlib import suppress
 from pathlib import Path, PurePosixPath
 from typing import NoReturn
 
@@ -92,18 +96,20 @@ def build(output: Path, root: Path = ROOT, *, tag: str | None = None) -> int:
             f"tag {_one_line(tag)} does not name the manifest version "
             f"{_one_line(version)}"
         )
+    temporary = output.with_name(f".{output.name}.tmp")
     try:
         output.parent.mkdir(parents=True, exist_ok=True)
-        with zipfile.ZipFile(output, "w") as archive:
+        with zipfile.ZipFile(temporary, "w") as archive:
             for relative in sorted(files):
                 entry = zipfile.ZipInfo(f"{name}/{relative}", _TIMESTAMP)
                 entry.create_system = _UNIX_FILE_SYSTEM
                 entry.compress_type = zipfile.ZIP_DEFLATED
                 entry.external_attr = _FILE_MODE
                 archive.writestr(entry, files[relative])
+        os.replace(temporary, output)
     except OSError as error:
-        if output.is_file():
-            output.unlink(missing_ok=True)
+        with suppress(OSError):
+            temporary.unlink(missing_ok=True)
         _refuse(f"{output}: cannot be written: {_one_line(str(error))}")
     print(f"{output}: {len(files)} add-on files packed under {name}/")
     return 0

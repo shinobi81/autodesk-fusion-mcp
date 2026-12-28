@@ -1617,8 +1617,8 @@ def test_the_release_builds_checks_and_attaches_the_community_store_zip():
     build = workflow.index("scripts/build_addon_zip.py")
     check = workflow.index("scripts/check_artifacts_ship_addon.py", build)
     publish = workflow.index("gh release create")
-    pypi = workflow.index("pypa/gh-action-pypi-publish")
-    attest = workflow.index("attest-build-provenance")
+    pypi = workflow.index("uses: pypa/gh-action-pypi-publish@")
+    attest = workflow.index("uses: actions/attest-build-provenance@")
     assert workflow.index(RELEASE_CHECK) < build
     assert workflow.index("uv build") < build < check < pypi
     assert check < attest < publish
@@ -1638,7 +1638,12 @@ def test_the_release_builds_checks_and_attaches_the_community_store_zip():
     )
     assert "dist/AutodeskFusionMCP" not in workflow
     assert "scripts/build_addon_zip.py" in contributing
-    assert "AutodeskFusionMCP-vX.Y.Z.zip" in contributing
+    normalized = " ".join(contributing.split())
+    assert (
+        "it is `gh release create` with the wheel, the sdist, `sbom.cdx.json`, "
+        "`provenance.sigstore.json` and the Community Store zip "
+        "`AutodeskFusionMCP-vX.Y.Z.zip` — the five assets a tag is meant to carry"
+    ) in normalized
     assert "Community Store" in contributing
 
 

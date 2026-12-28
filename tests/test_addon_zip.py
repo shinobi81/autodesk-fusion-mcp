@@ -257,6 +257,51 @@ def test_a_failed_build_removes_the_partial_zip(tmp_path, monkeypatch, capsys):
 
     assert refused.value.code == 2
     assert not output.exists()
+    assert not (tmp_path / ".out.zip.tmp").exists()
+    stderr = capsys.readouterr().err
+    assert len(stderr.strip().splitlines()) == 1, stderr
+
+
+def test_a_failed_build_preserves_an_existing_output(tmp_path, monkeypatch):
+    root = _git_tree(tmp_path)
+    output = tmp_path / "out.zip"
+    output.write_bytes(b"old")
+
+    def failing_writestr(*_args: object, **_kwargs: object):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(BUILD.zipfile.ZipFile, "writestr", failing_writestr)
+
+    with pytest.raises(SystemExit) as refused:
+        BUILD.build(output, root)
+
+    assert refused.value.code == 2
+    assert output.read_bytes() == b"old"
+
+
+def test_a_failed_build_survives_a_temp_file_it_cannot_remove(
+    tmp_path, monkeypatch, capsys
+):
+    root = _git_tree(tmp_path)
+    output = tmp_path / "out.zip"
+
+    def failing_writestr(*_args: object, **_kwargs: object):
+        raise OSError("disk full")
+
+    real_unlink = Path.unlink
+
+    def failing_unlink(self, missing_ok: bool = False):
+        if self.name == ".out.zip.tmp":
+            raise OSError("locked")
+        return real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(BUILD.zipfile.ZipFile, "writestr", failing_writestr)
+    monkeypatch.setattr(Path, "unlink", failing_unlink)
+
+    with pytest.raises(SystemExit) as refused:
+        BUILD.build(output, root)
+
+    assert refused.value.code == 2
     stderr = capsys.readouterr().err
     assert len(stderr.strip().splitlines()) == 1, stderr
 
