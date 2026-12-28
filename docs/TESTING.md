@@ -173,9 +173,10 @@ It asks the add-in which file it loaded and prints that path before it sends any
 and goes no further unless the path is this checkout's `command_handler.py`: a copy in
 an AddIns folder is a failure, not a note. Unless you passed `--check` it then sends
 `reload_handler`, which re-executes the modules in `RELOAD_ORDER` - the sibling modules
-a handler module imports at module scope, then the command modules `COMMAND_MODULES`
-lists, `command_handler` last - and prints that list, then the line naming the two
-modules it does not reload; `--check` re-executes nothing, so it prints neither. It
+a handler module imports at module scope, the canonical MCP surface modules (`tools`,
+`schema_gate`, `mcp_surface`, `reporting`), then the command modules `COMMAND_MODULES`
+lists, `command_handler` last - and prints that list, then the line naming the modules
+it does not reload; `--check` re-executes nothing, so it prints neither. It
 then compares the running class's **method names**, read up its `__mro__`, with the
 methods the command modules declare. `COMMAND_MODULES` is the one list of command
 modules, and `tests/test_reload_addin.py` fails if the add-in's copy of the reload order
@@ -185,10 +186,11 @@ is narrow, and the script's own output says so: editing a method *body* changes 
 and still prints ok, so reload whenever you have pulled, not only when the check
 complains.
 
-What it cannot cover: `event_bridge.py` and `socket_server.py` are not reloaded, and that
-line is printed only by a reload - restart the add-in for those. The socket token is the
-same kind of gap: the server captures it at construction, so a rotated token needs a
-restart too, and the script's line says so. The check also needs an
+What it cannot cover: `event_bridge.py`, `socket_server.py` and `http_server.py` (and the
+entry module `AutodeskFusionMCP.py`) are not reloaded, and that line is printed only by
+a reload - restart the add-in for those. The socket token is the same kind of gap: the
+server captures it at construction, so a rotated token needs a restart too, and the
+script's line says so. The check also needs an
 **open document**, a precondition rather than a printed line: it rides on `execute_code`,
 which resolves the active design, so with none open it fails and says so instead of
 reporting.

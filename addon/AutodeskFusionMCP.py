@@ -3,7 +3,9 @@ AutodeskFusionMCP Add-in (v2)
 
 Registers a CustomEvent so all Fusion API calls run on the main thread.
 A TCP socket server (daemon thread) accepts JSON commands and dispatches
-them through an EventBridge.
+them through an EventBridge.  A stdlib-only Streamable HTTP MCP endpoint
+serves MCP clients on 127.0.0.1:9877/mcp (FUSION_MCP_HTTP_HOST /
+FUSION_MCP_HTTP_PORT override; loopback only in phase 1).
 
 Host/port override via env vars FUSION_MCP_HOST and FUSION_MCP_PORT.
 Set FUSION_MCP_HOST=0.0.0.0 to expose the add-in on all interfaces for
@@ -22,12 +24,13 @@ _app = None
 _ui = None
 _bridge = None
 _server = None
+_http_server = None
 _handler = None
 _log = None
 
 
 def run(context) -> None:
-    global _app, _ui, _bridge, _server, _handler, _log
+    global _app, _ui, _bridge, _server, _http_server, _handler, _log
 
     try:
         # Late imports so the add-in folder is on sys.path.  ``fusion_api`` is the
@@ -38,6 +41,13 @@ def run(context) -> None:
         from .server import token as _token
         from .server.command_handler import CommandHandler
         from .server.event_bridge import EventBridge
+        from .server.http_server import (
+            DEFAULT_HTTP_HOST,
+            DEFAULT_HTTP_PORT,
+            HTTP_HOST_ENV,
+            HTTP_PORT_ENV,
+            StreamableHTTPServer,
+        )
         from .server.socket_server import AutodeskFusionMCPServer
 
         configure()
@@ -84,12 +94,49 @@ def run(context) -> None:
         )
         _server.start()
 
+        http_host = os.environ.get(HTTP_HOST_ENV, DEFAULT_HTTP_HOST)
+        try:
+            http_port = int(os.environ.get(HTTP_PORT_ENV, str(DEFAULT_HTTP_PORT)))
+        except ValueError:
+            _log.warning(
+                "Invalid %s %r - falling back to %s",
+                HTTP_PORT_ENV,
+                os.environ.get(HTTP_PORT_ENV),
+                DEFAULT_HTTP_PORT,
+            )
+            http_port = DEFAULT_HTTP_PORT
+        try:
+            _candidate = StreamableHTTPServer(_bridge, host=http_host, port=http_port)
+            if _candidate.start():
+                _http_server = _candidate
+            else:
+                _http_server = None
+                _log.warning(
+                    "Streamable HTTP MCP endpoint disabled; TCP socket continues on "
+                    "%s:%s",
+                    host,
+                    port,
+                )
+        except Exception:
+            _http_server = None
+            _log.error(
+                "Streamable HTTP MCP endpoint failed to start:\n%s",
+                traceback.format_exc(),
+            )
+
         _log.info(
             "AutodeskFusionMCP loaded - server on %s:%s  (log: %s)",
             host,
             port,
             LOG_PATH,
         )
+        if _http_server is not None:
+            display_host = f"[{http_host}]" if ":" in http_host else http_host
+            _log.info(
+                "Streamable HTTP MCP endpoint on http://%s:%s/mcp",
+                display_host,
+                _http_server.port,
+            )
         if socket_token is not None:
             _log.info("Socket token required on every connection")
         else:
@@ -103,9 +150,11 @@ def run(context) -> None:
 
 
 def stop(context) -> None:
-    global _app, _ui, _bridge, _server, _handler, _log
+    global _app, _ui, _bridge, _server, _http_server, _handler, _log
 
     try:
+        if _http_server:
+            _http_server.stop()
         if _server:
             _server.stop()
         if _bridge:
@@ -117,5 +166,6 @@ def stop(context) -> None:
         _log.info("AutodeskFusionMCP stopped")
 
     _server = None
+    _http_server = None
     _bridge = None
     _handler = None

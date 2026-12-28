@@ -180,9 +180,8 @@ RESOURCES: tuple[dict, ...] = (
         "uri": "autodesk-fusion-mcp://status",
         "name": "Connection Status",
         "description": (
-            "Check whether Fusion's socket is reachable (answered by the "
-            "add-in's socket thread). Use the health tool for the main "
-            "thread."
+            "Check whether the add-in is reachable (answered in-process; use "
+            "the health tool to prove Fusion's main thread ran)."
         ),
         "mimeType": "application/json",
     },

@@ -246,9 +246,16 @@ def test_the_server_local_tools_are_ones_the_add_in_must_not_carry():
 
     assert sorted(SERVER_LOCAL_TOOLS) == ["report_issue"]
     source = Path(server.__file__).read_text(encoding="utf-8")
+    http_server = (
+        Path(__file__).resolve().parent.parent / "addon" / "server" / "http_server.py"
+    ).read_text(encoding="utf-8")
     for name in SERVER_LOCAL_TOOLS:
         assert f'command_type == "{name}"' in source, (
             f"{name} is exempted from the add-in but _send does not intercept it"
+        )
+        assert f'name == "{name}"' in http_server, (
+            f"{name} is exempted from the add-in but the HTTP endpoint does not "
+            "intercept it"
         )
 
 

@@ -177,13 +177,14 @@ def test_the_bridge_and_socket_import_without_adsk(tmp_path):
 
 
 def test_the_canonical_mcp_modules_import_without_adsk(tmp_path):
-    """The moved tools, schema gate, surface and reporting import without adsk."""
+    """The canonical MCP surface and embedded HTTP endpoint import without adsk."""
     result = _import_in_subprocess(
         tmp_path,
         "addon.server.tools",
         "addon.server.schema_gate",
         "addon.server.mcp_surface",
         "addon.server.reporting",
+        "addon.server.http_server",
     )
 
     assert result.returncode == 0, result.stderr
