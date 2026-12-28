@@ -23,6 +23,21 @@ with failures returned as structured data instead of exceptions.
 
 ## Quick start
 
+### Option A: Community Store (installs and updates the add-in inside Fusion)
+
+1. Install [Community Store](https://4fusionlab.github.io/CommunityStore/) and open it
+   from Fusion's Add-Ins panel.
+2. Open **Sources** and add `shinobi81` — or the repository URL,
+   `https://github.com/shinobi81/autodesk-fusion-mcp`.
+3. Open **AutodeskFusionMCP** and choose **Install**, then **Run** (enable **Run on
+   Startup**). The release's `AutodeskFusionMCP-vX.Y.Z.zip` holds one top-level folder
+   named `AutodeskFusionMCP`; that is the folder Fusion loads, so let the Store install
+   it rather than renaming an unpacked archive. Community Store checks for updates at
+   Fusion startup and every 30 minutes and installs a new release's zip.
+4. Point your MCP client at this server as in Option B step 3.
+
+### Option B: uvx (a pinned tag)
+
 ```bash
 # 1. Copy the add-in into Fusion's AddIns folder — from the release, no clone
 uvx --from 'git+https://github.com/shinobi81/autodesk-fusion-mcp@v0.22.0' autodesk-fusion-mcp --install-addon
@@ -33,6 +48,10 @@ uvx --from 'git+https://github.com/shinobi81/autodesk-fusion-mcp@v0.22.0' autode
 # 3. Point your MCP client at this server (stdio)
 claude mcp add autodesk-fusion-mcp -- uvx --from 'git+https://github.com/shinobi81/autodesk-fusion-mcp@v0.22.0' autodesk-fusion-mcp --mode socket
 ```
+
+`uvx` installs the add-in from the wheel of the tag you pin and does not update by
+itself: re-run step 1 from a newer tag to upgrade. Option A updates from Community
+Store instead.
 
 Then call `health` — `{"ok": true, "app_version": "2706.1.17", …}` means the add-in is
 running, and it names the document and how many commands are queued. `ping` is the cheaper
@@ -88,17 +107,20 @@ thread finishes. That is why one operation per tool call is a rule, not a prefer
 
 ### The add-in
 
-Step 1 of the Quick start copies the add-in out of the release's wheel into Fusion's
-AddIns folder; pass `--addin-dir PATH` to install it somewhere else. Start it with
-**Shift+S → Add-Ins → AutodeskFusionMCP → Run**. Set it to run at startup so the port
-is there when your client connects.
+The add-in is a folder named `AutodeskFusionMCP` in Fusion's AddIns directory, and
+Option A's Community Store installs and updates it inside Fusion from each release's
+`AutodeskFusionMCP-vX.Y.Z.zip`. Option B step 1 copies the same files out of the
+release's wheel into that folder instead; pass `--addin-dir PATH` to install it
+somewhere else. Start it with: **Shift+S → Add-Ins → AutodeskFusionMCP → Run**. Set it
+to run at startup so the port is there when your client connects.
 
 **Run step 1 from the tag you point your client at.** The add-in and the server are a
 pair: `--install-addon` copies the add-in out of that same wheel, so two different tags
 leave two halves that nothing checks against each other, and the symptom of a mismatch is
-a refusal that reads like a bug. Each release publishes the wheel, the sdist, an
+a refusal that reads like a bug. Each release publishes the wheel, the sdist, the
+Community Store zip (`AutodeskFusionMCP-vX.Y.Z.zip`), an
 [SBOM](https://github.com/shinobi81/autodesk-fusion-mcp/releases) and a sigstore
-test-build-provenance attestation for exactly this reason.
+build-provenance attestation for exactly this reason.
 
 **Working on the add-in.** From a clone, `./scripts/install-addon.sh` symlinks `addon/`
 into Fusion's AddIns directory, so edits are picked up on the next add-in restart. A

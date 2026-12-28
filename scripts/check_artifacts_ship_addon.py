@@ -9,13 +9,16 @@ missing, extra and byte-different are each findings, and so is a tracked file th
 installer's whitelist skips - a file that ships and is never installed reads as
 shipped, which is the silent half of the same bug.
 
-Both artifacts are checked because both are published, and the sdist rebuilds the same
-mapping into a wheel.
+The wheel and the sdist are checked because both are published, and the sdist rebuilds
+the same mapping into a wheel.  A release also carries the Community Store zip, whose
+add-in files sit under one top-level folder named after the manifest stem; this reads
+the zip the same way and compares it with the same tracked set.
 
 A directory argument stands for one build output (the documented local command points
 at `dist`, because PowerShell and cmd do not expand `dist/*.whl`); it must hold both
-artifacts, since checking the half that is present would pass a release whose other
-half was never built.  A file argument is a maintainer naming one artifact to read.
+distributions, since checking the half that is present would pass a release whose other
+half was never built.  A file argument is a maintainer naming one artifact to read,
+which is how the zip outside `dist/` is checked.
 
 Stdlib only, and 3.12-compatible syntax: the release job runs it on the runner's own
 Python, which is not this package's floor.
@@ -23,10 +26,14 @@ Python, which is not this package's floor.
 
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 import tarfile
+import unicodedata
+import warnings
 import zipfile
+from collections.abc import Iterable
 from pathlib import Path, PurePosixPath
 from typing import NoReturn
 
@@ -49,17 +56,26 @@ PACKAGE_PREFIX = "autodesk_fusion_mcp/addon/"
 
 _WHEEL_SUFFIX = ".whl"
 _SDIST_SUFFIX = ".tar.gz"
+_ZIP_SUFFIX = ".zip"
 
 # What a build output carries.  A directory argument is expanded over these rather than
 # over "whatever it holds", so notes or an SBOM beside the artifacts are not read.
 _ARTIFACT_SUFFIXES: tuple[str, ...] = (_WHEEL_SUFFIX, _SDIST_SUFFIX)
 
+# Windows device names that cannot be used as a file or folder component, matched
+# against the component's stem the way Community Store's extractor does.
+_RESERVED = re.compile(
+    r"(?:con|prn|aux|nul|conin\$|conout\$|com[1-9¹²³]|lpt[1-9¹²³])",
+    re.IGNORECASE,
+)
+
 
 def shipped_findings(shipped: dict[str, bytes], tracked: dict[str, bytes]) -> list[str]:
-    """Every way *shipped* fails to be *tracked*, one message per file.
+    """Every way *shipped* fails to be *tracked*: missing, extra, different, skipped.
 
     Both mappings are keyed by the path relative to `addon/`, so nothing here has to
-    know which artifact shape it was read from.
+    know which artifact shape it was read from.  A tracked file the installer skips is
+    also a finding, whether or not its bytes match.
     """
     findings = [
         f"{path} is missing from the artifact"
@@ -82,6 +98,19 @@ def shipped_findings(shipped: dict[str, bytes], tracked: dict[str, bytes]) -> li
         if not installable(path)
     ]
     return findings
+
+
+def root_manifests(names: Iterable[str]) -> list[str]:
+    """The one-level, non-dot `*.manifest` names in *names*, sorted.
+
+    Shared with `build_addon_zip.py`, so the folder the builder names and the folder
+    the checker expects come from the same rule.
+    """
+    return sorted(
+        name
+        for name in names
+        if "/" not in name and name.endswith(".manifest") and not name.startswith(".")
+    )
 
 
 def installable(path: str) -> bool:
@@ -129,6 +158,7 @@ def expand_argument(path: Path) -> list[Path]:
         candidate
         for suffix in _ARTIFACT_SUFFIXES
         for candidate in path.glob(f"*{suffix}")
+        if candidate.is_file()
     )
     present = [
         suffix
@@ -151,18 +181,111 @@ def read_artifact(path: Path) -> dict[str, bytes]:
     """The artifact's add-in files, keyed by their path relative to `addon/`."""
     try:
         if path.name.endswith(_WHEEL_SUFFIX):
-            with zipfile.ZipFile(path) as wheel:
-                return {
-                    name.removeprefix(PACKAGE_PREFIX): wheel.read(name)
-                    for name in wheel.namelist()
-                    if name.startswith(PACKAGE_PREFIX) and not name.endswith("/")
-                }
+            return _read_wheel(path)
         if path.name.endswith(_SDIST_SUFFIX):
             return _read_sdist(path)
-    except (OSError, zipfile.BadZipFile, tarfile.ReadError) as error:
+        if path.name.endswith(_ZIP_SUFFIX):
+            return _read_addon_zip(path)
+    except Exception as error:
+        # Any failure reading an artifact - a bad archive, encrypted or unsupported
+        # compression, a malformed filename - is cannot-check, not a traceback.
         # `tarfile` names every compression it tried, one per line, so collapse it.
         _refuse(f"{path}: cannot be read as an artifact: {_one_line(str(error))}")
-    _refuse(f"{path}: neither a .whl nor a .tar.gz, so there is no add-in copy to read")
+    _refuse(
+        f"{path}: neither a .whl, a .tar.gz nor a .zip, so there is no add-in copy "
+        "to read"
+    )
+
+
+def _refuse_repeated(path: Path, names: list[str]) -> None:
+    """Refuse *names* if any occurs twice, so no entry hides behind another."""
+    if len(set(names)) == len(names):
+        return
+    repeated = sorted({name for name in names if names.count(name) > 1})[0]
+    _refuse(f"{path}: repeats entry {repeated}")
+
+
+def _read_wheel(path: Path) -> dict[str, bytes]:
+    """The add-in files under `autodesk_fusion_mcp/addon/` in a wheel."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        with zipfile.ZipFile(path) as wheel:
+            names = [
+                name
+                for name in wheel.namelist()
+                if name.startswith(PACKAGE_PREFIX) and not name.endswith("/")
+            ]
+            _refuse_repeated(path, names)
+            return {
+                name.removeprefix(PACKAGE_PREFIX): wheel.read(name) for name in names
+            }
+
+
+def _refuse_unsafe_entry(path: Path, name: str) -> None:
+    """Refuse *name* if it could escape the add-in folder or is not portable."""
+    raw = name.removesuffix("/")
+    parts = raw.split("/")
+    if (
+        not raw
+        or "\\" in raw
+        or any(
+            part in ("", ".", "..")
+            or part.rstrip(" .") != part
+            or _RESERVED.fullmatch(part.partition(".")[0].rstrip(" "))
+            for part in parts
+        )
+        or any(char in '<>:"|?*' or unicodedata.category(char) == "Cc" for char in raw)
+    ):
+        _refuse(f"{path}: unsafe entry {name!r}")
+
+
+def _read_addon_zip(path: Path) -> dict[str, bytes]:
+    """The add-in files under the single add-in folder in a Community Store zip.
+
+    Community Store's extractor checks that the single top-level folder matches the
+    manifest stem (`matching_addin_name`) and the publisher guide says to use the same
+    spelling and case for folder and file stems.  The manifest and its same-stem entry
+    module sit at that folder's root.  Entries outside that folder, a second top-level
+    folder, a folder whose name is not the manifest stem, or a missing entry point
+    would be refused by the Store or land outside the add-in, so each is a refusal
+    here rather than a file silently ignored.
+    """
+    with warnings.catch_warnings():
+        # zipfile emits UserWarnings while reading some archives; a refusal is one line.
+        warnings.simplefilter("ignore", UserWarning)
+        with zipfile.ZipFile(path) as archive:
+            entries = archive.infolist()
+            names = [info.orig_filename for info in entries]
+            for name in names:
+                _refuse_unsafe_entry(path, name)
+            _refuse_repeated(path, names)
+            root_entries = sorted(name for name in names if "/" not in name)
+            if root_entries:
+                _refuse(f"{path}: {root_entries[0]} is outside the add-in folder")
+            folders = sorted({name.split("/", 1)[0] for name in names})
+            if len(folders) != 1:
+                listed = ", ".join(folders) or "none"
+                _refuse(f"{path}: must hold one add-in folder; found {listed}")
+            (folder,) = folders
+            prefix = f"{folder}/"
+            relative = {
+                info.orig_filename.removeprefix(prefix): archive.read(info)
+                for info in entries
+                if not info.orig_filename.endswith("/")
+            }
+    manifests = root_manifests(relative)
+    if len(manifests) != 1:
+        listed = ", ".join(manifests) or "none"
+        _refuse(f"{path}: {folder}/ must hold one manifest; found {listed}")
+    stem = PurePosixPath(manifests[0]).stem
+    if stem != folder:
+        _refuse(
+            f"{path}: add-in folder {folder} does not name its manifest {manifests[0]}"
+        )
+    entry = f"{stem}.py"
+    if entry not in relative:
+        _refuse(f"{path}: {folder}/ holds no {entry} entry point")
+    return relative
 
 
 def _read_sdist(path: Path) -> dict[str, bytes]:
@@ -172,17 +295,21 @@ def _read_sdist(path: Path) -> dict[str, bytes]:
     the version, so the key starts after `addon/` rather than at a fixed offset.
     """
     marker = f"/{ADD_ON_DIR}/"
-    files: dict[str, bytes] = {}
     with tarfile.open(path) as archive:
-        for member in archive.getmembers():
-            if not member.isfile() or marker not in member.name:
-                continue
+        entries = [
+            (member.name.split(marker, 1)[1], member)
+            for member in archive.getmembers()
+            if member.isfile() and marker in member.name
+        ]
+        _refuse_repeated(path, [key for key, _ in entries])
+        files: dict[str, bytes] = {}
+        for key, member in entries:
             handle = archive.extractfile(member)
             # `isfile()` above already ruled this out; typeshed spells the return as
             # optional and the narrower check is cheaper than an assertion.
             if handle is None:
                 continue
-            files[member.name.split(marker, 1)[1]] = handle.read()
+            files[key] = handle.read()
     return files
 
 
@@ -222,7 +349,8 @@ def main(argv: list[str] | None = None) -> int:
     arguments = sys.argv[1:] if argv is None else argv
     if not arguments:
         print(
-            f"usage: {Path(__file__).name} <artifact.whl|artifact.tar.gz|dir> ...",
+            f"usage: {Path(__file__).name} "
+            "<artifact.whl|artifact.tar.gz|artifact.zip|dir> ...",
             file=sys.stderr,
         )
         return 2
@@ -232,6 +360,8 @@ def main(argv: list[str] | None = None) -> int:
         for artifact in expand_argument(Path(argument))
     ]
     tracked = tracked_add_on(ROOT)
+    if not tracked:
+        _refuse(f"{ROOT}: git tracks no files under {ADD_ON_DIR}/")
     findings: list[str] = []
     for artifact in artifacts:
         artifact_findings = shipped_findings(read_artifact(artifact), tracked)

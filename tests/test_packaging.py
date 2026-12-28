@@ -13,7 +13,9 @@ not the others, when a documented install snippet pins a release other than the 
 being cut or the quick start stops installing the add-in from it, when a document names
 a lint command CI does not run, when a page that states the type gate stops naming the
 command CI runs, when the release stops checking that both artifacts
-carry the add-in, when the build stops mapping the add-in into the package, maps an
+carry the add-in or stops building, checking or attesting the Community Store zip, when
+the README drops the Community Store channel, when the build stops mapping the add-in
+into the package, maps an
 add-on package the tree does not hold or leaves a package it does hold out of the wheel,
 or is told to include package data, when `SECURITY.md` answers the supported-versions
 question with a series nobody is on, when a workflow or a documented command syncs from
@@ -360,8 +362,8 @@ def _tracked_markdown(*, exclude: tuple[str, ...] = ()) -> list[str]:
         check=False,
     )
     assert listed.returncode == 0, (
-        "git ls-files failed, so every documented pin went unread; this guard is the "
-        f"suite's only git dependency ({listed.returncode}): {listed.stderr.strip()}"
+        "git ls-files failed, so every documented pin went unread "
+        f"({listed.returncode}): {listed.stderr.strip()}"
     )
     return [p for p in listed.stdout.split("\0") if p and p not in exclude]
 
@@ -1585,10 +1587,19 @@ literal pattern to the check and have it refused.
 """
 
 
+def _release_workflow() -> str:
+    """The release workflow without comment lines, so comments cannot satisfy guards."""
+    return "\n".join(
+        line
+        for line in RELEASE_WORKFLOW.read_text(encoding="utf-8").splitlines()
+        if not line.lstrip().startswith("#")
+    )
+
+
 def test_the_release_checks_that_both_artifacts_ship_the_add_in():
     """The wheel's add-in copy is the parcel; a release that ships without it looks
     identical from the outside, so the check runs before publish and is documented."""
-    workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
+    workflow = _release_workflow()
     contributing = (REPO_ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
 
     assert RELEASE_CHECK in workflow
@@ -1598,6 +1609,68 @@ def test_the_release_checks_that_both_artifacts_ship_the_add_in():
     )
     build = workflow.index("uv build")
     assert build < workflow.index(RELEASE_CHECK) < workflow.index("gh release create")
+
+
+ADD_ON_ZIP = "assets/AutodeskFusionMCP-${GITHUB_REF_NAME}.zip"
+"""The Community Store zip's path in the release job, named after the pushed tag."""
+
+
+def test_the_release_builds_checks_and_attaches_the_community_store_zip():
+    """Community Store installs from a release zip; without it there is no Store
+    install action, and a zip built from any set but the tracked add-in files would
+    ship a broken add-in.  The zip stays out of dist/, because pypi-publish uploads
+    every file there and refuses a non-distribution."""
+    workflow = _release_workflow()
+    contributing = (REPO_ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
+
+    build = workflow.index("scripts/build_addon_zip.py")
+    check = workflow.index("scripts/check_artifacts_ship_addon.py", build)
+    publish = workflow.index("gh release create")
+    pypi = workflow.index("uses: pypa/gh-action-pypi-publish@")
+    attest = workflow.index("uses: actions/attest-build-provenance@")
+    assert workflow.index(RELEASE_CHECK) < build
+    assert workflow.index("uv build") < build < check < pypi
+    assert check < attest < publish
+    assert 'zip="assets/AutodeskFusionMCP-${GITHUB_REF_NAME}.zip"' in workflow, (
+        "the zip path must be built and attached under the tag's name"
+    )
+    assert 'scripts/build_addon_zip.py --tag "${GITHUB_REF_NAME}" "$zip"' in workflow, (
+        "the zip build must refuse a tag that is not the manifest's version"
+    )
+    assert 'scripts/check_artifacts_ship_addon.py "$zip"' in workflow
+    assert f'"{ADD_ON_ZIP}"' in workflow[publish:], (
+        "the zip must be attached to the release itself"
+    )
+    assert (
+        'subject-path: "dist/*.whl, dist/*.tar.gz, assets/AutodeskFusionMCP-*.zip"'
+        in workflow
+    )
+    assert "dist/AutodeskFusionMCP" not in workflow
+    assert "scripts/build_addon_zip.py" in contributing
+    normalized = " ".join(contributing.split())
+    assert (
+        "it is `gh release create` with the wheel, the sdist, `sbom.cdx.json`, "
+        "`provenance.sigstore.json` and the Community Store zip "
+        "`AutodeskFusionMCP-vX.Y.Z.zip` — the five assets a tag is meant to carry"
+    ) in normalized
+
+
+def test_the_readme_puts_community_store_above_the_pinned_uvx_install():
+    """Community Store installs and updates the add-in without a shell; uvx installs a
+    pin.  A reader needs both, in that order, with the source to add."""
+    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    community = readme.index("### Option A: Community Store")
+    uvx = readme.index("### Option B: uvx")
+    quick_end = readme.index("## What it can do")
+
+    assert quick_end > uvx > community
+    quick = readme[community:quick_end]
+    assert "Open **Sources**" in quick
+    assert "`shinobi81`" in quick
+    assert "`https://github.com/shinobi81/autodesk-fusion-mcp`" in quick
+    assert "choose **Install**" in quick
+    assert "named `AutodeskFusionMCP`" in quick
+    assert "updates from Community Store" in " ".join(readme.split())
 
 
 SECURITY_POLICY = REPO_ROOT / "SECURITY.md"

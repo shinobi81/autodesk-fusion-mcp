@@ -7,8 +7,8 @@
 ## Start here
 
 - [README](https://github.com/shinobi81/autodesk-fusion-mcp/blob/main/README.md):
-  install from a tag, behaviour worth knowing (centimetres, 30 s bridge timeout, undo
-  semantics), and troubleshooting.
+  install from Community Store or a pinned tag, behaviour worth knowing (centimetres,
+  30 s bridge timeout, undo semantics), and troubleshooting.
 - [docs/TOOLS.md](https://github.com/shinobi81/autodesk-fusion-mcp/blob/main/docs/TOOLS.md):
   all 106 tools with descriptions, grouped by category.
 - [AGENTS.md](https://github.com/shinobi81/autodesk-fusion-mcp/blob/main/AGENTS.md):
@@ -17,7 +17,7 @@
 - [CONTRIBUTING.md](https://github.com/shinobi81/autodesk-fusion-mcp/blob/main/CONTRIBUTING.md):
   dev setup, the PR rules (`main` needs a reviewed PR), and the release process.
 
-- [ARCHITECTURE.md](https://github.com/shinobi81/autodesk-fusion-mcp/blob/main/ARCHITECTURE.md):
+- [docs/ARCHITECTURE.md](https://github.com/shinobi81/autodesk-fusion-mcp/blob/main/docs/ARCHITECTURE.md):
   the main-thread bridge, the error envelope, and the sketch/undo semantics that
   surprise people.
 - [SUPPORT.md](https://github.com/shinobi81/autodesk-fusion-mcp/blob/main/SUPPORT.md):
