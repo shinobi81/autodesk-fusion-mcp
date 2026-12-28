@@ -2,6 +2,7 @@
 
 import pytest
 
+from addon.server import rules
 from addon.server.cam_tool import build_tool_json
 from autodesk_fusion_mcp.mock import _DISPATCH, mock_command
 from autodesk_fusion_mcp.tools import TOOLS
@@ -260,6 +261,12 @@ class TestMockSketch:
     def test_draw_circle(self):
         result = mock_command("draw_circle", {"radius": 2.5})
         assert result["radius"] == 2.5
+        assert set(result) - _ENVELOPE_KEYS == {
+            "sketch",
+            "radius",
+            "center",
+            "model_center",
+        }
 
     def test_draw_line(self):
         result = mock_command(
@@ -271,8 +278,15 @@ class TestMockSketch:
                 "end_y": 5,
             },
         )
-        assert result["start"] == [0, 0]
-        assert result["end"] == [10, 5]
+        assert result["start"] == [0, 0, 0]
+        assert result["end"] == [10, 5, 0]
+        assert set(result) - _ENVELOPE_KEYS == {
+            "sketch",
+            "start",
+            "end",
+            "model_start",
+            "model_end",
+        }
 
 
 class TestMockFeatures:
@@ -443,8 +457,8 @@ class TestMockSceneControl:
         assert set(result) - _ENVELOPE_KEYS == {"deleted", "remaining", "errors"}
 
     def test_delete_all_sweeps_mocks_one_body(self):
-        """Mock's scene is one body; the synthetic "a body appeared" would invert the
-        one command whose real effect is emptying the design."""
+        """Mock's scene is one body and one sketch; the synthetic "a body appeared"
+        would invert the one command whose real effect is emptying the design."""
         result = mock_command("delete_all")
 
         assert result["deltas"]["body_count_delta"] == -1
@@ -538,6 +552,12 @@ class TestMockNewGeometry:
         result = mock_command("create_polygon", {"sides": 8, "radius": 2})
         assert result["sides"] == 8
         assert result["radius"] == 2
+        assert set(result) - _ENVELOPE_KEYS == {
+            "sketch",
+            "sides",
+            "radius",
+            "model_center",
+        }
 
     def test_draw_arc(self):
         result = mock_command(
@@ -551,6 +571,11 @@ class TestMockNewGeometry:
             },
         )
         assert result["sweep_angle"] == 90
+        assert set(result) - _ENVELOPE_KEYS == {
+            "sketch",
+            "sweep_angle",
+            "model_center",
+        }
 
     def test_create_hole(self):
         result = mock_command(
@@ -687,6 +712,13 @@ class TestMockParameters:
         result = mock_command("get_parameters")
         assert result["count"] == len(result["parameters"])
         assert len(result["parameters"]) > 0
+        assert result["parameters"][0] == {
+            "name": "width",
+            "value": 1.0,
+            "expression": "10.0 mm",
+            "unit": "mm",
+            "comment": "",
+        }
         assert set(result["parameters"][0]) == {
             "name",
             "value",
@@ -935,7 +967,13 @@ class TestMockSplines:
             },
         )
         assert result["spline_type"] == "fit_points"
-        assert result["point_count"] == 4
+        assert result["points_count"] == 4
+        assert set(result) - _ENVELOPE_KEYS == {
+            "sketch",
+            "spline_type",
+            "points_count",
+            "model_points",
+        }
 
     def test_draw_spline_control_points(self):
         pts = [[0, 0, 0], [1, 2, 0], [3, 1, 0]]
@@ -1919,8 +1957,9 @@ class TestMockDesignTypeSafety:
 
     def test_set_design_type_parametric(self):
         result = mock_command("set_design_type", {"design_type": "parametric"})
-        assert result["changed"] is True
+        assert result["changed"] is False
         assert result["design_type"] == "parametric"
+        assert result["message"] == "Already in parametric mode"
 
     def test_set_design_type_direct(self):
         result = mock_command("set_design_type", {"design_type": "direct"})
@@ -2262,6 +2301,11 @@ def parity_handler(bound_handler):
             return bound_handler(FakeDesign(features=0))
         if command in (
             "draw_rectangle",
+            "draw_circle",
+            "draw_line",
+            "draw_arc",
+            "draw_spline",
+            "create_polygon",
             "add_constraint",
             "add_dimension",
             "offset_curve",
@@ -2269,6 +2313,8 @@ def parity_handler(bound_handler):
             "extend_curve",
         ):
             return bound_handler(FakeDesign(sketches=[_parity_sketch()]))
+        if command == "set_design_type":
+            return bound_handler(FakeDesign(features=2))
         if command == "create_component":
             return bound_handler(FakeDesign(features=0))
         if command in ("add_joint", "create_as_built_joint"):
@@ -2430,6 +2476,40 @@ def parity_handler(bound_handler):
             "draw_rectangle",
             {"width": 2.0, "height": 1.0, "sketch_name": "Sketch1"},
         ),
+        ("draw_circle", {"radius": 1.0, "sketch_name": "Sketch1"}),
+        (
+            "draw_line",
+            {
+                "start_x": 0.0,
+                "start_y": 0.0,
+                "end_x": 1.0,
+                "end_y": 0.0,
+                "sketch_name": "Sketch1",
+            },
+        ),
+        (
+            "draw_arc",
+            {
+                "center_x": 0.0,
+                "center_y": 0.0,
+                "start_x": 1.0,
+                "start_y": 0.0,
+                "sweep_angle": 90.0,
+                "sketch_name": "Sketch1",
+            },
+        ),
+        (
+            "draw_spline",
+            {
+                "spline_type": "fit_points",
+                "points": [[0.0, 0.0], [1.0, 1.0]],
+                "sketch_name": "Sketch1",
+            },
+        ),
+        (
+            "create_polygon",
+            {"sides": 4, "radius": 1.0, "sketch_name": "Sketch1"},
+        ),
         (
             "add_constraint",
             {
@@ -2509,10 +2589,11 @@ def parity_handler(bound_handler):
         ),
         ("export_f3d", {"file_path": "out.f3d"}),
         ("delete_all", {}),
+        ("set_design_type", {"design_type": "parametric"}),
     ],
 )
 def test_mock_reply_keys_are_the_add_in_keys(parity_handler, command, params):
-    """Each feature, surface and primitive mock reply answers the add-in's keys.
+    """Every mock reply in this table answers the add-in's keys.
 
     The key set is read off the handler, not from a literal mock could share: the
     handler runs against a fake design and mock runs the same params, so a renamed
@@ -2523,6 +2604,31 @@ def test_mock_reply_keys_are_the_add_in_keys(parity_handler, command, params):
     mock_reply = mock_command(command, params)
 
     assert set(mock_reply) - _ENVELOPE_KEYS == set(add_in_reply)
+
+
+@pytest.mark.parametrize("joint_type", rules.JOINT_TYPES)
+def test_mock_add_joint_reports_the_handlers_motion_and_directions(
+    parity_handler, joint_type
+):
+    """Every motion type's class and direction keys match the add-in's reply."""
+    handler = parity_handler("add_joint")
+    params = {
+        "component_one": "A",
+        "component_two": "B",
+        "joint_type": joint_type,
+        "body_one": "ABody",
+        "face_one": 0,
+        "body_two": "BBody",
+        "face_two": 0,
+        "axis": "z",
+    }
+
+    add_in_reply = handler.add_joint(**params)
+    mock_reply = mock_command("add_joint", params)
+
+    assert mock_reply["motion"] == add_in_reply["motion"]
+    assert set(mock_reply["directions"]) == set(add_in_reply["directions"])
+    assert (mock_reply["axis_world"] is None) == (add_in_reply["axis_world"] is None)
 
 
 def test_mock_revolve_omits_the_snapped_branch_as_a_recorded_divergence(bound_handler):

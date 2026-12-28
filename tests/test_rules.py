@@ -323,6 +323,51 @@ def test_the_handler_and_the_mock_refuse_a_target_body_on_a_new_body(bare_handle
 def test_a_usable_operation_is_refused_by_neither_side():
     for operation in rules.OPERATION_NAMES:
         assert rules.operation_refusal(operation) is None
+        reply = mock.mock_command("extrude", {"height": 1.0, "operation": operation})
+        assert reply["ok"] is True
+
+
+def test_a_non_string_operation_is_a_refusal_not_a_crash():
+    """A socket caller can send a list; membership must not raise TypeError."""
+    operation = ["cut"]
+
+    refusal = rules.operation_refusal(operation)
+    assert refusal is not None
+    assert refusal.error_kind == "INVALID_INPUT"
+    refused = mock.mock_command("extrude", {"height": 1.0, "operation": operation})
+    assert refused["ok"] is False
+    assert refused["error_kind"] == "INVALID_INPUT"
+
+
+@pytest.mark.parametrize(
+    ("method", "params"),
+    [
+        ("extrude", {"height": 1.0, "operation": "frobnicate"}),
+        ("revolve", {"angle": 90, "operation": "frobnicate"}),
+        (
+            "sweep",
+            {
+                "profile_index": 0,
+                "path_sketch_name": "Path",
+                "operation": "frobnicate",
+            },
+        ),
+        (
+            "loft",
+            {"profile_sketch_names": ["S1", "S2"], "operation": "frobnicate"},
+        ),
+    ],
+)
+def test_an_unknown_operation_is_refused_before_the_design_is_read(
+    bare_handler, method, params
+):
+    with pytest.raises(addon_hints.Refusal) as raised:
+        getattr(bare_handler, method)(**params)
+
+    assert raised.value.error_kind == "INVALID_INPUT"
+    assert str(raised.value) == (
+        "Unknown operation 'frobnicate' — use new_body/join/cut/intersect"
+    )
 
 
 @pytest.mark.parametrize("operation", ["cut", "join", "intersect"])
@@ -1202,6 +1247,16 @@ PARAMETER_REFUSALS = [
             "Features take new_body/join/cut/intersect, booleans join/cut/intersect.",
         ),
     ),
+    (
+        "boolean_operation",
+        {"target_body": "Surf1", "tool_body": "Cutter", "operation": "frobnicate"},
+        "INVALID_INPUT",
+        "Unknown boolean op 'frobnicate' — use join/cut/intersect",
+        (
+            "Fusion has no operation by that name; nothing was written.",
+            "Features take new_body/join/cut/intersect, booleans join/cut/intersect.",
+        ),
+    ),
 ]
 
 
@@ -1266,6 +1321,7 @@ PARAMETER_REFUSALS = [
         "revolve_unknown_operation",
         "sweep_unknown_operation",
         "loft_unknown_operation",
+        "boolean_unknown_operation",
     ],
 )
 def test_the_validator_and_mock_agree(
@@ -1490,6 +1546,106 @@ def test_a_usable_joint_selector_is_refused_by_neither_side():
             params = {name: value, "face_one": 0, "face_two": 0}
             assert rules.joint_selector_refusal(params) is None, params
             assert mock._add_joint(params).get("error_kind") is None, params
+
+
+def _joint_axis_design() -> FakeDesign:
+    design = FakeDesign(features=0)
+    for name in ("A", "B"):
+        body = FakeBody(f"{name}Body", faces=FakeCollection([FakeFace()]))
+        design.rootComponent.occurrences.add(
+            FakeOccurrence(FakeComponent(name, [body]))
+        )
+    return design
+
+
+JOINT_AXIS_CALLS = [
+    (
+        "add_joint",
+        {
+            "component_one": "A",
+            "component_two": "B",
+            "joint_type": "slider",
+            "body_one": "ABody",
+            "face_one": 0,
+            "body_two": "BBody",
+            "face_two": 0,
+            "axis": "w",
+        },
+    ),
+    (
+        "add_joint",
+        {
+            "component_one": "A",
+            "component_two": "B",
+            "joint_type": "slider",
+            "body_one": "ABody",
+            "face_one": 0,
+            "body_two": "BBody",
+            "face_two": 0,
+            "axis": ["x"],
+        },
+    ),
+    (
+        "add_joint",
+        {
+            "component_one": "A",
+            "component_two": "B",
+            "joint_type": "ball",
+            "body_one": "ABody",
+            "face_one": 0,
+            "body_two": "BBody",
+            "face_two": 0,
+            "axis": "x",
+            "second_axis": "w",
+        },
+    ),
+    (
+        "create_as_built_joint",
+        {
+            "component_one": "A",
+            "component_two": "B",
+            "joint_type": "slider",
+            "body_one": "ABody",
+            "face_one": 0,
+            "body_two": "BBody",
+            "face_two": 0,
+            "axis": "w",
+        },
+    ),
+    (
+        "create_as_built_joint",
+        {
+            "component_one": "A",
+            "component_two": "B",
+            "joint_type": "slider",
+            "body_one": "ABody",
+            "face_one": 0,
+            "body_two": "BBody",
+            "face_two": 0,
+            "axis": ["x"],
+        },
+    ),
+]
+
+
+@pytest.mark.parametrize(("method", "params"), JOINT_AXIS_CALLS)
+def test_the_handler_and_mock_refuse_an_unknown_joint_axis_alike(
+    bound_handler, method, params
+):
+    handler = bound_handler(_joint_axis_design())
+
+    with pytest.raises(addon_hints.Refusal) as raised:
+        getattr(handler, method)(**params)
+
+    refused = (
+        mock._add_joint(params)
+        if method == "add_joint"
+        else mock._create_as_built_joint(params)
+    )
+
+    assert refused["error_kind"] == raised.value.error_kind == "INVALID_INPUT"
+    assert refused["error_message"] == str(raised.value)
+    assert refused["hints"] == addon_hints.classify(raised.value)[1]
 
 
 @pytest.mark.parametrize(
@@ -2154,9 +2310,12 @@ def test_mock_scene_info_summary_is_a_recorded_divergence():
 
 def test_mock_timeline_note_is_a_recorded_divergence():
     """A mock-only note key is a divergence, not parity."""
-    reply = mock.mock_command("get_timeline")
-
-    assert "note" in reply
+    for command, params in [
+        ("get_timeline", {}),
+        ("set_timeline_position", {"position": 2}),
+        ("delete_feature", {"feature_name": "Feature1", "allow_cascade": True}),
+    ]:
+        assert "note" in mock.mock_command(command, params)
     assert "timeline_mock_note" in rules.MOCK_DIVERGENCES
 
 

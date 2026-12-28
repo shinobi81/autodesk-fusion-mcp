@@ -259,6 +259,7 @@ def test_every_declared_enum_matches_the_set_the_add_in_refuses():
     ``Refusal`` instead.
     """
     from addon.server.rules import (
+        BOOLEAN_OPERATIONS,
         COMPONENT_ROTATION_AXES,
         DIRECTION_NAMES,
         EDGE_SELECTIONS,
@@ -279,6 +280,7 @@ def test_every_declared_enum_matches_the_set_the_add_in_refuses():
         # The four feature tools share one _OPERATION dict; pinning extrude pins
         # the enum's values to the rule's tuple.
         ("extrude", "operation", OPERATION_NAMES),
+        ("boolean_operation", "operation", BOOLEAN_OPERATIONS),
         # The face selectors: shell keeps its two-value subset; draft_faces and
         # offset_faces share the four values _select_faces accepts.
         ("shell", "face_selection", ("top", "bottom")),

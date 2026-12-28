@@ -682,17 +682,9 @@ class AssemblyCommands(_Contract):
         measured cylinder geometry world +X is only reachable as joint Z, which
         slides along -X.
         """
-        key = (axis or "").lower()
-        attr = self._JOINT_AXES.get(key)
-        if attr is None:
-            raise _hints.Refusal(
-                "INVALID_INPUT",
-                f"Unknown axis: {axis}. Use one of {sorted(self._JOINT_AXES)}",
-                hints=(
-                    "Pass x, y or z; the axis is resolved against the joint's own "
-                    "axes.",
-                ),
-            )
+        if refusal := _rules.joint_axis_refusal(axis):
+            raise refusal
+        key = axis.lower() if isinstance(axis, str) else axis
         if frame is None:
             # Only reachable for a joint whose motion takes no direction at all
             # (rigid), which returns before this is called; a frame is mandatory

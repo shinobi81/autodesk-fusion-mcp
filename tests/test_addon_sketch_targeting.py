@@ -113,16 +113,14 @@ def test_mock_mode_echoes_the_sketch_it_was_told_to_use(method, kwargs):
     """
     result = mock_command(method, {**kwargs, "sketch_name": "Sketch_plate"})
 
-    reported = result.get("sketch_name", result.get("sketch"))
-    assert reported == "Sketch_plate"
+    assert result["sketch"] == "Sketch_plate"
 
 
 @pytest.mark.parametrize(("method", "kwargs"), DRAW_CALLS)
 def test_mock_mode_keeps_its_default_without_a_name(method, kwargs):
     result = mock_command(method, kwargs)
 
-    reported = result.get("sketch_name", result.get("sketch"))
-    assert reported == "Sketch_mock_xy"
+    assert result["sketch"] == "Sketch_mock_xy"
 
 
 # ── the guards behind the gate ──────────────────────────────────────────────────
