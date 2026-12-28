@@ -505,6 +505,27 @@ def test_a_point_first_constraint_without_its_first_index_names_the_points(
     assert "has 1 point(s)" in message, "the sketch's one point, not its four curves"
 
 
+def test_a_curve_first_constraint_without_its_first_index_names_the_curves(
+    bound_handler,
+):
+    """The other branch of the missing-``entity_one`` refusal still names curves.
+
+    ``parallel`` is curve-first, so its message carries the four curves' count and
+    noun rather than the sketch's one point.
+    """
+    design, _sketch = four_curve_design()
+    handler = bound_handler(design)
+
+    with pytest.raises(RuntimeError) as raised:
+        handler.add_constraint("parallel", entity_two=0)
+
+    message = str(raised.value)
+    kind, hints = classify(message)
+    assert kind == "INVALID_INPUT" and hints
+    assert "needs entity_one (a curve index)" in message
+    assert "has 4 curve(s)" in message
+
+
 def test_the_fake_declares_add_coincident_sketch_point_slot():
     """A curve in the first slot fails offline the way Fusion's binding fails.
 
@@ -612,9 +633,7 @@ def test_mock_and_handler_agree_about_a_constraint_shape(
     ]
     assert handler_needs_two is needs_two, "handler table and mock table agree"
 
-    design, sketch = four_curve_design()
-    if constraint_type == "midpoint":
-        sketch.sketchPoints.add(FakePoint3D(0.0, 5.0, 0.0))
+    design, _sketch = four_curve_design()
     handler = bound_handler(design)
     params = {"constraint_type": constraint_type, "entity_one": 0}
     if needs_two:
@@ -732,8 +751,8 @@ def test_a_non_integer_point_index_is_refused_with_point_advice(
     kind, hints = classify(str(raised.value))
     assert kind == "INVALID_INPUT"
     assert hints[0].startswith("Point indices are 0-based"), hints[0]
-    assert any(constraint_type in hint for hint in hints), hints
-    assert any("entity_two is a CURVE index" in hint for hint in hints), hints
+    assert "midpoint and coincident take a POINT for entity_one." in hints, hints
+    assert "entity_two is a CURVE index for both." in hints, hints
 
 
 @pytest.mark.parametrize("constraint_type", ["midpoint", "coincident"])

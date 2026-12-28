@@ -1260,8 +1260,9 @@ def _point_index_error(p: dict, field: str) -> dict | None:
 
     A point index names ``sketch.sketchPoints``, not the curves.  Mock mode has no
     sketch to count either, so only the shapes that are invalid in every sketch are
-    refused - a fractional, boolean or negative index - and the message says "point
-    index" so the point hints rule answers it instead of the curve rule below it.
+    refused - a fractional, boolean or negative index.  The message says "point
+    index" so the point hints rule answers it; the negative form also matches the
+    curve rule, which the point rule precedes.
     """
     index = p.get(field)
     if index is None:
@@ -1271,7 +1272,7 @@ def _point_index_error(p: dict, field: str) -> dict | None:
     if index < 0:
         return _mock_error(
             f"{field} {index} is outside sketch '{p.get('sketch_name', 'Sketch1')}'"
-            " - a point index is 0-based, and a negative one is refused rather "
+            " - point indices are 0-based, and a negative one is refused rather "
             "than wrapped"
         )
     return None

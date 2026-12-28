@@ -211,11 +211,10 @@ in one deferred solve: `added: 3`, `total_curves: 17`
 with curve 0 on a 10x5 rectangle plus a separate line — point 5 moved from
 `(20,3)` to `(20,0)` and line 4 moved from `(20,3)->(30,3)` to `(20,0)->(30,0)`,
 landing on line 0's extension (its segment spans `(0,0)->(10,0)`); `constraint_count`
-0 -> 1, reply
-`{"sketch": "Sketch1", "constraint_type": "coincident"}` with no `deltas`.
-`entity_one` `-1` and `99` refused as `INVALID_INPUT` naming the 7 points; a
-coincident call with no `entity_one` was refused naming the 7 points and one with no
-`entity_two` naming the 5 curves
+0 -> 1, reply `{"sketch": "Sketch1", "constraint_type": "coincident"}` with no
+`deltas`. `entity_one` `-1` and `99` refused as `INVALID_INPUT` naming the 7 points;
+a coincident call with no `entity_one` was refused naming the 7 points and one with
+no `entity_two` naming the 5 curves
 
 **`auto_constrain`** — no passing case: only a refusal is exercised: `NOT_ENTITLED`, `3
 : AutoConstrain is not available since user is restricted` (2026-11-28, `2706.1.17`) —

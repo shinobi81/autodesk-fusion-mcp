@@ -575,7 +575,7 @@ _RULES: list[tuple[str, str, list[str]]] = [
         # wrong item, and a refusal spoke about curves.  Placed ABOVE the curve-index
         # rule so "is outside sketch" cannot steal these and answer with curve
         # advice.
-        r"point index|has no points|point\(s\), indexed",
+        r"point ind(?:ex|ices)|has no points|point\(s\), indexed",
         "INVALID_INPUT",
         [
             "Point indices are 0-based: a sketch with N points offers 0 to N-1.",
