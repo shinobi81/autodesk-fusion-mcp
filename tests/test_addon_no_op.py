@@ -376,14 +376,14 @@ class _UnreadableBoxRoot(FakeRoot):
 _BOX = FakeBoundingBox(min_point=(0.0, 0.0, 0.0), max_point=(1.0, 1.0, 1.0))
 
 
-def _measured_design(root_class=FakeRoot, mass_kg: float = 7.85):
+def _measured_design(root_class=FakeRoot):
     """A one-body design whose snapshot is measured through ``FakeRoot`` itself."""
     design = FakeDesign(
         bodies=[
             FakeBody(
                 "Body1",
                 bounding_box=_BOX,
-                physical_properties=FakePhysicalProperties(mass_kg),
+                physical_properties=FakePhysicalProperties(7.85),
             )
         ]
     )

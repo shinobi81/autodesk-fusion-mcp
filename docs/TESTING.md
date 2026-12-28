@@ -93,12 +93,12 @@ still cover the directory.
 
 **`FakeRoot` carries both snapshot measures.** `boundingBox` is derived from its own
 bodies and every occurrence below them, and `physicalProperties` from the same tree, so
-a snapshot taken through plain `FakeRoot` reports numbers instead of `null` and
-`render_view`'s named views aim at the model centroid instead of the origin (#185).
-The fixture body's box and mass are the numbers a test reads; tests that need an
-unreadable measure subclass `FakeRoot` to raise. The fake does not apply occurrence
-placement transforms to the box, the same limit as `get_bounding_box`'s component
-union.
+a snapshot of a design holding at least one body reports numbers instead of `null`
+(#185). `render_view`'s named views read that box when the root holds a body and aim
+at the model centroid rather than the origin fallback. The fixture body's box and mass
+are the numbers a test reads; tests that need an unreadable measure subclass `FakeRoot`
+to raise. The fake does not apply occurrence placement transforms to the box because
+`FakeOccurrence.bRepBodies` returns the component's unplaced bodies, a fake-only limit.
 
 **A body name is not an identity, so the resolver gets its own fixtures.**
 `tests/test_addon_body_resolution.py` builds the state Fusion actually produces - several
