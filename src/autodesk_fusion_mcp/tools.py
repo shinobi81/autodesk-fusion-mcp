@@ -1222,15 +1222,15 @@ TOOLS: list[dict] = [
         entity_one={
             "type": "integer",
             "description": (
-                "Index of the first entity: a sketch POINT for midpoint, "
-                "a curve for every other type"
+                "Index of the first entity: a sketch POINT for midpoint and "
+                "coincident, a curve for every other type"
             ),
             "minimum": 0,
         },
         entity_two={
             "type": "integer",
             "description": (
-                "Index of the second sketch entity "
+                "Index of the second sketch entity: a curve index "
                 "(not needed for fix/horizontal/vertical)"
             ),
             "minimum": 0,

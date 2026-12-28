@@ -800,10 +800,10 @@ class HandlerBase:
     def _point_by_index(self, sketch, points, index, field: str):
         """The sketch point *index* names, or a refusal that says which one missed.
 
-        ``midpoint``'s first entity is a POINT, so it is read against the point
-        collection: validated against the curve list, a point index that is also
-        inside that list names the wrong item, and one past it is refused with advice
-        about curves - a different collection.
+        ``midpoint`` and ``coincident`` resolve their first entity as a POINT, so
+        it is read against the point collection: validated against the curve list,
+        a point index that is also inside that list names the wrong item, and one
+        past it is refused with advice about curves - a different collection.
 
         ``points`` is Fusion's collection (``count``/``item``), not a list: that is
         the surface it offers, and it is what the fake models.
