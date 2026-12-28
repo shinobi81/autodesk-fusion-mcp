@@ -509,22 +509,22 @@ _UNJUDGEABLE: frozenset[tuple[str, int, str]] = frozenset(
         ),
         (
             "handler_export.py",
-            361,
+            363,
             "raise target_refusal: kind comes from _rules.export_target_refusal",
         ),
         (
             "handler_export.py",
-            369,
+            371,
             "raise body_refusal: kind comes from _rules.export_body_refusal",
         ),
         (
             "handler_export.py",
-            386,
+            388,
             "raise refusal: kind comes from _rules.import_mesh_step_refusal",
         ),
         (
             "handler_export.py",
-            461,
+            463,
             "raise refusal: kind comes from _rules.import_step_refusal",
         ),
         (

@@ -556,12 +556,13 @@ class _FakeCamera:
         return clone
 
     def state(self):
-        """The four values the restore has to bring back, as plain tuples."""
+        """The values the restore has to bring back, as plain values."""
         return (
             (self.eye.x, self.eye.y, self.eye.z),
             (self.target.x, self.target.y, self.target.z),
             (self.upVector.x, self.upVector.y, self.upVector.z),
             self.cameraType,
+            self.isFitView,
         )
 
 
@@ -596,8 +597,8 @@ class _Viewport:
         #: orthographic and the restore writes the caller's back, so only a capture-time
         #: read sees that it was set at all.
         self.types_at_capture: list[int] = []
-        #: ``isFitView`` at each capture: ``_apply_view`` sets it and the restore does
-        #: not reset it, so a later read sees it too - but not at the moment it matters.
+        #: ``isFitView`` at each capture: ``_apply_view`` sets it and the restore writes
+        #: the caller's flag back, so only a capture-time read sees that it was set.
         self.fit_view_at_capture: list[bool] = []
         #: The target at each capture: ``_apply_view`` aims the camera at the frame
         #: centre and the restore writes the caller's back, so only a capture-time read
@@ -1092,6 +1093,27 @@ class TestExportViewSheet:
         # One refresh per view from _apply_view, one more from the restore: the bare
         # ``>= 1`` a refusal test can use would be satisfied by the restore alone.
         assert viewport.refreshed == 3
+
+    def test_the_caller_camera_does_not_come_back_fit_flagged(
+        self, bound_handler, tmp_path
+    ):
+        """``_apply_view`` sets ``isFitView``, so a caller's ``False`` must be written
+        back beside the other four values rather than left flagged."""
+        camera = _FakeCamera()
+        camera.isFitView = False
+        viewport = _Viewport(camera=camera)
+        handler = bound_handler(
+            _design_with(_root_body()), app=SimpleNamespace(activeViewport=viewport)
+        )
+
+        handler.export_view_sheet(views=["iso", "top"], output_dir=str(tmp_path))
+
+        assert viewport.fit_view_at_capture == [True, True], (
+            "_apply_view asked for a fit, so the restore has something to undo"
+        )
+        assert viewport.camera.isFitView is False, (
+            "the caller's camera comes back with its own isFitView"
+        )
 
     def test_a_document_with_no_visible_body_frames_the_origin(
         self, bound_handler, tmp_path
