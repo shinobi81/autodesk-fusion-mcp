@@ -26,10 +26,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
       # The release builds what is checked out, so the tag must name the tree's version.
-      # A mismatch fails here rather than publishing a mislabelled wheel and attestation.
+      # A mismatch fails before the build, rather than later at the zip's tag check.
       - name: Check the tag names the tree's version
         run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' pyproject.toml)
+          [ -n "$version" ] || { echo "pyproject.toml has no version line"; exit 1; }
           [ "v$version" = "$GITHUB_REF_NAME" ] || {
             echo "tag $GITHUB_REF_NAME does not name the tree's version $version"; exit 1; }
 

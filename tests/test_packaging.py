@@ -12,7 +12,8 @@ not, when it changes the id it declares, when that add-in is renamed in one plac
 not the others, when a documented install snippet pins a release other than the one
 being cut or the quick start stops installing the add-in from it, when a document names
 a lint command CI does not run, when a page that states the type gate stops naming the
-command CI runs, when the release stops checking that both artifacts
+command CI runs, when the release stops refusing a tag that does not name the tree's
+version, when the release stops checking that both artifacts
 carry the add-in or stops building, checking or attesting the Community Store zip, when
 the README drops the Community Store channel, when the build stops mapping the add-in
 into the package, maps an
@@ -1586,6 +1587,19 @@ not expand the glob - PowerShell and cmd on this project's primary OS - would ha
 literal pattern to the check and have it refused.
 """
 
+TAG_VERSION_EXTRACT = (
+    "version=$(sed -n 's/^version = \"\\(.*\\)\"$/\\1/p' pyproject.toml)"
+)
+TAG_VERSION_PRESENT = (
+    '[ -n "$version" ] || { echo "pyproject.toml has no version line"; exit 1; }'
+)
+TAG_VERSION_COMPARE = '[ "v$version" = "$GITHUB_REF_NAME" ] || {'
+TAG_VERSION_REFUSAL = (
+    'echo "tag $GITHUB_REF_NAME does not name the tree\'s version $version"; exit 1; }'
+)
+"""The release's tag-version guard, one constant per shell line, so the workflow
+and its drift guard name the same text."""
+
 
 def _release_workflow() -> str:
     """The release workflow without comment lines, so comments cannot satisfy guards."""
@@ -1655,27 +1669,90 @@ def test_the_release_builds_checks_and_attaches_the_community_store_zip():
     ) in normalized
 
 
+def _release_step_lines(name: str) -> list[str]:
+    """The lines of release.yml's ``- name: <name>`` step, header to the next step."""
+    lines = _release_workflow().splitlines()
+    start = next(
+        (i for i, line in enumerate(lines) if line.strip() == f"- name: {name}"),
+        None,
+    )
+    if start is None:
+        return []
+    indent = len(lines[start]) - len(lines[start].lstrip())
+    rest = lines[start + 1 :]
+    end = next(
+        (
+            offset
+            for offset, line in enumerate(rest)
+            if line.strip().startswith("- ")
+            and len(line) - len(line.lstrip()) == indent
+        ),
+        len(rest),
+    )
+    return [lines[start], *rest[:end]]
+
+
 def test_the_release_refuses_a_tag_that_does_not_name_the_tree_version():
-    """A v* tag publishes the tree; without a comparison to pyproject, a mislabelled
-    tag publishes the wrong wheel under that tag, so the check runs before the build."""
+    """A v* tag publishes the tree, so its name must match pyproject's version; the
+    guard runs before setup/build and its extraction reads the value the suite sees."""
     workflow = _release_workflow()
     contributing = (REPO_ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
-
-    version_line = "version=$(sed -n 's/^version = \"\\(.*\\)\"$/\\1/p' pyproject.toml)"
-    compare_line = '[ "v$version" = "$GITHUB_REF_NAME" ] || {'
-    refusal_line = (
-        'echo "tag $GITHUB_REF_NAME does not name the tree\'s version $version"; '
-        "exit 1; }"
+    guard_lines = (
+        TAG_VERSION_EXTRACT,
+        TAG_VERSION_PRESENT,
+        TAG_VERSION_COMPARE,
+        TAG_VERSION_REFUSAL,
     )
-    assert version_line in workflow
-    assert compare_line in workflow
-    assert refusal_line in workflow
+    for line in guard_lines:
+        assert line in workflow
 
+    positions = [workflow.index(line) for line in guard_lines]
+    assert positions == sorted(positions), "guard lines are not in execution order"
     checkout = workflow.index("uses: actions/checkout@")
-    guard = workflow.index(version_line)
     setup_uv = workflow.index("uses: astral-sh/setup-uv@")
     build = workflow.index("uv build")
-    assert checkout < guard < setup_uv < build
+    assert checkout < positions[0] and positions[-1] < setup_uv < build
+
+    step = _release_step_lines("Check the tag names the tree's version")
+    assert step, "release.yml has no tag-version guard step"
+    disarmed = [
+        line.strip()
+        for line in step
+        if line.strip().startswith(("if:", "continue-on-error:"))
+    ]
+    assert disarmed == [], f"the tag-version guard must not be conditional: {disarmed}"
+
+    extracted = subprocess.run(
+        [_bash(), "-c", f"{TAG_VERSION_EXTRACT}; printf '%s' \"$version\""],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    assert extracted.returncode == 0, extracted.stderr
+    expected = _pyproject()["project"]["version"]
+    assert extracted.stdout == expected, (
+        "the workflow's version extraction must read the version tests see in "
+        f"pyproject.toml: expected {expected!r}, got {extracted.stdout!r}"
+    )
+
+    mismatch = "v9.9.9"
+    refused = subprocess.run(
+        [_bash(), "-c", "\n".join(guard_lines)],
+        cwd=REPO_ROOT,
+        env={**os.environ, "GITHUB_REF_NAME": mismatch},
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    assert refused.returncode != 0
+    assert f"tag {mismatch} does not name the tree's version {expected}" in (
+        refused.stdout
+    )
 
     normalized = " ".join(contributing.split())
     assert "refuses a tag that does not name the tree's version" in normalized
