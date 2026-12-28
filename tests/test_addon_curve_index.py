@@ -451,6 +451,66 @@ def test_a_midpoint_point_index_past_the_last_point_is_refused(bound_handler):
     assert "point(s)" in message, "the refusal speaks about points, not curves"
 
 
+def test_a_coincident_constraint_indexes_a_point_not_a_curve(bound_handler):
+    """``addCoincident`` takes a SketchPoint first; a curve was a SWIG TypeError.
+
+    Measured on 2707.1.38 (#291): ``add_constraint(coincident, 0, 1)`` on a
+    rectangle handed Fusion a SketchLine in the SketchPoint slot and answered
+    UNKNOWN with "argument 2 of type ... SketchPoint".  Four curves and five
+    points make the two index spaces differ, so point index 4 cannot be mistaken
+    for a curve index.
+    """
+    design, sketch = four_curve_design()
+    for row in range(4):
+        sketch.sketchPoints.add(FakePoint3D(float(row), 5.0, 0.0))
+    handler = bound_handler(design)
+
+    handler.add_constraint("coincident", entity_one=4, entity_two=0)
+
+    method, args = sketch.geometricConstraints.added[0]
+    assert method == "addCoincident"
+    assert args[0] is sketch.sketchPoints.item(4), (
+        "a SketchPoint in Fusion's first slot"
+    )
+    assert args[1] is next(iter(sketch.sketchCurves)), "the curve the caller named"
+
+
+def test_a_coincident_point_index_past_the_last_point_is_refused(bound_handler):
+    design, _sketch = four_curve_design()
+    handler = bound_handler(design)
+
+    with pytest.raises(RuntimeError) as raised:
+        handler.add_constraint("coincident", entity_one=99, entity_two=0)
+
+    message = str(raised.value)
+    kind, hints = classify(message)
+    assert kind == "INVALID_INPUT" and hints
+    assert "point(s)" in message, "the refusal speaks about points, not curves"
+
+
+def test_the_fake_declares_add_coincidents_sketch_point_slot():
+    """A curve in the first slot fails offline the way Fusion's binding fails.
+
+    The fake accepted ``*args`` for every constraint method, which is how a
+    curve in the SketchPoint slot stayed green while Fusion answered with a raw
+    SWIG TypeError (#291).
+    """
+    sketch = sketch_with_lines(2)
+    constraints = sketch.geometricConstraints
+    curves = list(sketch.sketchCurves)
+    point = sketch.sketchPoints.item(0)
+
+    with pytest.raises(TypeError, match="SketchPoint"):
+        constraints.addCoincident(curves[0], curves[1])
+
+    constraints.addCoincident(point, curves[1])
+    constraints.addCoincident(point, point)
+    assert [method for method, _args in constraints.added] == [
+        "addCoincident",
+        "addCoincident",
+    ]
+
+
 def test_a_two_entity_constraint_without_its_second_index_is_refused(bound_handler):
     """``addParallel(e1, None)`` reached Fusion and reported success."""
     design, _sketch = four_curve_design()
@@ -501,6 +561,24 @@ def test_mock_and_handler_agree_about_a_dimension_shape(
         with pytest.raises(RuntimeError, match="entity_two"):
             handler.add_dimension(**short)
         assert mock_mod.mock_command("add_dimension", dict(short))["ok"] is False
+
+
+def test_the_point_first_constraint_types_agree_with_the_handler(handler_module):
+    """``_CONSTRAINT_POINT_FIRST`` mirrors the handler's point-first types.
+
+    ``midpoint`` and ``coincident`` index ``sketchPoints`` for entity_one; a type
+    added to one table and forgotten in the other would give mock callers the
+    wrong collection's advice or check a point against the curves.
+    """
+    handler_point_first = {
+        name
+        for name, (first_kind, _needs_two) in (
+            handler_module.CommandHandler._CONSTRAINT_ENTITIES.items()
+        )
+        if first_kind == "point"
+    }
+
+    assert handler_point_first == set(mock_mod._CONSTRAINT_POINT_FIRST)
 
 
 @pytest.mark.parametrize("constraint_type, needs_two", CONSTRAINT_SHAPES)
@@ -613,7 +691,10 @@ def test_mock_refuses_a_call_missing_its_first_entity():
         assert "entity_one" in result["error_message"]
 
 
-def test_a_non_integer_point_index_is_refused_with_point_advice(bound_handler):
+@pytest.mark.parametrize("constraint_type", ["midpoint", "coincident"])
+def test_a_non_integer_point_index_is_refused_with_point_advice(
+    bound_handler, constraint_type
+):
     """This message matches the POINT rule and nothing else.
 
     ``is outside sketch`` would be caught by the curve rule, so only a
@@ -623,11 +704,39 @@ def test_a_non_integer_point_index_is_refused_with_point_advice(bound_handler):
     handler = bound_handler(design)
 
     with pytest.raises(RuntimeError) as raised:
-        handler.add_constraint("midpoint", entity_one=1.5, entity_two=0)
+        handler.add_constraint(constraint_type, entity_one=1.5, entity_two=0)
 
     kind, hints = classify(str(raised.value))
     assert kind == "INVALID_INPUT"
     assert hints[0].startswith("Point indices are 0-based"), hints[0]
+    assert any("coincident" in hint for hint in hints), hints
+
+
+@pytest.mark.parametrize("constraint_type", ["midpoint", "coincident"])
+def test_mock_judges_entity_one_of_a_point_first_constraint_as_a_point(
+    constraint_type,
+):
+    """A point-first type gets point wording on both sides, not curve advice.
+
+    ``midpoint``'s mock check spoke about curves, and ``coincident`` resolves its
+    first entity against the points too (#291).  The hint text proves the point
+    rule matched, not the curve rule placed below it.
+    """
+    for index in (-1, 1.5):
+        result = mock_mod.mock_command(
+            "add_constraint",
+            {
+                "constraint_type": constraint_type,
+                "entity_one": index,
+                "entity_two": 0,
+            },
+        )
+
+        assert result["ok"] is False, f"mock accepted entity_one={index!r}"
+        assert result["error_kind"] == "INVALID_INPUT"
+        assert any(
+            hint.startswith("Point indices are 0-based") for hint in result["hints"]
+        ), result["hints"]
 
 
 @pytest.mark.parametrize(

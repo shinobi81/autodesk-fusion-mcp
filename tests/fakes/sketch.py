@@ -229,6 +229,19 @@ class FakeSketchLines:
         return self._sketch.lines[index]
 
 
+class FakeCurve:
+    """A non-line sketch curve proxy: the recorded call's kind and payload.
+
+    It stands in the collection in place of a real Fusion curve object so a
+    handler that indexes ``sketch.sketchCurves`` sees the right count and a
+    constraint fake can still tell it apart from a SketchPoint.
+    """
+
+    def __init__(self, kind: str, payload: dict):
+        self.kind = kind
+        self.payload = payload
+
+
 class FakeSketchCurves:
     """Each collection offers only the constructors Fusion has on it."""
 
@@ -262,7 +275,7 @@ class FakeSketchCurves:
         """
         curves: list = list(self._sketch.lines)
         curves.extend(
-            type("FakeCurve", (), {"kind": kind, "payload": payload})()
+            FakeCurve(kind, payload)
             for kind, payload in self._sketch.curve_calls
             if kind != "line"
         )
@@ -375,6 +388,27 @@ class FakeGeometricConstraints:
         self.added.append((method, args))
         return FakeConstraint(method)
 
+    def addCoincident(self, point, entity) -> FakeConstraint:
+        """``addCoincident(point: SketchPoint, entity: SketchEntity)``.
+
+        Fusion's binding takes a ``SketchPoint`` first and a ``SketchPoint`` or
+        sketch curve second.  A curve in the first slot reaches the caller as a
+        raw SWIG TypeError (measured on 2707.1.38, #291), so this fake declares
+        the real arity and types instead of accepting ``*args``.
+        """
+        if not isinstance(point, FakeSketchPoint):
+            raise TypeError(
+                "GeometricConstraints_addCoincident: argument 2 of type "
+                "'adsk::core::Ptr< adsk::fusion::SketchPoint > const &' "
+                f"rejects {type(point).__name__}"
+            )
+        if not isinstance(entity, (FakeSketchPoint, FakeLine, FakeCurve)):
+            raise TypeError(
+                "GeometricConstraints_addCoincident: argument 3 must be a "
+                f"SketchPoint or sketch curve, not {type(entity).__name__}"
+            )
+        return self._record("addCoincident", (point, entity))
+
 
 def _constraint_method(method: str):
     def add(self, *args):
@@ -384,7 +418,10 @@ def _constraint_method(method: str):
 
 
 for _name in FakeGeometricConstraints.METHODS:
-    setattr(FakeGeometricConstraints, _name, _constraint_method(_name))
+    # A method declared with Fusion's real signature stays; the permissive stub
+    # exists only for the constraints whose arity this fake does not model.
+    if _name not in FakeGeometricConstraints.__dict__:
+        setattr(FakeGeometricConstraints, _name, _constraint_method(_name))
 
 
 class FakeModelParameter:

@@ -1255,6 +1255,28 @@ def _delete_parameter(p: dict) -> dict:
 # ── sketch constraints & dimensions ───────────────────────────────────
 
 
+def _point_index_error(p: dict, field: str) -> dict | None:
+    """The point-index check mock mode can make without a sketch, or None.
+
+    A point index names ``sketch.sketchPoints``, not the curves.  Mock mode has no
+    sketch to count either, so only the shapes that are invalid in every sketch are
+    refused - a fractional, boolean or negative index - and the message says "point
+    index" so the point hints rule answers it instead of the curve rule below it.
+    """
+    index = p.get(field)
+    if index is None:
+        return None
+    if isinstance(index, bool) or not isinstance(index, int):
+        return _mock_error(f"{field} must be a whole-number point index, got {index!r}")
+    if index < 0:
+        return _mock_error(
+            f"{field} {index} is outside sketch '{p.get('sketch_name', 'Sketch1')}'"
+            " - a point index is 0-based, and a negative one is refused rather "
+            "than wrapped"
+        )
+    return None
+
+
 def _curve_index_error(p: dict, fields: tuple[str, ...]) -> dict | None:
     """The index checks the add-in makes before it reads a sketch, or None.
 
@@ -1292,7 +1314,16 @@ def _add_constraint(p: dict) -> dict:
         return _refusal_error(symmetry)
     refused = _entity_shape_error(
         p, "constraint", _CONSTRAINT_NEEDS_TWO, "constraint_type"
-    ) or _curve_index_error(p, ("entity_one", "entity_two", "symmetry_line"))
+    )
+    if refused is not None:
+        return refused
+    kind = p.get("constraint_type")
+    if isinstance(kind, str) and kind in _CONSTRAINT_POINT_FIRST:
+        refused = _point_index_error(p, "entity_one")
+        if refused is None:
+            refused = _curve_index_error(p, ("entity_two", "symmetry_line"))
+    else:
+        refused = _curve_index_error(p, ("entity_one", "entity_two", "symmetry_line"))
     if refused is not None:
         return refused
     return {
@@ -1323,6 +1354,11 @@ _DIMENSION_NEEDS_TWO: dict[str, bool] = {
     "radial": False,
     "diameter": False,
 }
+
+#: The constraints whose ``entity_one`` indexes the sketch's POINTS rather than its
+#: curves, mirroring the handler's ``_CONSTRAINT_ENTITIES``; a parity test keeps
+#: the two in step.
+_CONSTRAINT_POINT_FIRST: tuple[str, ...] = ("midpoint", "coincident")
 
 #: The same for constraints: every type needs ``entity_two`` except these three.
 _CONSTRAINT_NEEDS_TWO: dict[str, bool] = {

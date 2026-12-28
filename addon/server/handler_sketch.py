@@ -281,11 +281,12 @@ class SketchCommands(_Contract):
         }
 
     #: What each constraint resolves: the kind of ``entity_one`` (a curve for every
-    #: type except ``midpoint``, whose first entity is a sketch point), and whether
-    #: a second entity is needed.  A table because Fusion accepts a missing second
-    #: entity: ``addParallel(e1, None)`` reaches the API and reports ``ok: true``.
+    #: type except ``midpoint`` and ``coincident``, whose first entity is a sketch
+    #: point), and whether a second entity is needed.  A table because Fusion accepts
+    #: a missing second entity: ``addParallel(e1, None)`` reaches the API and reports
+    #: ``ok: true``.
     _CONSTRAINT_ENTITIES: ClassVar[dict[str, tuple[str, bool]]] = {
-        "coincident": ("curve", True),
+        "coincident": ("point", True),
         "parallel": ("curve", True),
         "perpendicular": ("curve", True),
         "tangent": ("curve", True),
@@ -329,8 +330,10 @@ class SketchCommands(_Contract):
             )
         first_kind, needs_two = needs
 
-        # entity_one is a curve for every type except midpoint, whose first entity
-        # is a sketch POINT - resolving it against the curves named the wrong item.
+        # entity_one is a curve for every type except midpoint and coincident, whose
+        # first entity is a sketch POINT - resolving midpoint against the curves
+        # named the wrong item, and coincident handed Fusion a curve where its
+        # binding requires a SketchPoint (#291).
         point = None
         e1 = None
         if entity_one is not None:
@@ -349,10 +352,13 @@ class SketchCommands(_Contract):
         # Refuse before the call, not inside Fusion: addParallel(e1, None) reaches
         # the API and reports success.
         if (point if first_kind == "point" else e1) is None:
+            first_count = (
+                sketch.sketchPoints.count if first_kind == "point" else len(curves)
+            )
             raise RuntimeError(
                 f"a {constraint_type} constraint needs entity_one "
-                f"(a {'point' if first_kind == 'point' else 'curve'} index) - "
-                f"sketch '{sketch.name}' has {len(curves)} curve(s)"
+                f"(a {first_kind} index) - sketch '{sketch.name}' has "
+                f"{first_count} {first_kind}(s)"
             )
         if needs_two and e2 is None:
             raise RuntimeError(
@@ -369,7 +375,7 @@ class SketchCommands(_Contract):
             )
 
         constraint_map = {
-            "coincident": lambda: constraints.addCoincident(e1, e2),
+            "coincident": lambda: constraints.addCoincident(point, e2),
             "parallel": lambda: constraints.addParallel(e1, e2),
             "perpendicular": lambda: constraints.addPerpendicular(e1, e2),
             "tangent": lambda: constraints.addTangent(e1, e2),

@@ -634,17 +634,17 @@ _UNJUDGEABLE: frozenset[tuple[str, int, str]] = frozenset(
         ),
         (
             "handler_sketch.py",
-            317,
+            318,
             "raise refusal: kind comes from _rules.symmetry_line_refusal",
         ),
         (
             "handler_sketch.py",
-            325,
+            326,
             "message is not a literal",
         ),
         (
             "handler_sketch.py",
-            461,
+            467,
             "message is not a literal",
         ),
         (
