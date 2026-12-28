@@ -365,6 +365,14 @@ class _MassLostAfterTheCallRoot(FakeRoot):
         return super().physicalProperties
 
 
+class _AbsentBoxRoot(FakeRoot):
+    """A design whose box is absent, as one with no reachable body would be."""
+
+    @property
+    def boundingBox(self):
+        return None
+
+
 class _UnreadableBoxRoot(FakeRoot):
     """A design whose box cannot be read, as one with a closed document cannot."""
 
@@ -373,7 +381,7 @@ class _UnreadableBoxRoot(FakeRoot):
         raise RuntimeError("4 : An API Object refers to a deleted Object")
 
 
-_BOX = FakeBoundingBox(min_point=(0.0, 0.0, 0.0), max_point=(1.0, 1.0, 1.0))
+_BOX = FakeBoundingBox()
 
 
 def _measured_design(root_class=FakeRoot):
@@ -450,12 +458,20 @@ def test_an_unreadable_mass_is_reported_as_unknown_not_as_zero(bound_handler):
     assert "warning" not in result
 
 
-def test_a_design_with_bodies_and_no_bounding_box_is_not_judged(bound_handler):
-    """The other unreadable measure, through the envelope this time."""
-    handler = bound_handler(_measured_design(root_class=_UnreadableBoxRoot))
+@pytest.mark.parametrize(
+    "root_class",
+    [_AbsentBoxRoot, _UnreadableBoxRoot],
+    ids=["absent", "raises"],
+)
+def test_a_design_with_bodies_and_an_unreadable_bounding_box_is_not_judged(
+    bound_handler, root_class
+):
+    """Both unreadable-box paths - None and a raising read - are unknown."""
+    handler = bound_handler(_measured_design(root_class=root_class))
 
     result = _result(handler, "execute_code", code=NO_OP_WRITE)
 
+    assert result["deltas"]["bbox_before"] is None
     assert result["deltas"]["bbox_after"] is None
     assert "warning" not in result
 
