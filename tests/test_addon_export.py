@@ -532,6 +532,10 @@ class _FakeCamera:
     point/vector objects rather than tuples. Fusion refuses such an assignment outright
     - the setters take a ``Point3D``/``Vector3D``, and a tuple fails SWIG's conversion -
     while the fake takes the write and raises later, at the capture or at ``state()``.
+
+    ``export_view_sheet`` also saves ``isFitView``; the fake persists it across
+    ``viewport.camera = camera`` to pin that snapshot's shape, while Fusion 2707.1.23
+    and 2707.1.38 read it back ``False`` in a fresh call after assigning ``True``.
     """
 
     def __init__(
@@ -1094,13 +1098,20 @@ class TestExportViewSheet:
         # ``>= 1`` a refusal test can use would be satisfied by the restore alone.
         assert viewport.refreshed == 3
 
-    def test_the_caller_camera_does_not_come_back_fit_flagged(
-        self, bound_handler, tmp_path
+    @pytest.mark.parametrize("caller_fit", [False, True])
+    def test_the_caller_camera_flag_is_written_back(
+        self, bound_handler, tmp_path, caller_fit
     ):
-        """``_apply_view`` sets ``isFitView``, so a caller's ``False`` must be written
-        back beside the other four values rather than left flagged."""
+        """``_apply_view`` sets ``isFitView`` per view, so the restore writes the
+        caller's own value back beside the other four.
+
+        Fusion measured the flag as transient on 2707.1.23 and 2707.1.38 (a fresh read
+        after an assignment answers ``False``), so this pins the snapshot/restore shape,
+        not a caller-visible leak; the ``True`` case is what fails a hardcoded
+        ``False``.
+        """
         camera = _FakeCamera()
-        camera.isFitView = False
+        camera.isFitView = caller_fit
         viewport = _Viewport(camera=camera)
         handler = bound_handler(
             _design_with(_root_body()), app=SimpleNamespace(activeViewport=viewport)
@@ -1111,7 +1122,7 @@ class TestExportViewSheet:
         assert viewport.fit_view_at_capture == [True, True], (
             "_apply_view asked for a fit, so the restore has something to undo"
         )
-        assert viewport.camera.isFitView is False, (
+        assert viewport.camera.isFitView is caller_fit, (
             "the caller's camera comes back with its own isFitView"
         )
 

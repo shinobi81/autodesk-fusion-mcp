@@ -906,8 +906,11 @@ body, never the body
 `front.png` (26,600 bytes), `view_sheet.html` (94,464 bytes) and `manifest.json`; the
 camera read through `execute_code` before and after was identical — eye [25.611,
 -25.611, 25.611], target [0, 0, 0], up [0, 0, 1], `cameraType` 0 and `isFitView` `False`
-— and `get_scene_info`'s camera matched. A follow-up `render_view(view="iso")` left the
-same camera state
+— and `get_scene_info`'s eye, target and up_vector matched. A follow-up
+`render_view(view="iso", width=320, height=240)` answered `bytes: 9369` and left the
+same camera state. `isFitView` assigned `True` reads back `False` in a fresh call on
+this build, so the probe shows no regression rather than the restore at work: that is
+pinned by the unit test
 
 **`export`** — 2026-11-28, `2706.1.17`, #165: `format: stl` exported a body (`exported:
 true`, body and path echoed) and `format: step` wrote the component that owns it
