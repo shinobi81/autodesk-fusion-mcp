@@ -695,7 +695,7 @@ def _name_reason(name: str, expr: ast.expr | None) -> str:
     return f"raise {name}: local binding is not a Refusal call"
 
 
-def _unresolved_raises(module: ast.Module, name: str) -> set[tuple[str, int, str]]:
+def _unresolved_raises(module: ast.Module, name: str) -> list[tuple[str, int, str]]:
     """Raises the static walk cannot judge, each with its line and its reason.
 
     One level of binding is resolved — ``refusal = ...`` or ``refusal := ...`` in the
@@ -707,8 +707,11 @@ def _unresolved_raises(module: ast.Module, name: str) -> set[tuple[str, int, str
     rather than written down (D8).  A ``raise <name>`` bound to the caught exception -
     ``execute_code``'s re-raise, which carries a kind ``_rules`` may have declined to
     set - is listed too: it forwards a decided kind rather than declaring one.
+
+    Rows are a list, not a set, so two raises sharing a line and reason still
+    count twice in the pin.
     """
-    rows: set[tuple[str, int, str]] = set()
+    rows: list[tuple[str, int, str]] = []
     for func in ast.walk(module):
         if not isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
@@ -724,13 +727,13 @@ def _unresolved_raises(module: ast.Module, name: str) -> set[tuple[str, int, str
             if call is not None:
                 kind = _literal_kind(call)
                 if kind is None:
-                    rows.add((name, inner.lineno, "kind is not a string literal"))
+                    rows.append((name, inner.lineno, "kind is not a string literal"))
                 else:
                     assert kind in addon_hints._KNOWN_KINDS, (name, inner.lineno, kind)
                 continue
             if isinstance(inner.exc, ast.Call):
                 if _message_of(inner) is None:
-                    rows.add((name, inner.lineno, "message is not a literal"))
+                    rows.append((name, inner.lineno, "message is not a literal"))
                 continue
             if not isinstance(inner.exc, ast.Name):
                 continue
@@ -740,7 +743,7 @@ def _unresolved_raises(module: ast.Module, name: str) -> set[tuple[str, int, str
             if kind is not None:
                 assert kind in addon_hints._KNOWN_KINDS, (name, inner.lineno, kind)
                 continue
-            rows.add((name, inner.lineno, _name_reason(inner.exc.id, expr)))
+            rows.append((name, inner.lineno, _name_reason(inner.exc.id, expr)))
     return rows
 
 
@@ -828,6 +831,24 @@ def test_a_new_unjudged_raise_with_a_familiar_reason_fails_the_pin():
         _assert_unjudgeable_pin(sources)
 
 
+def test_a_pinned_site_that_disappears_fails_the_pin():
+    """A stale pin is reported too: deleting a pinned site cannot pass silently."""
+    sources = _addon_sources()
+    sources["handler_base.py"] = ""
+    with pytest.raises(AssertionError, match="pinned rows that no longer match"):
+        _assert_unjudgeable_pin(sources)
+
+
+def test_two_unjudgeable_raises_on_one_line_keep_their_multiplicity():
+    """Counting rows works even when two raises share a line and a reason."""
+    source = (
+        "def f():\n"
+        '    raise _hints.Refusal(kind, "a"); raise _hints.Refusal(kind, "b")\n'
+    )
+    counts = _unjudgeable_pairs({"snippet.py": source})
+    assert counts[("snippet.py", "kind is not a string literal")] == 2
+
+
 def test_a_typed_raise_is_judged_by_the_kind_it_states():
     """Both spellings: the kind reaches the caller, so no regex is involved.
 
@@ -855,7 +876,7 @@ def test_a_raise_the_walk_cannot_read_is_listed_with_its_reason():
         "    raise RuntimeError(compute())\n"
     )
     assert _judged(module) == {}
-    assert _unresolved_raises(module, "snippet.py") == {
+    assert set(_unresolved_raises(module, "snippet.py")) == {
         ("snippet.py", 3, "kind is not a string literal"),
         ("snippet.py", 5, "raise refusal: kind comes from _rules.x_refusal"),
         ("snippet.py", 6, "message is not a literal"),
@@ -869,7 +890,7 @@ def test_a_refusal_raised_through_a_name_is_judged_from_its_binding():
         '    refusal = Refusal("BODY_NOT_FOUND", "no body")\n'
         "    raise refusal\n"
     )
-    assert _unresolved_raises(module, "snippet.py") == set()
+    assert _unresolved_raises(module, "snippet.py") == []
     typo = ast.parse(
         "def f():\n"
         '    refusal = Refusal("BODY_NOT_FOUNDX", "no body")\n'
