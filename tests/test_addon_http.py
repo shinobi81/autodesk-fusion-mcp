@@ -2244,19 +2244,19 @@ def test_journal_snapshot_is_safe_against_concurrent_record(monkeypatch):
     queue = SlowDeque()
     monkeypatch.setattr(reporting, "_journal", queue)
     reporting.record("seed", {})
-    errors: list[BaseException] = []
+    errors: list[Exception] = []
     snapshots: list[list[dict]] = []
 
     def snapshot():
         try:
             snapshots.append(reporting.journal())
-        except BaseException as exc:
+        except Exception as exc:
             errors.append(exc)
 
     def append():
         try:
             reporting.record("next", {})
-        except BaseException as exc:
+        except Exception as exc:
             errors.append(exc)
 
     reader = threading.Thread(target=snapshot)
