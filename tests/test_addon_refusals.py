@@ -665,10 +665,10 @@ def _judged(module: ast.Module) -> dict[tuple[str, str], str]:
     return found
 
 
-def _own_nodes(func: ast.AST) -> list[ast.AST]:
-    """Nodes in *func*'s own scope, excluding nested functions and classes."""
+def _own_nodes(scope: ast.AST) -> list[ast.AST]:
+    """Nodes directly in *scope*, excluding nested functions, classes and lambdas."""
     nodes: list[ast.AST] = []
-    stack = list(reversed(list(ast.iter_child_nodes(func))))
+    stack = list(reversed(list(ast.iter_child_nodes(scope))))
     while stack:
         node = stack.pop()
         nodes.append(node)
@@ -681,8 +681,8 @@ def _own_nodes(func: ast.AST) -> list[ast.AST]:
     return nodes
 
 
-def _bindings(func: ast.AST) -> dict[str, ast.expr]:
-    """The names *func* binds, for the one-level ``raise <name>`` resolution.
+def _bindings(scope: ast.AST) -> dict[str, ast.expr]:
+    """The names *scope* binds, for the one-level ``raise <name>`` resolution.
 
     One binding per name, and the last assignment wins.  A function that rebinds the
     name it raises - ``execute_code`` did, for the syntax and the runtime refusal - has
@@ -690,7 +690,7 @@ def _bindings(func: ast.AST) -> dict[str, ast.expr]:
     the raise site, not a smarter walk here.
     """
     bound: dict[str, ast.expr] = {}
-    for inner in _own_nodes(func):
+    for inner in _own_nodes(scope):
         if isinstance(inner, ast.Assign):
             for target in inner.targets:
                 if isinstance(target, ast.Name):
@@ -715,7 +715,7 @@ def _unresolved_raises(module: ast.Module, name: str) -> list[tuple[str, int, st
     """Raises the static walk cannot judge, each with its line and its reason.
 
     One level of binding is resolved — ``refusal = ...`` or ``refusal := ...`` in the
-    enclosing function — which is the shape spec D8 anticipates.  **No site in the tree
+    enclosing scope — which is the shape spec D8 anticipates.  **No site in the tree
     binds it to a literal ``Refusal``**: every ``raise refusal`` site takes its kind
     from ``_rules.*_refusal(...)``, which this walk cannot read, and ``event_bridge``'s
     raise is a ``Protocol`` body.  A binding the walk cannot resolve is listed with its
@@ -728,11 +728,15 @@ def _unresolved_raises(module: ast.Module, name: str) -> list[tuple[str, int, st
     count twice in the pin.
     """
     rows: list[tuple[str, int, str]] = []
-    for func in ast.walk(module):
-        if not isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            continue
-        bound = _bindings(func)
-        for inner in _own_nodes(func):
+    scopes: list[ast.AST] = [module]
+    scopes.extend(
+        node
+        for node in ast.walk(module)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+    )
+    for scope in scopes:
+        bound = _bindings(scope)
+        for inner in _own_nodes(scope):
             if not isinstance(inner, ast.Raise):
                 continue
             # A bare `raise` re-raises what was caught: its kind was judged where it
@@ -843,8 +847,11 @@ def test_a_new_unjudged_raise_with_a_familiar_reason_fails_the_pin():
         "    refusal = _rules.point3d_refusal(kind)\n"
         "    raise refusal\n"
     )
-    with pytest.raises(AssertionError, match="unjudgeable raises with no pinned row"):
+    with pytest.raises(
+        AssertionError, match="unjudgeable raises with no pinned row"
+    ) as raised:
         _assert_unjudgeable_pin(sources)
+    assert "raise refusal: kind comes from _rules.point3d_refusal" in str(raised.value)
 
 
 def test_a_pinned_site_that_disappears_fails_the_pin():
@@ -872,6 +879,22 @@ def test_a_raise_inside_a_nested_function_is_counted_once():
     )
     assert _unresolved_raises(module, "snippet.py") == [
         ("snippet.py", 3, "kind is not a string literal")
+    ]
+
+
+def test_raises_in_module_and_class_scopes_are_listed_once():
+    """Module and class bodies are scopes too, and each raise belongs to one."""
+    module = ast.parse(
+        'raise _hints.Refusal(kind, "m")\n'
+        "class C:\n"
+        '    raise _hints.Refusal(kind, "c")\n'
+        "    def m(self):\n"
+        '        raise _hints.Refusal(kind, "f")\n'
+    )
+    assert sorted(_unresolved_raises(module, "snippet.py")) == [
+        ("snippet.py", 1, "kind is not a string literal"),
+        ("snippet.py", 3, "kind is not a string literal"),
+        ("snippet.py", 5, "kind is not a string literal"),
     ]
 
 
