@@ -665,6 +665,22 @@ def _judged(module: ast.Module) -> dict[tuple[str, str], str]:
     return found
 
 
+def _own_nodes(func: ast.AST) -> list[ast.AST]:
+    """Nodes in *func*'s own scope, excluding nested functions and classes."""
+    nodes: list[ast.AST] = []
+    stack = list(reversed(list(ast.iter_child_nodes(func))))
+    while stack:
+        node = stack.pop()
+        nodes.append(node)
+        if isinstance(
+            node,
+            (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda),
+        ):
+            continue
+        stack.extend(reversed(list(ast.iter_child_nodes(node))))
+    return nodes
+
+
 def _bindings(func: ast.AST) -> dict[str, ast.expr]:
     """The names *func* binds, for the one-level ``raise <name>`` resolution.
 
@@ -674,7 +690,7 @@ def _bindings(func: ast.AST) -> dict[str, ast.expr]:
     the raise site, not a smarter walk here.
     """
     bound: dict[str, ast.expr] = {}
-    for inner in ast.walk(func):
+    for inner in _own_nodes(func):
         if isinstance(inner, ast.Assign):
             for target in inner.targets:
                 if isinstance(target, ast.Name):
@@ -716,7 +732,7 @@ def _unresolved_raises(module: ast.Module, name: str) -> list[tuple[str, int, st
         if not isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
         bound = _bindings(func)
-        for inner in ast.walk(func):
+        for inner in _own_nodes(func):
             if not isinstance(inner, ast.Raise):
                 continue
             # A bare `raise` re-raises what was caught: its kind was judged where it
@@ -827,7 +843,7 @@ def test_a_new_unjudged_raise_with_a_familiar_reason_fails_the_pin():
         "    refusal = _rules.point3d_refusal(kind)\n"
         "    raise refusal\n"
     )
-    with pytest.raises(AssertionError, match="point3d_refusal"):
+    with pytest.raises(AssertionError, match="unjudgeable raises with no pinned row"):
         _assert_unjudgeable_pin(sources)
 
 
@@ -847,6 +863,16 @@ def test_two_unjudgeable_raises_on_one_line_keep_their_multiplicity():
     )
     counts = _unjudgeable_pairs({"snippet.py": source})
     assert counts[("snippet.py", "kind is not a string literal")] == 2
+
+
+def test_a_raise_inside_a_nested_function_is_counted_once():
+    """Each function walk stays in its own scope, so nesting cannot double a row."""
+    module = ast.parse(
+        'def outer():\n    def inner():\n        raise _hints.Refusal(kind, "x")\n'
+    )
+    assert _unresolved_raises(module, "snippet.py") == [
+        ("snippet.py", 3, "kind is not a string literal")
+    ]
 
 
 def test_a_typed_raise_is_judged_by_the_kind_it_states():
