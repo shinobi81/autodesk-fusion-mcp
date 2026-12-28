@@ -855,6 +855,52 @@ class TestRenderViewCapture:
         assert viewport.camera_writes == 2, "moved once, restored once"
         assert viewport.refreshed >= 1, "the restore refreshes the viewport"
 
+    def test_a_named_view_aims_at_the_model_centroid_and_scales_to_its_box(
+        self, bound_handler
+    ):
+        """``_orient_camera`` reads the root's box, not the origin fallback."""
+        design = FakeDesign(
+            features=0,
+            bodies=[
+                FakeBody(
+                    "Block",
+                    bounding_box=FakeBoundingBox((2.0, 4.0, 6.0), (8.0, 10.0, 10.0)),
+                )
+            ],
+        )
+        viewport = _Viewport()
+        handler = bound_handler(design, app=SimpleNamespace(activeViewport=viewport))
+
+        handler.render_view(view="front")
+
+        # centroid of 2..8, 4..10, 6..10 is (5, 7, 8); the longest extent is 6 cm,
+        # so the distance is 6 * 2.5 = 15 and front looks along -Y.
+        assert viewport.targets_at_capture[0] == pytest.approx((5.0, 7.0, 8.0))
+        assert viewport.eyes_at_capture[0] == pytest.approx((5.0, -8.0, 8.0))
+        assert viewport.ups_at_capture[0] == pytest.approx((0.0, 0.0, 1.0))
+
+    def test_a_named_view_on_an_occurrence_only_design_keeps_the_origin_fallback(
+        self, bound_handler
+    ):
+        """The camera gate reads the root's own bodies, not a component body."""
+        design = FakeDesign(features=0, bodies=[])
+        occurrence = design.rootComponent.occurrences.addNewComponent(
+            adsk.core.Matrix3D.create()
+        )
+        occurrence.component.bRepBodies.add_existing(
+            FakeBody(
+                "Block",
+                bounding_box=FakeBoundingBox((2.0, 4.0, 6.0), (8.0, 10.0, 10.0)),
+            )
+        )
+        viewport = _Viewport()
+        handler = bound_handler(design, app=SimpleNamespace(activeViewport=viewport))
+
+        handler.render_view(view="front")
+
+        assert viewport.targets_at_capture[0] == pytest.approx((0.0, 0.0, 0.0))
+        assert viewport.eyes_at_capture[0] == pytest.approx((0.0, -20.0, 0.0))
+
     def test_dimensions_are_clamped_to_a_renderable_range(self, bound_handler):
         """An oversized capture would stall the main thread; the clamp is the guard."""
         viewport = _Viewport()

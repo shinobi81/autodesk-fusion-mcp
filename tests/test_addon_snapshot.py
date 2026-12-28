@@ -24,7 +24,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from tests.fakes.bodies import FakeBody, FakePhysicalProperties
+from tests.fakes.bodies import FakeBody, FakeBoundingBox, FakePhysicalProperties
 from tests.fakes.design import FakeDesign
 from tests.fakes.runtime import FakeMatrix3D
 
@@ -99,6 +99,95 @@ def test_the_snapshot_counts_a_component_body_once(handler_module):
 
     assert snapshot["body_count"] == 2
     assert snapshot["mass_g"] == pytest.approx(235.5)
+
+
+def test_the_snapshot_reads_the_box_and_mass_from_a_plain_fake_root(handler_module):
+    """``FakeRoot`` itself carries both measures, so no subclass has to supply them."""
+    design = FakeDesign(
+        bodies=[
+            FakeBody(
+                "Body1",
+                bounding_box=FakeBoundingBox((1.0, 2.0, 3.0), (4.0, 6.0, 8.0)),
+                physical_properties=FakePhysicalProperties(0.25),
+            )
+        ]
+    )
+
+    snapshot = _handler(handler_module, design)._snapshot()
+
+    assert snapshot["bbox"] == {
+        "min": [1.0, 2.0, 3.0],
+        "max": [4.0, 6.0, 8.0],
+    }
+    assert snapshot["mass_g"] == pytest.approx(250.0)
+
+
+def test_the_root_box_unions_occurrence_and_nested_occurrence_bodies(handler_module):
+    """A component's box reaches its own bodies and every occurrence below it."""
+    design = FakeDesign(
+        features=0,
+        bodies=[
+            FakeBody(
+                "Root1",
+                bounding_box=FakeBoundingBox((1.0, 2.0, 3.0), (4.0, 6.0, 8.0)),
+            )
+        ],
+    )
+    occurrence = design.rootComponent.occurrences.addNewComponent(FakeMatrix3D())
+    occurrence.component.name = "Probe"
+    occurrence.name = "Probe"
+    occurrence.component.bRepBodies.add_existing(
+        FakeBody(
+            "Mid",
+            bounding_box=FakeBoundingBox((10.0, -1.0, 0.0), (12.0, 1.0, 1.0)),
+        )
+    )
+    nested = occurrence.component.occurrences.addNewComponent(FakeMatrix3D())
+    nested.component.name = "Sub"
+    nested.name = "Sub"
+    nested.component.bRepBodies.add_existing(
+        FakeBody(
+            "Deep",
+            bounding_box=FakeBoundingBox((-3.0, 0.0, 4.0), (0.0, 2.0, 5.0)),
+        )
+    )
+
+    snapshot = _handler(handler_module, design)._snapshot()
+
+    assert snapshot["body_count"] == 3
+    assert snapshot["bbox"] == {
+        "min": [-3.0, -1.0, 0.0],
+        "max": [12.0, 6.0, 8.0],
+    }
+
+
+def test_the_snapshot_reads_an_occurrence_only_design(handler_module):
+    """The root's box and mass cover an occurrence body even with no root bodies."""
+    design = FakeDesign(features=0, bodies=[])
+    occurrence = design.rootComponent.occurrences.addNewComponent(FakeMatrix3D())
+    occurrence.component.name = "Probe"
+    occurrence.name = "Probe"
+    occurrence.component.bRepBodies.add_existing(
+        FakeBody(
+            "Block",
+            bounding_box=FakeBoundingBox((2.0, 3.0, 4.0), (6.0, 8.0, 10.0)),
+            physical_properties=FakePhysicalProperties(0.5),
+        )
+    )
+
+    snapshot = _handler(handler_module, design)._snapshot()
+
+    assert snapshot["body_count"] == 1
+    assert snapshot["bbox"] == {
+        "min": [2.0, 3.0, 4.0],
+        "max": [6.0, 8.0, 10.0],
+    }
+    assert snapshot["mass_g"] == pytest.approx(500.0)
+
+
+def test_an_empty_root_has_no_bounding_box():
+    """No reachable body leaves the box absent, as ``_snapshot`` already guards."""
+    assert FakeDesign(features=0).rootComponent.boundingBox is None
 
 
 def test_a_body_added_inside_a_component_moves_the_mass_by_its_own_weight(

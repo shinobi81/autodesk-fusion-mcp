@@ -91,6 +91,17 @@ Because `adsk` still cannot resolve offline, `addon/` is excluded from pyright a
 in `pyproject.toml` on purpose. Do not "fix" it with type ignores: ruff plus the suite
 still cover the directory.
 
+**`FakeRoot` carries both snapshot measures.** `boundingBox` is derived from its own
+bodies and every occurrence below them, and `physicalProperties` from the same tree, so
+the snapshot's box is a number instead of `null` for any design whose tree holds a
+B-rep body (#185). `render_view`'s named views read that box when the root component
+holds a body of its own and aim at the model centroid rather than the origin fallback;
+an occurrence-only design keeps the fallback. The fixture body's box and mass are the
+numbers a test reads; tests that need an unreadable measure subclass `FakeRoot` to
+raise. The fake does not apply occurrence placement transforms to the box: it unions
+each body's fixture box and never consults `occurrence.transform`, because the fake
+does not model placed body geometry.
+
 **A body name is not an identity, so the resolver gets its own fixtures.**
 `tests/test_addon_body_resolution.py` builds the state Fusion actually produces - several
 components each holding a `Body1`, one component placed twice, a body genuinely called
