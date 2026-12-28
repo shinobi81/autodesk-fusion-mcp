@@ -54,8 +54,9 @@ RELOAD_ORDER = (
     # ``handler_cam`` imports this at module scope, so a reload has to re-execute it
     # too - otherwise an edit to the tool JSON keeps serving the loaded copy.
     "cam_tool",
-    # The canonical MCP surface, read by the embedded HTTP endpoint and the handler's
-    # schema gate; re-executed so an edit takes effect without a full Fusion restart.
+    # The canonical MCP surface: tools/schema_gate/mcp_surface/reporting are read by the
+    # embedded HTTP endpoint, and tools/schema_gate also by the package sidecar.  The
+    # embedded HTTP server module itself is not reloaded - it needs an add-in restart.
     "tools",
     "schema_gate",
     "mcp_surface",

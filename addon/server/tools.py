@@ -2891,10 +2891,11 @@ TOOLS: list[dict] = [
     ),
 ]
 
-#: Tools the MCP server answers itself, so the add-in must not carry them:
-#: ``report_issue`` files a GitHub issue and never touches Fusion, and the wire has
-#: nothing to carry.  ``tests/test_addon_sync.py`` subtracts this set from the
-#: handler-drift guards and checks that ``_send`` intercepts every name in it.
+#: Tools each transport answers itself, so no CommandHandler command carries them:
+#: ``report_issue`` files a GitHub issue and never touches Fusion.
+#: ``tests/test_addon_sync.py`` subtracts this set from the handler-drift guards and
+#: checks that both the stdio sidecar's ``_send`` and the embedded HTTP endpoint
+#: intercept every name in it.
 SERVER_LOCAL_TOOLS: frozenset[str] = frozenset({"report_issue"})
 
 # ── tool annotations ──────────────────────────────────────────────────

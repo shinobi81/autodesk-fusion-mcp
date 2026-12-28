@@ -42,28 +42,33 @@ explains most of the system's design:
 
 The add-in also hosts a stdlib-only stateless MCP Streamable HTTP endpoint on
 `http://127.0.0.1:9877/mcp` (`FUSION_MCP_HTTP_HOST` / `FUSION_MCP_HTTP_PORT`, separate
-from the TCP socket's variables). It dispatches every non-`ping` command through the
-same `EventBridge` queue; `ping` keeps the bridge's fast path. Phase 1 is loopback
-only: a non-loopback `FUSION_MCP_HTTP_HOST` logs a refusal naming #303 and disables the
-HTTP listener without affecting startup or the legacy TCP socket.
+from the TCP socket's variables). Every non-`ping` tool command except `report_issue`
+(served in-process) is dispatched through the same `EventBridge` queue; `ping` keeps
+the bridge's fast path, and list/discover/prompt metadata is answered on the HTTP
+handler thread. Phase 1 is loopback only: a non-loopback `FUSION_MCP_HTTP_HOST` logs a
+refusal naming #303 and disables the HTTP listener without affecting startup or the
+legacy TCP socket.
 
 The endpoint serves modern `2026-07-28` requests and legacy handshake clients on the
 same path:
 
 | Version | Handshake / discovery | Request headers | Response shape | Notes |
 | --- | --- | --- | --- | --- |
-| `2026-07-28` | No `initialize`; `server/discover` returns `supportedVersions` + capabilities; every request carries `params._meta` with `io.modelcontextprotocol/protocolVersion` and `.../clientCapabilities` (clientInfo optional) | `MCP-Protocol-Version` must equal body `_meta` version; `Mcp-Method` equals `method`; `Mcp-Name` on `tools/call`, `resources/read`, `prompts/get`; `Mcp-Param-*` only for schema properties annotated `x-mcp-header` | Result carries `resultType: "complete"`; list/discover results carry `ttlMs` and `cacheScope`; server `_meta.serverInfo` optional | Unknown method -> 404 + `-32601`; header mismatch -> 400 + `-32020`; unsupported version -> 400 + `-32022` listing supported versions |
+| `2026-07-28` | No `initialize`; `server/discover` returns `supportedVersions` + capabilities; every request carries `params._meta` with `io.modelcontextprotocol/protocolVersion` and `.../clientCapabilities` (clientInfo optional) | `MCP-Protocol-Version` must equal body `_meta` version; `Mcp-Method` equals `method`; `Mcp-Name` on `tools/call`, `resources/read`, `prompts/get`; `Mcp-Param-*` only for schema properties annotated `x-mcp-header` | Result carries `resultType: "complete"`; list/discover and `resources/read` results carry `ttlMs` and `cacheScope`; server `_meta.serverInfo` optional | Unknown method -> 404 + `-32601`; header mismatch -> 400 + `-32020`; unsupported version -> 400 + `-32022` listing supported versions |
 | `2025-11-25` | `initialize` negotiates highest mutual version; `notifications/initialized` -> 202 | `MCP-Protocol-Version` (introduced 2025-06-18); absent treated as `2025-03-26` | Classic `InitializeResult`; no session ID required; `ping` available | Tasks/execution fields are optional and not advertised |
 | `2025-06-18` | Same handshake | `MCP-Protocol-Version` | Same classic shape | Structured output/resource fields accepted |
 | `2025-03-26` | Same handshake | Header may be absent | Same classic shape | Must keep working with header-less follow-up requests |
 
 Rules applied to every version:
 
-- One **JSON-RPC request per HTTP POST**. Responses use content type
-  `application/json`. A client's `Accept` header must list both `application/json`
-  and `text/event-stream` per spec; the server requires `application/json` (`406` when
-  absent) and ignores `text/event-stream` because it always answers JSON. JSON-RPC
-  batches (array bodies) are refused on every version.
+- One **JSON-RPC request per HTTP POST**. Requests require `Content-Type:
+  application/json` (`415` otherwise) and a `Content-Length` body of at most 16 MiB
+  (`413` over the cap; chunked request framing is not supported). Responses use
+  `application/json`. A client's `Accept` header must list both `application/json` and
+  `text/event-stream` per spec; the server requires an `Accept` that admits
+  `application/json` (including `application/*` or `*/*`; `406` otherwise) and ignores
+  `text/event-stream` because it always answers JSON. JSON-RPC batches (array bodies)
+  are refused on every version.
 - **No sessions.** The server never mints or requires `Mcp-Session-Id`, ignores
   `Last-Event-ID`, and answers `GET` and `DELETE` with `405` (`Allow: POST`). Lists are
   identical for every caller on a given version.

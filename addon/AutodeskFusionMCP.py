@@ -41,7 +41,13 @@ def run(context) -> None:
         from .server import token as _token
         from .server.command_handler import CommandHandler
         from .server.event_bridge import EventBridge
-        from .server.http_server import StreamableHTTPServer
+        from .server.http_server import (
+            DEFAULT_HTTP_HOST,
+            DEFAULT_HTTP_PORT,
+            HTTP_HOST_ENV,
+            HTTP_PORT_ENV,
+            StreamableHTTPServer,
+        )
         from .server.socket_server import AutodeskFusionMCPServer
 
         configure()
@@ -88,15 +94,17 @@ def run(context) -> None:
         )
         _server.start()
 
-        http_host = os.environ.get("FUSION_MCP_HTTP_HOST", "127.0.0.1")
+        http_host = os.environ.get(HTTP_HOST_ENV, DEFAULT_HTTP_HOST)
         try:
-            http_port = int(os.environ.get("FUSION_MCP_HTTP_PORT", "9877"))
+            http_port = int(os.environ.get(HTTP_PORT_ENV, str(DEFAULT_HTTP_PORT)))
         except ValueError:
             _log.warning(
-                "Invalid FUSION_MCP_HTTP_PORT %r - falling back to 9877",
-                os.environ.get("FUSION_MCP_HTTP_PORT"),
+                "Invalid %s %r - falling back to %s",
+                HTTP_PORT_ENV,
+                os.environ.get(HTTP_PORT_ENV),
+                DEFAULT_HTTP_PORT,
             )
-            http_port = 9877
+            http_port = DEFAULT_HTTP_PORT
         try:
             _candidate = StreamableHTTPServer(_bridge, host=http_host, port=http_port)
             if _candidate.start():
@@ -123,9 +131,10 @@ def run(context) -> None:
             LOG_PATH,
         )
         if _http_server is not None:
+            display_host = f"[{http_host}]" if ":" in http_host else http_host
             _log.info(
                 "Streamable HTTP MCP endpoint on http://%s:%s/mcp",
-                http_host,
+                display_host,
                 _http_server.port,
             )
         if socket_token is not None:

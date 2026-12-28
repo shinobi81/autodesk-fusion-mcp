@@ -24,8 +24,9 @@ afterwards.  ``--check`` changes nothing and stops on the same mismatch.
 
 ``reload_handler`` re-executes ``RELOAD_ORDER``: the sibling modules a handler module
 imports at module scope, then ``COMMAND_MODULES``, that list being base first and
-``command_handler`` last.  It does **not** reload ``event_bridge`` or ``socket_server``:
-a change in either still needs the add-in stopped and started.
+``command_handler`` last.  It does **not** reload ``event_bridge``, ``socket_server`` or
+``http_server`` (nor the entry module ``AutodeskFusionMCP.py``): a change in any of them
+still needs the add-in stopped and restarted.
 """
 
 from __future__ import annotations
@@ -69,8 +70,9 @@ RELOAD_ORDER: tuple[str, ...] = (
     # ``handler_cam`` imports this at module scope, so a reload has to re-execute it
     # too - otherwise an edit to the tool JSON keeps serving the loaded copy.
     "cam_tool",
-    # The canonical MCP surface, read by the embedded HTTP endpoint and the handler's
-    # schema gate; re-executed so an edit takes effect without a full Fusion restart.
+    # The canonical MCP surface: tools/schema_gate/mcp_surface/reporting are read by the
+    # embedded HTTP endpoint, and tools/schema_gate also by the package sidecar.  The
+    # embedded HTTP server module itself is not reloaded - it needs an add-in restart.
     "tools",
     "schema_gate",
     "mcp_surface",
@@ -249,7 +251,7 @@ def main(argv: list[str] | None = None) -> int:
                 return 1
             print(f"reloaded: {', '.join(RELOAD_ORDER)}")
             print(
-                "  not reloaded: event_bridge, socket_server "
+                "  not reloaded: event_bridge, socket_server, http_server "
                 "(restart the add-in for those, and for a new socket token)"
             )
             # Read again: the comparison is against the class the reload produced, not
@@ -284,7 +286,7 @@ def main(argv: list[str] | None = None) -> int:
         print(
             "\nThe running class is not these files. Reload with "
             "`uv run python scripts/reload_addin.py`, or restart the add-in if the "
-            "change is in event_bridge.py or socket_server.py.",
+            "change is in event_bridge.py, socket_server.py or http_server.py.",
             file=sys.stderr,
         )
         return 1

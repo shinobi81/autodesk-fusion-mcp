@@ -2,9 +2,10 @@
 
 Stdlib only: Fusion's embedded interpreter cannot import the package's ``mcp`` or
 ``jsonschema`` wheels, so this module owns the JSON-RPC/HTTP subset and drives the
-canonical tool registry, schema gate, surface formatting and reporting modules.  All
-non-``ping`` work is dispatched through :class:`EventBridge` to Fusion's main thread,
-exactly as the TCP socket does.
+canonical tool registry, schema gate, surface formatting and reporting modules.  Every
+non-``ping`` tool command except ``report_issue`` (served in-process) is dispatched
+through :class:`EventBridge` to Fusion's main thread, exactly as the TCP socket does;
+list, discover and prompt metadata is answered on the HTTP handler thread as well.
 
 The endpoint serves both protocol eras on one path (``/mcp``):
 
@@ -21,6 +22,12 @@ JSON responses give no stream to observe a client disconnect while a handler wai
 on the bridge; a disconnect is noticed only when the response write fails, after the
 command may already have run.  Callers check ``get_scene_info`` before retrying, and
 mutations are never retried by this server.
+
+Request bodies require ``Content-Type: application/json`` and a single
+``Content-Length`` of at most 16 MiB; chunked request framing is not supported.  Tool
+failures (unknown tool, schema refusal, execution error) stay ``CallToolResult``
+``isError`` results, matching the stdio sidecar's parity contract rather than JSON-RPC
+``-32602``.
 """
 
 from __future__ import annotations
@@ -35,6 +42,7 @@ import traceback
 import urllib.parse
 from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import cast
 
 from . import get_logger
 from . import hints as _hints
@@ -128,7 +136,7 @@ _CANONICAL_DECIMAL = re.compile(r"^-?[0-9]+(\.[0-9]+)?$")
 def bind_refusal(host: str) -> _hints.Refusal:
     """Why a non-loopback HTTP host is refused in phase 1 (#303 owns the fix)."""
     return _hints.Refusal(
-        "UNAUTHORIZED",
+        "INVALID_INPUT",
         f"Refusing to listen for Streamable HTTP on {host}: phase 1 is loopback only "
         "(#303)",
         hints=(
@@ -167,11 +175,7 @@ def _accepts_json(accept: str | None) -> bool:
     types = [
         media.strip().split(";", 1)[0].strip().lower() for media in accept.split(",")
     ]
-    return (
-        "*/*" in types
-        or "application/*" in types
-        or "application/json" in types
-    )
+    return "*/*" in types or "application/*" in types or "application/json" in types
 
 
 def _x_mcp_header_map(schema: object) -> dict[tuple[str, ...], str]:
@@ -248,6 +252,8 @@ class StreamableHTTPServer:
         self._httpd: _HTTPServer | None = None
         self._thread: threading.Thread | None = None
         self._running = False
+        self._report_lock = threading.Lock()
+        self._version: str | None = None
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -275,16 +281,26 @@ class StreamableHTTPServer:
             kwargs={"poll_interval": 0.05},
             daemon=True,
         )
-        self._thread.start()
+        try:
+            self._thread.start()
+        except Exception as exc:
+            self._thread = None
+            self._running = False
+            self._httpd = None
+            with suppress(Exception):
+                httpd.server_close()
+            log.error("HTTP server thread failed to start: %s", exc)
+            return False
         log.info(
             "Streamable HTTP MCP endpoint listening on http://%s:%s%s",
-            self.host,
+            f"[{self.host}]" if ":" in self.host else self.host,
             self.port,
             self.path,
         )
         return True
 
     def stop(self) -> None:
+        was_active = self._running or self._httpd is not None
         self._running = False
         httpd = self._httpd
         if httpd is not None:
@@ -296,7 +312,8 @@ class StreamableHTTPServer:
             self._thread.join(timeout=2.0)
         self._thread = None
         self._httpd = None
-        log.info("HTTP server stopped")
+        if was_active:
+            log.info("HTTP server stopped")
 
     def is_running(self) -> bool:
         return self._running
@@ -328,8 +345,11 @@ class StreamableHTTPServer:
     ) -> tuple[int, str | None, bytes, dict[str, str]]:
         """Process one POST and return ``(status, content_type, body, headers)``."""
         values: dict[str, list[str]] = {}
+        raw_names: dict[str, str] = {}
         for name, value in raw_headers:
-            values.setdefault(name.lower(), []).append(value)
+            key = name.lower()
+            values.setdefault(key, []).append(value)
+            raw_names.setdefault(key, name)
 
         def first(name: str) -> str | None:
             found = values.get(name.lower())
@@ -338,9 +358,7 @@ class StreamableHTTPServer:
         try:
             decoded = json.loads(body.decode("utf-8"))
         except (UnicodeDecodeError, ValueError):
-            return self._json_error(
-                400, _PARSE_ERROR, "Parse error", None
-            )
+            return self._json_error(400, _PARSE_ERROR, "Parse error", None)
 
         if not isinstance(decoded, dict):
             return self._json_error(
@@ -353,9 +371,7 @@ class StreamableHTTPServer:
         request_id = decoded.get("id")
         has_id = "id" in decoded
         if has_id and not self._valid_id(request_id):
-            return self._json_error(
-                400, _INVALID_REQUEST, "Invalid request id", None
-            )
+            return self._json_error(400, _INVALID_REQUEST, "Invalid request id", None)
         method = decoded.get("method")
         if not isinstance(method, str) or not method:
             return self._json_error(
@@ -398,22 +414,18 @@ class StreamableHTTPServer:
 
         if version_header == MODERN_PROTOCOL_VERSION:
             return self._handle_modern(
-                decoded, request_id, method, values, first
+                decoded, request_id, method, values, raw_names, first
             )
         legacy_version = (
             version_header
             if version_header in LEGACY_PROTOCOL_VERSIONS
             else DEFAULT_LEGACY_PROTOCOL_VERSION
         )
-        return self._handle_legacy(
-            decoded, request_id, method, legacy_version
-        )
+        return self._handle_legacy(decoded, request_id, method, legacy_version)
 
     @staticmethod
     def _valid_id(value: object) -> bool:
-        return value is None or (
-            isinstance(value, (str, int)) and not isinstance(value, bool)
-        )
+        return isinstance(value, (str, int)) and not isinstance(value, bool)
 
     # ------------------------------------------------------------------
     # Modern 2026-07-28
@@ -425,6 +437,7 @@ class StreamableHTTPServer:
         request_id: object,
         method: str,
         values: dict[str, list[str]],
+        raw_names: dict[str, str],
         first,
     ) -> tuple[int, str | None, bytes, dict[str, str]]:
         for name in _ROUTING_HEADERS:
@@ -460,10 +473,10 @@ class StreamableHTTPServer:
                 + ", ".join(missing),
                 request_id,
             )
+        params = cast(dict, params)
 
         envelope_version = meta[PROTOCOL_VERSION_META]
-        version_header = first("mcp-protocol-version")
-        if version_header is None or version_header != envelope_version:
+        if first("mcp-protocol-version") != envelope_version:
             return self._json_error(
                 400,
                 _HEADER_MISMATCH,
@@ -471,8 +484,7 @@ class StreamableHTTPServer:
                 "envelope's protocol version",
                 request_id,
             )
-        method_header = first("mcp-method")
-        if method_header != method:
+        if first("mcp-method") != method:
             return self._json_error(
                 400,
                 _HEADER_MISMATCH,
@@ -481,8 +493,7 @@ class StreamableHTTPServer:
             )
         name_key = _NAME_BEARING_METHODS.get(method)
         if name_key is not None:
-            body_params = params if isinstance(params, dict) else {}
-            body_value = body_params.get(name_key)
+            body_value = params.get(name_key)
             if body_value is not None and (
                 _decode_header_value(first("mcp-name")) != body_value
             ):
@@ -493,45 +504,21 @@ class StreamableHTTPServer:
                     f"{name_key!r} parameter",
                     request_id,
                 )
-        if not isinstance(envelope_version, str):
-            return self._json_error(
-                400,
-                _INVALID_PARAMS,
-                "the protocol-version envelope value must be a string",
-                request_id,
-            )
-        if envelope_version not in SUPPORTED_PROTOCOL_VERSIONS:
-            return self._json_error(
-                400,
-                _UNSUPPORTED_PROTOCOL_VERSION,
-                "Unsupported protocol version",
-                request_id,
-                data={
-                    "supported": list(SUPPORTED_PROTOCOL_VERSIONS),
-                    "requested": envelope_version,
-                },
-            )
-
-        param_error = self._check_mcp_param_headers(
-            method, params if isinstance(params, dict) else {}, values
-        )
-        if param_error is not None:
-            return self._json_error(
-                400, _HEADER_MISMATCH, param_error, request_id
-            )
 
         if method not in _MODERN_METHODS:
             return self._json_error(
                 404, _METHOD_NOT_FOUND, "Method not found", request_id
             )
 
-        result, error_code, error_message = self._method_result(
-            method, params if isinstance(params, dict) else {}
+        param_error = self._check_mcp_param_headers(
+            method, params, values, raw_names
         )
+        if param_error is not None:
+            return self._json_error(400, _HEADER_MISMATCH, param_error, request_id)
+
+        result, error_code, error_message = self._method_result(method, params)
         if error_code is not None:
-            return self._json_error(
-                200, error_code, error_message or "", request_id
-            )
+            return self._json_error(200, error_code, error_message or "", request_id)
         assert result is not None
         payload = dict(result)
         payload["resultType"] = "complete"
@@ -546,7 +533,14 @@ class StreamableHTTPServer:
         method: str,
         params: dict,
         values: dict[str, list[str]],
+        raw_names: dict[str, str],
     ) -> str | None:
+        """Validate ``Mcp-Param-*`` headers against a tool's annotated schema.
+
+        The design doc restricts these headers to schema properties annotated
+        ``x-mcp-header``, so an undeclared ``Mcp-Param-*`` header is refused here even
+        though the reference SDK ignores undeclared ones.
+        """
         template_headers = {
             name: entries
             for name, entries in values.items()
@@ -556,21 +550,21 @@ class StreamableHTTPServer:
             if not template_headers:
                 return None
             name = next(iter(template_headers))
-            return f"Mcp-Param-{name[len('mcp-param-'):]} header is not valid here"
+            display = raw_names.get(name, "Mcp-Param-" + name[len("mcp-param-") :])
+            return f"{display} header is not valid here"
+        arguments = params.get("arguments")
+        if arguments is not None and not isinstance(arguments, dict):
+            return None
         tool_name = params.get("name")
         spec = (
-            _tools.get_tool_by_name(tool_name)
-            if isinstance(tool_name, str)
-            else None
+            _tools.get_tool_by_name(tool_name) if isinstance(tool_name, str) else None
         )
         if spec is None:
             if not template_headers:
                 return None
             name = next(iter(template_headers))
-            return (
-                f"Mcp-Param-{name[len('mcp-param-'):]} header is not declared by "
-                "the tool schema"
-            )
+            display = raw_names.get(name, "Mcp-Param-" + name[len("mcp-param-") :])
+            return f"{display} header is not declared by the tool schema"
         annotations = _x_mcp_header_map(spec.get("inputSchema") or {})
         if not template_headers and not annotations:
             return None
@@ -578,17 +572,21 @@ class StreamableHTTPServer:
         for path, token in annotations.items():
             declared[f"mcp-param-{token.lower()}"] = (path, token)
         for header_name, entries in template_headers.items():
-            display = "Mcp-Param-" + header_name[len("mcp-param-") :]
+            known = declared.get(header_name)
+            display = (
+                f"Mcp-Param-{known[1]}"
+                if known is not None
+                else raw_names.get(
+                    header_name, "Mcp-Param-" + header_name[len("mcp-param-") :]
+                )
+            )
             if len(entries) > 1:
                 return f"{display} header appears more than once"
-            if header_name not in declared:
+            if known is None:
                 return f"{display} header is not declared by the tool schema"
-        arguments = params.get("arguments")
         if not isinstance(arguments, dict):
             arguments = {}
-        schema_properties = self._properties_by_path(
-            spec.get("inputSchema") or {}
-        )
+        schema_properties = self._properties_by_path(spec.get("inputSchema") or {})
         for header_name, (path, token) in declared.items():
             display = f"Mcp-Param-{token}"
             raw = values.get(header_name, [None])[0]
@@ -616,9 +614,7 @@ class StreamableHTTPServer:
                 )
             decoded = _decode_header_value(raw)
             if decoded is None:
-                return (
-                    f"{display} header carries a malformed base64 sentinel value"
-                )
+                return f"{display} header carries a malformed base64 sentinel value"
             prop_type = (schema_properties.get(path) or {}).get("type")
             if not _param_value_matches(prop_type, value, rendered, decoded):
                 return (
@@ -659,6 +655,9 @@ class StreamableHTTPServer:
         if not isinstance(params, dict):
             params = {}
         if method == "initialize":
+            # Deliberately lenient about ``capabilities``/``clientInfo``: the handshake
+            # only needs the offered version and the design doc does not require the
+            # server to reject a client that omitted metadata it never reads.
             requested = params.get("protocolVersion")
             if not isinstance(requested, str):
                 return self._json_error(
@@ -696,9 +695,7 @@ class StreamableHTTPServer:
             )
         result, error_code, error_message = self._method_result(method, params)
         if error_code is not None:
-            return self._json_error(
-                200, error_code, error_message or "", request_id
-            )
+            return self._json_error(200, error_code, error_message or "", request_id)
         assert result is not None
         return self._json_result(request_id, result)
 
@@ -710,6 +707,7 @@ class StreamableHTTPServer:
         self, method: str, params: dict
     ) -> tuple[dict | None, int | None, str | None]:
         if method == "server/discover":
+            # All four supported versions, per the design doc's measured response.
             return (
                 {
                     "supportedVersions": list(SUPPORTED_PROTOCOL_VERSIONS),
@@ -780,6 +778,8 @@ class StreamableHTTPServer:
                 wire = _surface.get_prompt(name, arguments or {})
             except _hints.Refusal as exc:
                 return None, _INVALID_PARAMS, str(exc)
+            except Exception as exc:
+                return None, _INTERNAL_ERROR, str(exc) or type(exc).__name__
             return wire, None, None
         return None, _METHOD_NOT_FOUND, "Method not found"
 
@@ -813,11 +813,7 @@ class StreamableHTTPServer:
                 "isError": True,
             }
 
-    def _send_command(
-        self, name: str, params: dict | None
-    ) -> tuple[dict | None, dict | None]:
-        if params is None:
-            params = {}
+    def _send_command(self, name: str, params: dict) -> tuple[dict | None, dict | None]:
         spec = _tools.get_tool_by_name(name) or {}
         declared = set((spec.get("inputSchema") or {}).get("properties") or ())
         params = {
@@ -837,16 +833,17 @@ class StreamableHTTPServer:
                 )
             return refusal, None
         if name == "report_issue":
-            try:
-                result = _reporting.handle(params)
-            except Exception as exc:
-                result = {
-                    "ok": False,
-                    "error_kind": "INTERNAL_ERROR",
-                    "error_message": str(exc) or type(exc).__name__,
-                    "hints": list(_hints._KIND_HINTS["INTERNAL_ERROR"]),
-                    "traceback": traceback.format_exc(),
-                }
+            with self._report_lock:
+                try:
+                    result = _reporting.handle(params)
+                except Exception as exc:
+                    result = {
+                        "ok": False,
+                        "error_kind": "INTERNAL_ERROR",
+                        "error_message": str(exc) or type(exc).__name__,
+                        "hints": list(_hints._KIND_HINTS["INTERNAL_ERROR"]),
+                        "traceback": traceback.format_exc(),
+                    }
             return result, None
         try:
             envelope = self._submit({"type": name, "params": params})
@@ -865,6 +862,24 @@ class StreamableHTTPServer:
                 "error_message": message,
                 "hints": list(failed_hints),
                 "traceback": traceback.format_exc(),
+            }
+        if not isinstance(envelope, dict):
+            message = (
+                f"bridge returned a non-object response: {type(envelope).__name__}"
+            )
+            hints = list(_hints._KIND_HINTS["INTERNAL_ERROR"])
+            _reporting.record(
+                name,
+                params,
+                error_kind="INTERNAL_ERROR",
+                error_message=message,
+                hints=hints,
+            )
+            return None, {
+                "error_kind": "INTERNAL_ERROR",
+                "error_message": message,
+                "hints": hints,
+                "traceback": "",
             }
         if envelope.get("status") == "error":
             message = str(envelope.get("message") or "Unknown error")
@@ -925,9 +940,11 @@ class StreamableHTTPServer:
     # ------------------------------------------------------------------
 
     def _server_info(self) -> dict:
+        if self._version is None:
+            self._version = _reporting.package_version()
         return {
             "name": SERVER_NAME,
-            "version": _reporting.package_version(),
+            "version": self._version,
         }
 
     @staticmethod
@@ -987,11 +1004,17 @@ class _HTTPServer(ThreadingHTTPServer):
 
 class _MCPRequest(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
-    server_version = "AutodeskFusionMCP/0.22"
 
     @property
     def owner(self) -> StreamableHTTPServer:
         return self.server.owner  # type: ignore[attr-defined]
+
+    def setup(self) -> None:
+        super().setup()
+        self.connection.settimeout(30.0)
+
+    def version_string(self) -> str:
+        return f"AutodeskFusionMCP/{_reporting.package_version()}"
 
     def log_message(self, format: str, *args: object) -> None:
         log.debug("%s - %s", self.address_string(), format % args)
@@ -1037,14 +1060,29 @@ class _MCPRequest(BaseHTTPRequestHandler):
             if not _accepts_json(self.headers.get("Accept")):
                 self._send(406, None, b"")
                 return
+            media_type = self.headers.get("Content-Type") or ""
+            if media_type.split(";", 1)[0].strip().lower() != "application/json":
+                self._send(
+                    415,
+                    "text/plain; charset=utf-8",
+                    b"Unsupported Media Type",
+                )
+                return
             try:
                 length = int(self.headers.get("Content-Length") or "0")
             except ValueError:
                 length = -1
-            if length < 0 or length > _MAX_BODY_BYTES:
+            if length > _MAX_BODY_BYTES:
+                self._send(413, "text/plain; charset=utf-8", b"Payload Too Large")
+                return
+            if length < 0:
                 self._send(400, "text/plain; charset=utf-8", b"Invalid body length")
                 return
-            body = self.rfile.read(length) if length else b""
+            try:
+                body = self.rfile.read(length) if length else b""
+            except (TimeoutError, OSError):
+                self._send(408, "text/plain; charset=utf-8", b"Request Timeout")
+                return
             status, content_type, payload, extra = self.owner.handle_post(
                 self._headers_pairs(), body
             )
