@@ -5,9 +5,7 @@ Bridges MCP clients ↔ Fusion add-in via TCP socket on 127.0.0.1.
 Supports ``--mode mock`` for testing without Fusion running.
 """
 
-import json
 import logging
-import re
 import traceback
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -15,13 +13,11 @@ from typing import TypedDict
 
 import anyio
 import click
-import jsonschema.exceptions
-import jsonschema.validators
 import mcp.types as types
 from mcp.server import Server, ServerRequestContext
 from mcp.shared.exceptions import MCPError
 
-from . import _token, addon_install, reporting
+from . import _mcp_surface, _schema_gate, _token, addon_install, reporting
 from . import hints as _hints
 from .connection import (
     _DEFAULT_HOST,
@@ -41,66 +37,9 @@ logging.basicConfig(
 log = logging.getLogger("autodesk_fusion_mcp.server")
 
 
-def _gate_message(err: jsonschema.exceptions.ValidationError) -> str:
-    """Describe the rejected field: in the add-in's voice where it shapes the
-    keyword, otherwise the field name plus ``jsonschema``'s own text.
-
-    ``jsonschema``'s messages name the keyword (``'q' is not one of ...``); a
-    caller should not have to read the schema to fix the call, so the shapes this
-    gate knows are reworded.  A validator it does not shape falls through to
-    ``err.message``, prefixed with the field name when there is one, so an
-    unhandled constraint is visible rather than silently reworded.
-    """
-    prop = next(
-        (part for part in reversed(err.absolute_path) if isinstance(part, str)), ""
-    )
-    if err.validator == "enum":
-        values = err.validator_value
-        if isinstance(values, (list, tuple)):
-            allowed = ", ".join(str(value) for value in values)
-            return f"Unknown {prop}: {err.instance!r}. Expected one of: {allowed}"
-    if err.validator == "minimum":
-        return f"{prop} must be at least {err.validator_value}, got {err.instance}"
-    if err.validator == "maximum":
-        return f"{prop} must be at most {err.validator_value}, got {err.instance}"
-    if err.validator == "type":
-        return f"{prop} must be of type {err.validator_value}, got {err.instance!r}"
-    if err.validator == "minItems":
-        return f"{prop} needs at least {err.validator_value} items"
-    if err.validator == "maxItems":
-        return f"{prop} allows at most {err.validator_value} items"
-    if err.validator == "required":
-        # ``absolute_path`` is empty for ``required``: the message is the only
-        # place the missing property's name appears.
-        missing = re.search(r"'([^']+)'", err.message)
-        return f"{missing.group(1) if missing else err.message} is required"
-    return f"{prop}: {err.message}" if prop else err.message
-
-
-def _schema_refusal(command_type: str, params: dict) -> dict | None:
-    """Refuse arguments the tool's own schema forbids, before Fusion sees them.
-
-    One gate for both modes: ``_send`` is the only path to the add-in or to mock
-    mode, so an enum or a minimum the schema declares is enforced once.  Messages
-    come from ``_gate_message``: the add-in's voice for the shapes it knows,
-    ``jsonschema``'s own text otherwise.
-    """
-    spec = get_tool_by_name(command_type)
-    if spec is None:
-        return None
-    schema = spec.get("inputSchema") or {}
-    if "properties" not in schema:
-        return None
-    cls = jsonschema.validators.validator_for(schema)
-    for err in cls(schema).iter_errors(params):
-        return {
-            "ok": False,
-            "error_kind": "INVALID_INPUT",
-            "error_message": _gate_message(err),
-            "hints": list(_hints._KIND_HINTS["INVALID_INPUT"]),
-            "traceback": "",
-        }
-    return None
+# The gate lives in the add-in's stdlib-only canonical module; the name stays at
+# module scope so existing callers and tests patch it here.
+_schema_refusal = _schema_gate.schema_refusal
 
 
 def _deliver(
@@ -218,186 +157,46 @@ def _send(
     return result
 
 
+def _wire_blocks(content: list[dict]) -> list[types.ContentBlock]:
+    """Convert canonical MCP content dictionaries into SDK content blocks."""
+    blocks: list[types.ContentBlock] = []
+    for block in content:
+        if block["type"] == "image":
+            blocks.append(
+                types.ImageContent(
+                    type="image",
+                    data=block["data"],
+                    mime_type=block["mimeType"],
+                )
+            )
+        else:
+            blocks.append(types.TextContent(type="text", text=block["text"]))
+    return blocks
+
+
 def _fusion_error_result(name: str, exc: FusionError) -> types.CallToolResult:
-    """Render a structured add-in error as a tool result with ``is_error`` (wire
-    ``isError``)."""
-    lines = [f"**{name}** ERROR ({exc.error_kind})", f"  {exc}"]
-    if exc.hints:
-        lines.append("  hints:")
-        lines.extend(f"    - {h}" for h in exc.hints)
-    if exc.traceback:
-        lines.append("")
-        lines.append("traceback:")
-        lines.append(exc.traceback)
-    return types.CallToolResult(
-        content=[types.TextContent(type="text", text="\n".join(lines))],
-        is_error=True,
+    """Render a structured add-in error as a tool result with ``is_error``."""
+    wire = _mcp_surface.format_fusion_error(
+        name, exc.error_kind, str(exc), list(exc.hints or []), exc.traceback or ""
     )
-
-
-# Fields surfaced at the top of the formatted text block.  Everything else
-# in the result dict is rendered below as ``key: value`` pairs.
-_SPECIAL_KEYS = {
-    "ok",
-    "error_kind",
-    "error_message",
-    "hints",
-    "traceback",
-    "deltas",
-    "image_base64",
-}
-
-
-def _grams(value: object) -> str:
-    """A mass field: three decimals, or ``unknown`` for a non-number."""
-    return f"{value:.3f}" if isinstance(value, (int, float)) else "unknown"
-
-
-def _count(value: object) -> str:
-    """A body-count field: the number, or ``unknown`` - never Python's ``None``."""
-    return str(value) if value is not None else "unknown"
-
-
-def _format_deltas(deltas: dict) -> list[str]:
-    """Render the deltas sub-dict as indented bullet lines."""
-    lines = ["  deltas:"]
-    bc_before = deltas.get("body_count_before")
-    bc_after = deltas.get("body_count_after")
-    bc_delta = deltas.get("body_count_delta")
-    if (bc_before is not None or bc_after is not None) and bc_delta is not None:
-        # ``int``: a third-party envelope can spell a count as 1.0, and ``:+d`` raises
-        # on a float.  A body count is an integer by nature, so the cast is the value.
-        lines.append(
-            f"    body_count: {_count(bc_before)} → {_count(bc_after)}"
-            f" (Δ{int(bc_delta):+d})"
-        )
-    elif bc_before is not None or bc_after is not None:
-        lines.append(
-            f"    body_count: {_count(bc_before)} → {_count(bc_after)} (Δ unknown)"
-        )
-    mg_before = deltas.get("mass_g_before")
-    mg_after = deltas.get("mass_g_after")
-    mg_delta = deltas.get("mass_g_delta")
-    # ``isinstance`` rather than a ``None`` test: a third-party envelope can spell a
-    # mass as a string, and ``:.3f`` raises on one.  ``_grams`` renders that as unknown.
-    measured = all(
-        isinstance(value, (int, float)) for value in (mg_before, mg_after, mg_delta)
-    )
-    if measured:
-        lines.append(
-            f"    mass_g:     {mg_before:.3f} → {mg_after:.3f} (Δ{mg_delta:+.3f})"
-        )
-    elif any(key in deltas for key in ("mass_g_before", "mass_g_after")):
-        # A design whose mass could not be read answers null, and saying nothing would
-        # read as "no mass", which is a different fact.  The add-in blanks the delta
-        # whenever either side is null; this covers a caller-supplied dict too.
-        known = [_grams(value) for value in (mg_before, mg_after)]
-        lines.append(f"    mass_g:     {known[0]} → {known[1]} (Δ unknown)")
-    if deltas.get("bbox_before") is not None:
-        lines.append(f"    bbox_before: {deltas['bbox_before']}")
-    if deltas.get("bbox_after") is not None:
-        lines.append(f"    bbox_after:  {deltas['bbox_after']}")
-    return lines
+    return types.CallToolResult(content=_wire_blocks(wire["content"]), is_error=True)
 
 
 def _format_result(
     name: str,
     result: dict | object,
 ) -> list[types.ContentBlock] | types.CallToolResult:
-    """Render an addon/mock result into MCP content blocks.
-
-    * Error responses (``ok: False``) → text block with hints and ``is_error`` (wire
-      ``isError``).
-    * ``render_view`` success → text metadata + ImageContent for the PNG.
-    * Everything else → text block listing result fields (+ deltas if any).
-    """
-    # Non-dict fallback (shouldn't happen, but stay robust).
-    if not isinstance(result, dict):
-        return [types.TextContent(type="text", text=f"**{name}** OK\n  {result}")]
-
-    # Error path (application-level failure classified by the addon).
-    if result.get("ok") is False:
-        lines = [
-            f"**{name}** ERROR ({result.get('error_kind', 'UNKNOWN')})",
-            f"  {result.get('error_message', '(no message)')}",
-        ]
-        hints = result.get("hints") or []
-        if hints:
-            lines.append("  hints:")
-            lines.extend(f"    - {h}" for h in hints)
-        tb = result.get("traceback")
-        if tb:
-            lines.append("")
-            lines.append("traceback:")
-            lines.append(tb)
-        return types.CallToolResult(
-            content=[types.TextContent(type="text", text="\n".join(lines))],
-            is_error=True,
-        )
-
-    # Success path.
-    lines = [f"**{name}** OK"]
-    for k, v in result.items():
-        if k in _SPECIAL_KEYS:
-            continue
-        lines.append(f"  {k}: {v}")
-    # A successful call can still carry guidance (undo's issued-but-unverified
-    # branch); the error path renders hints, so the success path must too.
-    hints = result.get("hints") or []
-    if hints:
-        lines.append("  hints:")
-        lines.extend(f"    - {h}" for h in hints)
-    deltas = result.get("deltas")
-    if isinstance(deltas, dict):
-        lines.extend(_format_deltas(deltas))
-
-    content: list[types.ContentBlock] = [
-        types.TextContent(type="text", text="\n".join(lines)),
-    ]
-
-    # render_view: attach the PNG as an image block so vision models can see it.
-    image_b64 = result.get("image_base64")
-    if isinstance(image_b64, str) and image_b64:
-        img_format = result.get("image_format", "png")
-        content.append(
-            types.ImageContent(
-                type="image",
-                data=image_b64,
-                mime_type=f"image/{img_format}",
-            )
-        )
-    return content
+    """Render an addon/mock result into MCP content blocks from canonical data."""
+    wire = _mcp_surface.format_result(name, result)
+    blocks = _wire_blocks(wire["content"])
+    if wire["isError"]:
+        return types.CallToolResult(content=blocks, is_error=True)
+    return blocks
 
 
 # ── resources ────────────────────────────────────────────────────────
-# One table per kind of resource: the read dispatches on it and
-# list_resource_templates() advertises it, so a template cannot be advertised
-# without being renderable.  Both live here rather than in a handler because two
-# registrations read the same table.
-_RESOURCES = {
-    "autodesk-fusion-mcp://design": ("get_scene_info", None),
-    "autodesk-fusion-mcp://parameters": ("get_parameters", None),
-}
-_RESOURCE_TEMPLATES = {
-    re.compile(r"^autodesk-fusion-mcp://body/(.+)$"): (
-        "get_object_info",
-        types.ResourceTemplate(
-            uri_template="autodesk-fusion-mcp://body/{name}",
-            name="Body Info",
-            description="Detailed info about a named body",
-            mime_type="application/json",
-        ),
-    ),
-    re.compile(r"^autodesk-fusion-mcp://component/(.+)$"): (
-        "get_object_info",
-        types.ResourceTemplate(
-            uri_template="autodesk-fusion-mcp://component/{name}",
-            name="Component Info",
-            description="Info about a named component",
-            mime_type="application/json",
-        ),
-    ),
-}
+# Definitions and payloads are canonical in ``addon/server/mcp_surface.py``; the
+# handlers below only convert them to the SDK's resource types and route reads.
 
 
 # ── registration ─────────────────────────────────────────────────────
@@ -465,9 +264,9 @@ def _register_tools(mode: str, host: str, port: int) -> _ToolHandlers:
     ) -> types.CallToolResult:
         name = params.name
         if get_tool_by_name(name) is None:
+            wire = _mcp_surface.unknown_tool_result(name)
             return types.CallToolResult(
-                content=[types.TextContent(type="text", text=f"Unknown tool: {name}")],
-                is_error=True,
+                content=_wire_blocks(wire["content"]), is_error=True
             )
 
         try:
@@ -521,29 +320,12 @@ def _register_resources(mode: str, host: str, port: int) -> _ResourceHandlers:
         return types.ListResourcesResult(
             resources=[
                 types.Resource(
-                    uri="autodesk-fusion-mcp://status",
-                    name="Connection Status",
-                    description=(
-                        "Check whether Fusion's socket is reachable (answered by the "
-                        "add-in's socket thread). Use the health tool for the main "
-                        "thread."
-                    ),
-                    mime_type="application/json",
-                ),
-                types.Resource(
-                    uri="autodesk-fusion-mcp://design",
-                    name="Design Tree",
-                    description=(
-                        "Full design tree: bodies, sketches, features, components"
-                    ),
-                    mime_type="application/json",
-                ),
-                types.Resource(
-                    uri="autodesk-fusion-mcp://parameters",
-                    name="User Parameters",
-                    description="All user-defined parameters in the design",
-                    mime_type="application/json",
-                ),
+                    uri=definition["uri"],
+                    name=definition["name"],
+                    description=definition["description"],
+                    mime_type=definition["mimeType"],
+                )
+                for definition in _mcp_surface.list_resources()
             ]
         )
 
@@ -564,40 +346,23 @@ def _register_resources(mode: str, host: str, port: int) -> _ResourceHandlers:
             reset_connection()
             return None, str(exc)
 
-    def _text(uri: str, payload: object) -> types.ReadResourceResult:
-        return types.ReadResourceResult(
-            contents=[
-                types.TextResourceContents(
-                    uri=uri,
-                    text=json.dumps(payload, indent=2),
-                    mime_type="application/json",
-                )
-            ]
-        )
-
     async def read_resource(
         ctx: ServerRequestContext, params: types.ReadResourceRequestParams
     ) -> types.ReadResourceResult:
-        uri_str = params.uri
-        if uri_str == "autodesk-fusion-mcp://status":
-            result, error = _read("ping")
-            payload = (
-                {"connected": False, "error": error}
-                if error is not None
-                else {"connected": True, "ping": result}
-            )
-            return _text(uri_str, payload)
-
-        if command := _RESOURCES.get(uri_str):
-            result, error = _read(*command)
-            return _text(uri_str, result if error is None else {"error": error})
-
-        for pattern, (handler_name, _template) in _RESOURCE_TEMPLATES.items():
-            if found := pattern.match(uri_str):
-                result, error = _read(handler_name, {"name": found.group(1)})
-                return _text(uri_str, result if error is None else {"error": error})
-
-        raise MCPError(types.INVALID_PARAMS, f"Unknown resource: {uri_str}")
+        try:
+            wire = _mcp_surface.read_resource(params.uri, _read)
+        except _mcp_surface.UnknownResource as exc:
+            raise MCPError(types.INVALID_PARAMS, str(exc)) from None
+        return types.ReadResourceResult(
+            contents=[
+                types.TextResourceContents(
+                    uri=item["uri"],
+                    text=item["text"],
+                    mime_type=item["mimeType"],
+                )
+                for item in wire["contents"]
+            ]
+        )
 
     return {
         "on_list_resources": list_resources,
@@ -613,7 +378,13 @@ def _register_templates() -> _TemplateHandlers:
     ) -> types.ListResourceTemplatesResult:
         return types.ListResourceTemplatesResult(
             resource_templates=[
-                template for _command, template in _RESOURCE_TEMPLATES.values()
+                types.ResourceTemplate(
+                    uri_template=definition["uriTemplate"],
+                    name=definition["name"],
+                    description=definition["description"],
+                    mime_type=definition["mimeType"],
+                )
+                for definition in _mcp_surface.list_resource_templates()
             ]
         )
 
@@ -623,94 +394,19 @@ def _register_templates() -> _TemplateHandlers:
 # ── prompts ─────────────────────────────────────────────────────────
 
 
-def _prompt(name: str, description: str, *args: types.PromptArgument):
+def _prompt_from_definition(definition: dict) -> types.Prompt:
     return types.Prompt(
-        name=name,
-        description=description,
-        arguments=list(args),
-    )
-
-
-def _dimensions(what: str) -> list[types.PromptArgument]:
-    """The three box/enclosure arguments, which differ only in their noun."""
-    return [
-        types.PromptArgument(
-            name=factor, description=f"{what} {factor} in cm", required=False
-        )
-        for factor in ("length", "width", "height")
-    ]
-
-
-def _render_box(args: dict) -> str:
-    return (
-        "Create a parametric box in Fusion:\n"
-        + "1. create_sketch on xy plane\n"
-        + f"2. draw_rectangle width={args.get('width', '5')} "
-        + f"height={args.get('length', '10')}\n"
-        + f"3. extrude height={args.get('height', '3')}\n"
-        + "4. get_scene_info to verify"
-    )
-
-
-def _render_bolt(args: dict) -> str:
-    desig = args.get("designation", "M10x1.5")
-    return (
-        f"Model a threaded bolt ({desig}):\n"
-        + "1. create_sketch on xy plane\n"
-        + "2. draw_circle for bolt shaft\n"
-        + "3. extrude to bolt length\n"
-        + f"4. create_thread designation={desig}\n"
-        + "5. Create hex head sketch + extrude\n"
-        + "6. chamfer head edges"
-    )
-
-
-def _render_enclosure(args: dict) -> str:
-    length = args.get("length", "20")
-    width = args.get("width", "10")
-    height = args.get("height", "5")
-    return (
-        f"Create a sheet metal enclosure ({length}x{width}x{height} cm):\n"
-        + "1. create_sketch on xy plane\n"
-        + f"2. draw_rectangle {width}x{length}\n"
-        + "3. extrude to sheet thickness\n"
-        + "4. create_flange on each edge\n"
-        + "5. flat_pattern to verify unfold"
-    )
-
-
-# name -> (what the client sees, how the text is rendered).  One table, so a
-# prompt cannot be advertised without a renderer or the reverse.
-_PROMPTS = {
-    "create-box": (
-        _prompt(
-            "create-box",
-            "Guide for creating a parametric box in Fusion",
-            *_dimensions("Box"),
-        ),
-        _render_box,
-    ),
-    "model-threaded-bolt": (
-        _prompt(
-            "model-threaded-bolt",
-            "Step-by-step guide for modeling a threaded bolt in Fusion",
+        name=definition["name"],
+        description=definition["description"],
+        arguments=[
             types.PromptArgument(
-                name="designation",
-                description="Thread designation (e.g. M10x1.5)",
-                required=False,
-            ),
-        ),
-        _render_bolt,
-    ),
-    "sheet-metal-enclosure": (
-        _prompt(
-            "sheet-metal-enclosure",
-            "Guide for creating a sheet metal enclosure",
-            *_dimensions("Enclosure"),
-        ),
-        _render_enclosure,
-    ),
-}
+                name=argument["name"],
+                description=argument["description"],
+                required=argument.get("required", False),
+            )
+            for argument in definition.get("arguments", [])
+        ],
+    )
 
 
 def _register_prompts() -> _PromptHandlers:
@@ -720,27 +416,29 @@ def _register_prompts() -> _PromptHandlers:
         ctx: ServerRequestContext, params: types.PaginatedRequestParams | None
     ) -> types.ListPromptsResult:
         return types.ListPromptsResult(
-            prompts=[prompt for prompt, _render in _PROMPTS.values()]
+            prompts=[
+                _prompt_from_definition(definition)
+                for definition in _mcp_surface.list_prompts()
+            ]
         )
 
     async def get_prompt(
         ctx: ServerRequestContext, params: types.GetPromptRequestParams
     ) -> types.GetPromptResult:
-        name = params.name
         try:
-            prompt, render = _PROMPTS[name]
-        except KeyError:
-            raise MCPError(types.INVALID_PARAMS, f"Unknown prompt: {name}") from None
+            wire = _mcp_surface.get_prompt(params.name, params.arguments or {})
+        except _mcp_surface.UnknownPrompt as exc:
+            raise MCPError(types.INVALID_PARAMS, str(exc)) from None
+        message = wire["messages"][0]
         return types.GetPromptResult(
-            description=prompt.description,
+            description=wire["description"],
             messages=[
                 types.PromptMessage(
                     role="user",
                     content=types.TextContent(
-                        type="text",
-                        text=render(params.arguments or {}),
+                        type="text", text=message["content"]["text"]
                     ),
-                ),
+                )
             ],
         )
 

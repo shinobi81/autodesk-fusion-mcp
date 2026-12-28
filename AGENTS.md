@@ -69,8 +69,8 @@ backlog only shrinks: a row nobody can demonstrate is not a tool to merge.
    nothing — and its name in `HandlerBase._COMMAND_NAMES`
    — `__init__` builds `self._commands` from that set, so a name with no method cannot be
    listed and a method with no name is unreachable
-2. Tool definition in `src/autodesk_fusion_mcp/tools.py` (`name` must match the command
-   exactly)
+2. Tool definition in `addon/server/tools.py`, the canonical registry the package
+   imports as `src/autodesk_fusion_mcp/tools.py` (`name` must match the command exactly)
 3. Mock handler in `src/autodesk_fusion_mcp/mock.py` + `_DISPATCH` entry
 4. Mutations also go in `addon/server/mutation_commands.py`, the one canonical set; mock
    mode and the connection read it through `src/autodesk_fusion_mcp/_mutation_commands.py`,
@@ -215,7 +215,8 @@ too — fix each one, or record in the thread why it does not apply.
 ## Available tools (106)
 
 Grouped by area; `docs/TOOLS.md` has the argument-level description of each tool and
-`src/autodesk_fusion_mcp/tools.py` is the schema. A name not in this table is not a tool:
+`addon/server/tools.py` (imported by `src/autodesk_fusion_mcp/tools.py`) is the
+schema. A name not in this table is not a tool:
 list_tools returns exactly these, and the add-in dispatches on the same strings.
 `docs/TOOLS.md` records which of them has answered a real Fusion and what it answered —
 date, `app.version` and PR in each row's `Evidence` cell, `unproven` with a reason where

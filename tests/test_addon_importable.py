@@ -176,6 +176,23 @@ def test_the_bridge_and_socket_import_without_adsk(tmp_path):
     assert result.stdout.strip() == "[]", "importing the bridge must create no file"
 
 
+def test_the_canonical_mcp_modules_import_without_adsk(tmp_path):
+    """The moved tools, schema gate, surface and reporting import without adsk."""
+    result = _import_in_subprocess(
+        tmp_path,
+        "addon.server.tools",
+        "addon.server.schema_gate",
+        "addon.server.mcp_surface",
+        "addon.server.reporting",
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "No module named 'adsk'" not in result.stderr
+    assert result.stdout.strip() == "[]", (
+        "importing the canonical modules creates no file"
+    )
+
+
 def test_a_missing_adsk_raises_AttributeError(monkeypatch):
     """``__getattr__`` must not let an ImportError escape.
 

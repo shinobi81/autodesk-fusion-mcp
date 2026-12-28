@@ -24,6 +24,8 @@ dependencies = [
     # install resolves from these, not from uv.lock.
     "anyio>=4.14.2",
     "click>=8.5.1",
+    # Test-only parity oracle and ValidationError fixtures in tests/; production
+    # paths use the add-in's stdlib schema_gate (#301).
     "jsonschema>=4.26.0",
     "mcp>=2.2.0,<3",
 ]
@@ -93,7 +95,7 @@ pythonVersion = "3.14"
 
 # Run by `uv run mypy src` in the `test` CI job: a checker nothing invokes reports
 # nothing.  `src/` only — `addon/` reaches Fusion's `adsk`, which no checker can
-# resolve, and the suite covers it instead.  The four canonical tables are reached
+# resolve, and the suite covers it instead.  The canonical modules are reached
 # through those src modules' imports and are therefore checked too; `exclude` keeps
 # `addon/` out of the files the command names, not out of the imports it follows.
 # `check_untyped_defs` is left off, so a body with no annotations is not analysed:
@@ -101,8 +103,8 @@ pythonVersion = "3.14"
 [tool.mypy]
 exclude = ["^addon/", "^build/"]
 ignore_missing_imports = true
-# `src/autodesk_fusion_mcp/{hints,_rules,_mutation_commands}.py` import the add-in's canonical
-# files, which live outside `src/`.  Without this the import is missing, and
+# `src/autodesk_fusion_mcp/{hints,_rules,_mutation_commands,tools,reporting,...}.py`
+# import the add-in's canonical files, which live outside `src/`.  Without this the import is missing, and
 # `ignore_missing_imports` turns the tables into `Any` without a word.  Resolved from
 # the config file rather than `.`, so the gate does not depend on the caller's
 # directory: run from `src/`, `.` leaves the import unresolved.

@@ -180,7 +180,9 @@ class TestGateMessage:
             instance="q",
             path=["axis"],
         )
-        assert server._gate_message(err) == ("Unknown axis: 'q'. Expected one of: x, y")
+        assert server._schema_gate.gate_message(err) == (
+            "Unknown axis: 'q'. Expected one of: x, y"
+        )
 
     def test_a_minimum_says_the_floor_and_the_value(self):
         err = jsonschema.exceptions.ValidationError(
@@ -190,7 +192,9 @@ class TestGateMessage:
             instance=0,
             path=["count"],
         )
-        assert server._gate_message(err) == "count must be at least 1, got 0"
+        assert (
+            server._schema_gate.gate_message(err) == "count must be at least 1, got 0"
+        )
 
     def test_a_maximum_says_the_ceiling_and_the_value(self):
         err = jsonschema.exceptions.ValidationError(
@@ -200,7 +204,10 @@ class TestGateMessage:
             instance=501,
             path=["count"],
         )
-        assert server._gate_message(err) == "count must be at most 500, got 501"
+        assert (
+            server._schema_gate.gate_message(err)
+            == "count must be at most 500, got 501"
+        )
 
     def test_a_required_names_the_missing_field(self):
         err = jsonschema.exceptions.ValidationError(
@@ -208,7 +215,7 @@ class TestGateMessage:
             validator="required",
             validator_value=["body_name"],
         )
-        assert server._gate_message(err) == "body_name is required"
+        assert server._schema_gate.gate_message(err) == "body_name is required"
 
     def test_a_type_names_the_field_the_expected_type_and_the_value(self):
         err = jsonschema.exceptions.ValidationError(
@@ -218,7 +225,10 @@ class TestGateMessage:
             instance="abc",
             path=["height"],
         )
-        assert server._gate_message(err) == "height must be of type number, got 'abc'"
+        assert (
+            server._schema_gate.gate_message(err)
+            == "height must be of type number, got 'abc'"
+        )
 
     def test_min_items_names_the_property_not_the_item_index(self):
         err = jsonschema.exceptions.ValidationError(
@@ -228,7 +238,10 @@ class TestGateMessage:
             instance=[0, 0],
             path=["edge_points", 0],
         )
-        assert server._gate_message(err) == "edge_points needs at least 3 items"
+        assert (
+            server._schema_gate.gate_message(err)
+            == "edge_points needs at least 3 items"
+        )
 
     def test_max_items_names_the_property_not_the_item_index(self):
         err = jsonschema.exceptions.ValidationError(
@@ -238,7 +251,10 @@ class TestGateMessage:
             instance=[0, 0, 0, 0],
             path=["edge_points", 0],
         )
-        assert server._gate_message(err) == "edge_points allows at most 3 items"
+        assert (
+            server._schema_gate.gate_message(err)
+            == "edge_points allows at most 3 items"
+        )
 
     def test_an_unhandled_validator_keeps_the_jsonschema_message(self):
         err = jsonschema.exceptions.ValidationError(
@@ -247,7 +263,9 @@ class TestGateMessage:
             validator_value="^[0-9]+$",
             instance="abc",
         )
-        assert server._gate_message(err) == "'abc' does not match '^[0-9]+$'"
+        assert (
+            server._schema_gate.gate_message(err) == "'abc' does not match '^[0-9]+$'"
+        )
 
 
 def test_every_declared_enum_matches_the_set_the_add_in_refuses():

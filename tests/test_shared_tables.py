@@ -11,7 +11,17 @@ from pathlib import Path
 
 import pytest
 
-from autodesk_fusion_mcp import _canonical, _mutation_commands, _rules, _token, hints
+from autodesk_fusion_mcp import (
+    _canonical,
+    _mcp_surface,
+    _mutation_commands,
+    _rules,
+    _schema_gate,
+    _token,
+    hints,
+    reporting,
+    tools,
+)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -121,6 +131,17 @@ def test_the_token_module_is_the_canonicals_objects():
     assert _token.TOKEN_FILENAME is _canonical.load("token").TOKEN_FILENAME
 
 
+def test_the_registry_gate_surface_and_reporting_are_the_canonicals_objects():
+    """The moved MCP modules are one copy, not a package copy and an add-in copy."""
+    assert tools.TOOLS is _canonical.load("tools").TOOLS
+    assert tools.list_tools is _canonical.load("tools").list_tools
+    assert tools.get_tool_by_name is _canonical.load("tools").get_tool_by_name
+    assert _schema_gate.schema_refusal is _canonical.load("schema_gate").schema_refusal
+    assert _mcp_surface.format_result is _canonical.load("mcp_surface").format_result
+    assert reporting.record is _canonical.load("reporting").record
+    assert reporting.handle is _canonical.load("reporting").handle
+
+
 def test_a_refusal_rules_builds_is_the_class_hints_classifies():
     """Two `Refusal` classes would send every refusal through the regex table."""
     refusal = _rules._hints.Refusal("INVALID_INPUT", "why")
@@ -145,7 +166,7 @@ def test_the_shim_keeps_its_own_identity_so_a_reload_reexecutes_it():
 
 
 def test_the_type_gate_is_configured_for_the_canonical_tables():
-    """`mypy_path`'s entry and the four shims' ``TYPE_CHECKING`` imports.
+    """`mypy_path`'s entry and the eight shims' ``TYPE_CHECKING`` imports.
 
     That configuration is *sufficient* is the next test's job; this one pins what a
     future edit would have to keep in place for it to work at all.
@@ -158,6 +179,10 @@ def test_the_type_gate_is_configured_for_the_canonical_tables():
         "rules": "_rules.py",
         "mutation_commands": "_mutation_commands.py",
         "token": "_token.py",
+        "tools": "tools.py",
+        "reporting": "reporting.py",
+        "schema_gate": "_schema_gate.py",
+        "mcp_surface": "_mcp_surface.py",
     }
     for name, filename in shims.items():
         path = REPO_ROOT / "src" / "autodesk_fusion_mcp" / filename
@@ -228,6 +253,10 @@ def test_every_name_the_canonical_module_exports_is_the_shims_object():
         "rules": _rules,
         "mutation_commands": _mutation_commands,
         "token": _token,
+        "tools": tools,
+        "reporting": reporting,
+        "schema_gate": _schema_gate,
+        "mcp_surface": _mcp_surface,
     }
 
     interpreter_owned = {"__builtins__", "__warningregistry__"}

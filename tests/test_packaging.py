@@ -2227,7 +2227,7 @@ def test_the_prose_tool_count_matches_the_registry():
         "docs/TOOLS.md": (f"All {count} tools this server exposes",),
         "llms.txt": (f"all {count} tools",),
         ".github/ISSUE_TEMPLATE/config.yml": (f"the {count} tools",),
-        "src/autodesk_fusion_mcp/tools.py": (
+        "addon/server/tools.py": (
             f"all {count} of them share",
             f"rather than {count} schema edits",
         ),
@@ -2400,24 +2400,22 @@ def test_cli_answers_unknown_when_no_version_can_be_read(
     instead of reporting what it found.
 
     ``server`` reads the version when it is imported, so the module is reloaded rather
-    than patched afterwards, and the real ``importlib.metadata.version`` is back in
-    place before a second reload so that no later test inherits a command answering
-    ``"unknown"``.  That reload rebinds ``server.main`` only: the console script runs
+    than patched afterwards, and the manifest path is back in place before a second
+    reload so that no later test inherits a command answering ``"unknown"``.  That
+    reload rebinds ``server.main`` only: the console script runs
     ``autodesk_fusion_mcp.main``, bound when the package is imported, which a reload of
     ``server`` cannot reach.
     """
-    import importlib.metadata
+    import importlib
 
     from click.testing import CliRunner
 
-    from autodesk_fusion_mcp import reporting, server
+    from autodesk_fusion_mcp import _canonical, reporting, server
 
-    def missing(name: str) -> NoReturn:
-        raise importlib.metadata.PackageNotFoundError(name)
-
+    canonical_reporting = _canonical.load("reporting")
     try:
         with monkeypatch.context() as patch:
-            patch.setattr(importlib.metadata, "version", missing)
+            patch.setattr(canonical_reporting, "MANIFEST_PATH", REPO_ROOT / "missing")
             importlib.reload(server)
             result = CliRunner().invoke(
                 server.main, ["--version"], prog_name="autodesk-fusion-mcp"
