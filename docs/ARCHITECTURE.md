@@ -54,7 +54,7 @@ same path:
 
 | Version | Handshake / discovery | Request headers | Response shape | Notes |
 | --- | --- | --- | --- | --- |
-| `2026-07-28` | No `initialize`; `server/discover` returns `supportedVersions` + capabilities; every request carries `params._meta` with `io.modelcontextprotocol/protocolVersion` and `.../clientCapabilities` (clientInfo optional) | `MCP-Protocol-Version` must equal body `_meta` version; `Mcp-Method` equals `method`; `Mcp-Name` on `tools/call`, `resources/read`, `prompts/get`; `Mcp-Param-*` only for schema properties annotated `x-mcp-header` | Result carries `resultType: "complete"`; list/discover and `resources/read` results carry `ttlMs` and `cacheScope`; server `_meta.serverInfo` optional | Unknown method -> 404 + `-32601`; header mismatch -> 400 + `-32020`; unsupported version -> 400 + `-32022` listing supported versions |
+| `2026-07-28` | No `initialize`; `server/discover` returns `supportedVersions` + capabilities; every request carries `params._meta` with `io.modelcontextprotocol/protocolVersion` and `.../clientCapabilities` (clientInfo optional) | `MCP-Protocol-Version` must equal body `_meta` version; `Mcp-Method` equals `method`; `Mcp-Name` on `tools/call`, `resources/read`, `prompts/get`; `Mcp-Param-*` only for schema properties annotated `x-mcp-header` (required when that annotated argument is present, undeclared headers refused) | Result carries `resultType: "complete"`; list/discover and `resources/read` results carry `ttlMs` and `cacheScope`; server `_meta.serverInfo` optional | Unknown method -> 404 + `-32601`; header mismatch -> 400 + `-32020`; unsupported version -> 400 + `-32022` listing supported versions |
 | `2025-11-25` | `initialize` negotiates highest mutual version; `notifications/initialized` -> 202 | `MCP-Protocol-Version` (introduced 2025-06-18); absent treated as `2025-03-26` | Classic `InitializeResult`; no session ID required; `ping` available | Tasks/execution fields are optional and not advertised |
 | `2025-06-18` | Same handshake | `MCP-Protocol-Version` | Same classic shape | Structured output/resource fields accepted |
 | `2025-03-26` | Same handshake | Header may be absent | Same classic shape | Must keep working with header-less follow-up requests |
@@ -75,8 +75,9 @@ Rules applied to every version:
 - Notifications (including legacy `notifications/initialized`) return `202` with no
   body. JSON-RPC responses posted by a client are refused as invalid body.
 - **Origin validation**: a request with an `Origin` header is allowed only for this
-  loopback endpoint (`http://127.0.0.1:<port>` / `http://localhost:<port>`); any other
-  `Origin` gets `403`. A missing `Origin` (the normal CLI case) is allowed.
+  loopback endpoint (`http://127.0.0.1:<port>`, `http://localhost:<port>` or the
+  configured loopback host); any other `Origin` gets `403`. A missing `Origin` (the
+  normal CLI case) is allowed.
 - **Version routing**: `MCP-Protocol-Version: 2026-07-28` selects the modern path; a
   handshake version or an absent header selects the legacy path. Any other value gets
   `400` with `UnsupportedProtocolVersionError` listing `["2026-07-28", "2025-11-25",

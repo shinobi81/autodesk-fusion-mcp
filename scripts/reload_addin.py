@@ -23,10 +23,11 @@ afterwards.  ``--check`` changes nothing and stops on the same mismatch.
     uv run python scripts/reload_addin.py --check    # verify only, change nothing
 
 ``reload_handler`` re-executes ``RELOAD_ORDER``: the sibling modules a handler module
-imports at module scope, then ``COMMAND_MODULES``, that list being base first and
-``command_handler`` last.  It does **not** reload ``event_bridge``, ``socket_server`` or
-``http_server`` (nor the entry module ``AutodeskFusionMCP.py``): a change in any of them
-still needs the add-in stopped and restarted.
+imports at module scope, the canonical MCP surface modules (``tools``, ``schema_gate``,
+``mcp_surface``, ``reporting``), then ``COMMAND_MODULES``, that list being base first
+and ``command_handler`` last.  It does **not** reload ``event_bridge``,
+``socket_server`` or ``http_server`` (nor the entry module ``AutodeskFusionMCP.py``):
+a change in any of them still needs the add-in stopped and restarted.
 """
 
 from __future__ import annotations

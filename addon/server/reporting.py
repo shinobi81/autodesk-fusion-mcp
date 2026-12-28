@@ -35,6 +35,7 @@ import secrets
 import shutil
 import socket
 import subprocess
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -49,6 +50,7 @@ from typing import Any
 JOURNAL_LIMIT = 20
 
 _journal: deque[dict[str, Any]] = deque(maxlen=JOURNAL_LIMIT)
+_journal_lock = threading.Lock()
 
 # What each rule is called on the human's screen, and the order the draft lists them
 # in. A count the draft cannot label would vanish from that screen, so this is the
@@ -169,19 +171,22 @@ def record(
         }
         if app_version:
             entry["app_version"] = app_version
-        _journal.append(entry)
+        with _journal_lock:
+            _journal.append(entry)
     except Exception:
         return
 
 
 def journal() -> list[dict[str, Any]]:
     """The journalled calls, oldest first. A copy: clearing it does not forget them."""
-    return list(_journal)
+    with _journal_lock:
+        return list(_journal)
 
 
 def reset_journal() -> None:
     """Forget every journalled call."""
-    _journal.clear()
+    with _journal_lock:
+        _journal.clear()
 
 
 def _file_name(match: re.Match[str]) -> str:

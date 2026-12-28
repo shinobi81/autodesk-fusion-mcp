@@ -75,6 +75,7 @@ PROTOCOL_VERSION_META = "io.modelcontextprotocol/protocolVersion"
 CLIENT_CAPABILITIES_META = "io.modelcontextprotocol/clientCapabilities"
 
 _HEALTH_TIMEOUT = 5.0
+_REQUEST_TIMEOUT = 30.0
 _MAX_BODY_BYTES = 16 * 1024 * 1024
 
 # JSON-RPC and MCP error codes.
@@ -326,7 +327,7 @@ class StreamableHTTPServer:
         hosts = {"127.0.0.1", "localhost"}
         configured = (self.host or "").strip().lower()
         if configured:
-            hosts.add(f"[{configured}]" if configured == "::1" else configured)
+            hosts.add(f"[{configured}]" if ":" in configured else configured)
         return {f"http://{host}:{self.port}" for host in hosts}
 
     def origin_allowed(self, origins: list[str]) -> bool:
@@ -379,7 +380,6 @@ class StreamableHTTPServer:
                 _INVALID_REQUEST,
                 "Body must be a single JSON-RPC request or notification object",
                 request_id if has_id else None,
-                id_is_present=has_id,
             )
         if decoded.get("jsonrpc") != "2.0":
             return self._json_error(
@@ -387,7 +387,6 @@ class StreamableHTTPServer:
                 _INVALID_REQUEST,
                 "jsonrpc must be '2.0'",
                 request_id if has_id else None,
-                id_is_present=has_id,
             )
 
         version_header = first("mcp-protocol-version")
@@ -404,7 +403,6 @@ class StreamableHTTPServer:
                     "supported": list(SUPPORTED_PROTOCOL_VERSIONS),
                     "requested": version_header,
                 },
-                id_is_present=has_id,
             )
 
         # Notifications (including legacy notifications/initialized) are acknowledged
@@ -885,7 +883,7 @@ class StreamableHTTPServer:
             message = str(envelope.get("message") or "Unknown error")
             error_kind = envelope.get("error_kind")
             raw_hints = envelope.get("hints")
-            if error_kind is None:
+            if not error_kind:
                 classified_kind, classified_hints = _hints.classify(message)
                 error_kind = classified_kind
                 if raw_hints is None:
@@ -939,12 +937,15 @@ class StreamableHTTPServer:
     # Response helpers
     # ------------------------------------------------------------------
 
-    def _server_info(self) -> dict:
+    def _server_version(self) -> str:
         if self._version is None:
             self._version = _reporting.package_version()
+        return self._version
+
+    def _server_info(self) -> dict:
         return {
             "name": SERVER_NAME,
-            "version": self._version,
+            "version": self._server_version(),
         }
 
     @staticmethod
@@ -971,14 +972,13 @@ class StreamableHTTPServer:
         request_id: object,
         *,
         data: object = None,
-        id_is_present: bool = True,
     ) -> tuple[int, str, bytes, dict[str, str]]:
         error: dict = {"code": code, "message": message}
         if data is not None:
             error["data"] = data
         payload: dict = {
             "jsonrpc": "2.0",
-            "id": request_id if id_is_present else None,
+            "id": request_id,
             "error": error,
         }
         return (
@@ -1011,10 +1011,10 @@ class _MCPRequest(BaseHTTPRequestHandler):
 
     def setup(self) -> None:
         super().setup()
-        self.connection.settimeout(30.0)
+        self.connection.settimeout(_REQUEST_TIMEOUT)
 
     def version_string(self) -> str:
-        return f"AutodeskFusionMCP/{_reporting.package_version()}"
+        return f"AutodeskFusionMCP/{self.owner._server_version()}"
 
     def log_message(self, format: str, *args: object) -> None:
         log.debug("%s - %s", self.address_string(), format % args)
@@ -1066,6 +1066,15 @@ class _MCPRequest(BaseHTTPRequestHandler):
                     415,
                     "text/plain; charset=utf-8",
                     b"Unsupported Media Type",
+                )
+                return
+            if "chunked" in (
+                self.headers.get("Transfer-Encoding") or ""
+            ).lower():
+                self._send(
+                    400,
+                    "text/plain; charset=utf-8",
+                    b"Chunked body framing is not supported",
                 )
                 return
             try:

@@ -231,6 +231,9 @@ def test_modern_discover_reports_versions_capabilities_and_cache_hints(http_serv
         "name": "autodesk-fusion-mcp",
         "version": addon_reporting.package_version(),
     }
+    assert headers["server"] == (
+        f"AutodeskFusionMCP/{addon_reporting.package_version()}"
+    )
     assert bridge.commands == []
 
 
@@ -2072,3 +2075,173 @@ def test_prompts_get_internal_error_is_a_jsonrpc_error(http_server, monkeypatch)
     assert status == 200
     assert reply["error"]["code"] == -32603
     assert "prompt exploded" in reply["error"]["message"]
+
+
+# ---------------------------------------------------------------------------
+# Review round 2 coverage
+# ---------------------------------------------------------------------------
+
+
+def test_non_canonical_ipv6_configured_host_is_bracketed_in_origins():
+    server = StreamableHTTPServer(_RecordingBridge(), host="0:0:0:0:0:0:0:1", port=9877)
+    assert "http://[0:0:0:0:0:0:0:1]:9877" in server.allowed_origins()
+    assert "http://127.0.0.1:9877" in server.allowed_origins()
+
+
+def test_chunked_request_framing_is_refused(http_server):
+    import socket
+
+    server, _ = http_server
+    request = (
+        "POST /mcp HTTP/1.1\r\n"
+        "Host: 127.0.0.1\r\n"
+        "Accept: application/json\r\n"
+        "Content-Type: application/json\r\n"
+        "Transfer-Encoding: chunked\r\n"
+        "MCP-Protocol-Version: 2026-07-28\r\n"
+        "Mcp-Method: tools/list\r\n"
+        "Connection: close\r\n\r\n"
+        "0\r\n\r\n"
+    ).encode("utf-8")
+    with socket.create_connection(("127.0.0.1", server.port), timeout=_TIMEOUT) as conn:
+        conn.sendall(request)
+        response = b""
+        while True:
+            chunk = conn.recv(4096)
+            if not chunk:
+                break
+            response += chunk
+    assert b"400" in response.split(b"\r\n", 1)[0]
+    assert b"Chunked body framing is not supported" in response
+
+
+def test_a_stalled_request_body_times_out_with_408(http_server, monkeypatch):
+    import socket
+
+    server, _ = http_server
+    monkeypatch.setattr(addon_http, "_REQUEST_TIMEOUT", 0.1)
+    headers = (
+        "POST /mcp HTTP/1.1\r\n"
+        "Host: 127.0.0.1\r\n"
+        "Accept: application/json\r\n"
+        "Content-Type: application/json\r\n"
+        "Content-Length: 10\r\n"
+        "MCP-Protocol-Version: 2026-07-28\r\n"
+        "Mcp-Method: tools/list\r\n"
+        "Connection: close\r\n\r\n"
+    ).encode("utf-8")
+    with socket.create_connection(("127.0.0.1", server.port), timeout=_TIMEOUT) as conn:
+        conn.sendall(headers)
+        conn.settimeout(3.0)
+        response = b""
+        while True:
+            try:
+                chunk = conn.recv(4096)
+            except ConnectionResetError:
+                break
+            if not chunk:
+                break
+            response += chunk
+    assert b"408" in response.split(b"\r\n", 1)[0]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "=?base64?***?=",
+        "=?base64?YR==?=",
+        "=?base64?/w==?=",
+    ],
+)
+def test_decode_header_value_rejects_malformed_base64_or_utf8(value):
+    assert addon_http._decode_header_value(value) is None
+
+
+def test_decode_header_value_accepts_valid_plain_and_base64():
+    assert addon_http._decode_header_value("plain") == "plain"
+    encoded = base64.b64encode(b"ping").decode("ascii")
+    assert addon_http._decode_header_value(f"=?base64?{encoded}?=") == "ping"
+
+
+def test_param_value_matches_integer_decimal_and_overflow_branches():
+    assert addon_http._param_value_matches("integer", 42.0, "42.0", "42") is True
+    assert addon_http._param_value_matches("integer", 42.0, "42.0", "42.5") is False
+    huge = "9" * 5000
+    assert addon_http._param_value_matches("integer", 1, "1", huge) is False
+
+
+def test_empty_error_kind_is_classified_from_the_message(http_server):
+    server, bridge = http_server
+    bridge.reply = {
+        "status": "error",
+        "error_kind": "",
+        "message": "Body 'Nope' not found",
+    }
+    status, _, reply = _json_response(
+        _modern_post(
+            server,
+            "tools/call",
+            {"name": "get_object_info", "arguments": {"name": "Nope"}},
+            name="get_object_info",
+        )
+    )
+    assert status == 200
+    assert "BODY_NOT_FOUND" in reply["result"]["content"][0]["text"]
+
+
+def test_journal_snapshot_is_safe_against_concurrent_record(monkeypatch):
+    import collections
+    import time
+
+    from addon.server import reporting
+
+    reporting.reset_journal()
+    reporting.record("seed", {})
+
+    class SlowDeque(collections.deque):
+        def __init__(self, *args):
+            super().__init__(*args)
+            self.started = threading.Event()
+            self.release = threading.Event()
+
+        def __iter__(self):
+            inner = super().__iter__()
+            first = next(inner)
+            yield first
+            self.started.set()
+            self.release.wait(timeout=2)
+            yield from inner
+
+    queue = SlowDeque(reporting._journal)
+    monkeypatch.setattr(reporting, "_journal", queue)
+    errors: list[BaseException] = []
+    snapshots: list[list[dict]] = []
+
+    def snapshot():
+        try:
+            snapshots.append(reporting.journal())
+        except BaseException as exc:
+            errors.append(exc)
+
+    def append():
+        try:
+            reporting.record("next", {})
+        except BaseException as exc:
+            errors.append(exc)
+
+    reader = threading.Thread(target=snapshot)
+    reader.start()
+    try:
+        assert queue.started.wait(timeout=2)
+        writer = threading.Thread(target=append)
+        writer.start()
+        time.sleep(0.05)
+        queue.release.set()
+        reader.join(timeout=2)
+        writer.join(timeout=2)
+    finally:
+        queue.release.set()
+    assert errors == []
+    assert len(snapshots) == 1 and len(snapshots[0]) == 1
+    assert len(reporting.journal()) == 2
+    reporting.reset_journal()

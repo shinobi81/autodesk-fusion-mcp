@@ -173,9 +173,10 @@ It asks the add-in which file it loaded and prints that path before it sends any
 and goes no further unless the path is this checkout's `command_handler.py`: a copy in
 an AddIns folder is a failure, not a note. Unless you passed `--check` it then sends
 `reload_handler`, which re-executes the modules in `RELOAD_ORDER` - the sibling modules
-a handler module imports at module scope, then the command modules `COMMAND_MODULES`
-lists, `command_handler` last - and prints that list, then the line naming the two
-modules it does not reload; `--check` re-executes nothing, so it prints neither. It
+a handler module imports at module scope, the canonical MCP surface modules (`tools`,
+`schema_gate`, `mcp_surface`, `reporting`), then the command modules `COMMAND_MODULES`
+lists, `command_handler` last - and prints that list, then the line naming the modules
+it does not reload; `--check` re-executes nothing, so it prints neither. It
 then compares the running class's **method names**, read up its `__mro__`, with the
 methods the command modules declare. `COMMAND_MODULES` is the one list of command
 modules, and `tests/test_reload_addin.py` fails if the add-in's copy of the reload order
