@@ -1655,6 +1655,32 @@ def test_the_release_builds_checks_and_attaches_the_community_store_zip():
     ) in normalized
 
 
+def test_the_release_refuses_a_tag_that_does_not_name_the_tree_version():
+    """A v* tag publishes the tree; without a comparison to pyproject, a mislabelled
+    tag publishes the wrong wheel under that tag, so the check runs before the build."""
+    workflow = _release_workflow()
+    contributing = (REPO_ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
+
+    version_line = "version=$(sed -n 's/^version = \"\\(.*\\)\"$/\\1/p' pyproject.toml)"
+    compare_line = '[ "v$version" = "$GITHUB_REF_NAME" ] || {'
+    refusal_line = (
+        'echo "tag $GITHUB_REF_NAME does not name the tree\'s version $version"; '
+        "exit 1; }"
+    )
+    assert version_line in workflow
+    assert compare_line in workflow
+    assert refusal_line in workflow
+
+    checkout = workflow.index("uses: actions/checkout@")
+    guard = workflow.index(version_line)
+    setup_uv = workflow.index("uses: astral-sh/setup-uv@")
+    build = workflow.index("uv build")
+    assert checkout < guard < setup_uv < build
+
+    normalized = " ".join(contributing.split())
+    assert "refuses a tag that does not name the tree's version" in normalized
+
+
 def test_the_readme_puts_community_store_above_the_pinned_uvx_install():
     """Community Store installs and updates the add-in without a shell; uvx installs a
     pin.  A reader needs both, in that order, with the source to add."""
