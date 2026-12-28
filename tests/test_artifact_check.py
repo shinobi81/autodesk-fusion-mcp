@@ -408,6 +408,7 @@ def test_a_zip_with_a_control_character_entry_is_refused(tmp_path: Path, capsys)
         "AutodeskFusionMCP/evil.py.",
         "AutodeskFusionMCP/evil.py ",
         "AutodeskFusionMCP/CON.txt",
+        "AutodeskFusionMCP/COM¹.txt",
         "AutodeskFusionMCP/\x80evil.py",
     ],
 )
@@ -546,7 +547,9 @@ def test_a_zip_with_malformed_utf8_entry_name_is_refused_not_a_traceback(
     assert len(stderr.strip().splitlines()) == 1, stderr
 
 
-def test_a_zip_with_corrupt_lzma_data_is_refused_not_a_traceback(tmp_path, capsys):
+def test_a_zip_with_corrupt_lzma_data_is_refused_not_a_traceback(
+    tmp_path: Path, capsys
+):
     path = tmp_path / "addon.zip"
     with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_LZMA) as archive:
         for name, content in TRACKED.items():
@@ -730,9 +733,7 @@ def test_a_directory_holding_only_a_wheel_is_cannot_check(tmp_path: Path, capsys
     assert len(stderr.strip().splitlines()) == 1, stderr
 
 
-def test_a_directory_named_like_an_artifact_is_not_counted(
-    tmp_path: Path, monkeypatch, capsys
-):
+def test_a_directory_named_like_an_artifact_is_not_counted(tmp_path: Path, capsys):
     tracked = CHECK.tracked_add_on(REPO_ROOT)
     _wheel(tmp_path / "clean.whl", tracked)
     (tmp_path / "fake.tar.gz").mkdir()

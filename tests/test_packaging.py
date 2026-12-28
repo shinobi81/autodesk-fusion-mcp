@@ -1587,10 +1587,19 @@ literal pattern to the check and have it refused.
 """
 
 
+def _release_workflow() -> str:
+    """The release workflow without comment lines, so comments cannot satisfy guards."""
+    return "\n".join(
+        line
+        for line in RELEASE_WORKFLOW.read_text(encoding="utf-8").splitlines()
+        if not line.lstrip().startswith("#")
+    )
+
+
 def test_the_release_checks_that_both_artifacts_ship_the_add_in():
     """The wheel's add-in copy is the parcel; a release that ships without it looks
     identical from the outside, so the check runs before publish and is documented."""
-    workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
+    workflow = _release_workflow()
     contributing = (REPO_ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
 
     assert RELEASE_CHECK in workflow
@@ -1611,7 +1620,7 @@ def test_the_release_builds_checks_and_attaches_the_community_store_zip():
     install action, and a zip built from any set but the tracked add-in files would
     ship a broken add-in.  The zip stays out of dist/, because pypi-publish uploads
     every file there and refuses a non-distribution."""
-    workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
+    workflow = _release_workflow()
     contributing = (REPO_ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
 
     build = workflow.index("scripts/build_addon_zip.py")
@@ -1644,11 +1653,10 @@ def test_the_release_builds_checks_and_attaches_the_community_store_zip():
         "`provenance.sigstore.json` and the Community Store zip "
         "`AutodeskFusionMCP-vX.Y.Z.zip` — the five assets a tag is meant to carry"
     ) in normalized
-    assert "Community Store" in contributing
 
 
 def test_the_readme_puts_community_store_above_the_pinned_uvx_install():
-    """Community Store is the no-terminal channel and updates itself; uvx installs a
+    """Community Store installs and updates the add-in without a shell; uvx installs a
     pin.  A reader needs both, in that order, with the source to add."""
     readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
     community = readme.index("### Option A: Community Store")

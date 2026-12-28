@@ -5,8 +5,8 @@ Community Store expects one add-in folder in the archive, named after the manife
 case), holding the manifest, its same-stem entry module and `server/`.  The wheel
 already carries the same tracked files for `--install-addon`; this is the second
 packaging of that set, so `git ls-files addon` is the source of truth and nothing
-untracked - a
-`__pycache__`, a `.env`, an editor file, an untracked manifest - can reach a release.
+untracked - a `__pycache__`, a `.env`, an editor file, an untracked manifest - can
+reach a release.
 
 Entries are written in sorted order with a fixed timestamp and Unix file mode, so a
 rebuild of the same tree on the same interpreter produces identical bytes.  Stdlib only,
@@ -69,6 +69,8 @@ def build(output: Path, root: Path = ROOT, *, tag: str | None = None) -> int:
     rejects a package whose manifest version is not that tag, so a mismatch fails here
     before the asset exists.
     """
+    if not output.name:
+        _refuse(f"{output}: not a file name")
     addon_dir = root / ADD_ON_DIR
     files = CHECK.tracked_add_on(root)
     manifests = CHECK.root_manifests(files)

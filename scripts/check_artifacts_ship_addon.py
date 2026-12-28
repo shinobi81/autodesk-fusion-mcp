@@ -65,7 +65,8 @@ _ARTIFACT_SUFFIXES: tuple[str, ...] = (_WHEEL_SUFFIX, _SDIST_SUFFIX)
 # Windows device names that cannot be used as a file or folder component, matched
 # against the component's stem the way Community Store's extractor does.
 _RESERVED = re.compile(
-    r"(?:con|prn|aux|nul|conin\$|conout\$|com[1-9]|lpt[1-9])", re.IGNORECASE
+    r"(?:con|prn|aux|nul|conin\$|conout\$|com[1-9¹²³]|lpt[1-9¹²³])",
+    re.IGNORECASE,
 )
 
 

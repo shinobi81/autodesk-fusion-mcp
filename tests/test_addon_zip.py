@@ -317,6 +317,16 @@ def test_the_built_zip_passes_the_release_check(tmp_path, capsys):
     assert capsys.readouterr().out.splitlines() == [f"{output}: {matched}"]
 
 
+def test_the_builder_refuses_an_unnamed_output(capsys):
+    with pytest.raises(SystemExit) as refused:
+        BUILD.main(["."])
+
+    assert refused.value.code == 2
+    stderr = capsys.readouterr().err
+    assert "not a file name" in stderr
+    assert len(stderr.strip().splitlines()) == 1, stderr
+
+
 def test_the_builder_refuses_an_unwritable_output(tmp_path, capsys):
     output_is_directory = tmp_path / "output.zip"
     output_is_directory.mkdir()
