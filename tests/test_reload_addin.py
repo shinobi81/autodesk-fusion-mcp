@@ -332,7 +332,7 @@ def test_main_says_what_a_reload_does_not_cover(monkeypatch, capsys):
     # the reload should not need a second edit here to keep the test honest.
     out = capsys.readouterr().out
     assert f"reloaded: {', '.join(module.RELOAD_ORDER)}" in out
-    assert "not reloaded: event_bridge, socket_server, http_server" in out
+    assert "not reloaded: event_bridge, socket_server, http_server, token" in out
 
 
 def test_the_loaded_path_is_asked_for_before_the_reload(monkeypatch):

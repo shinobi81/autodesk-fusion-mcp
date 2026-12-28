@@ -31,12 +31,14 @@ explains most of the system's design:
   the item is cancelled and the client gets a structured `TIMEOUT`.
 - **mutations are never retried** — the client cannot know whether the cancelled item
   ran.
-- **a non-loopback bind requires a token** — the socket is the one entry point to those
-  tools, so a machine that binds past loopback has to prove it holds a secret. The first
-  frame on every connection is `{"type": "auth", "token": ...}`, answered by the socket
-  thread and never queued; anything else gets one `UNAUTHORIZED` envelope and a close.
-  A loopback address or `localhost` requires none, which is what keeps every existing
-  single-machine install unchanged; a token that exists is required there too.
+- **a non-loopback bind requires a token** — both listeners expose those tools, so a
+  machine that binds past loopback has to prove it holds a secret. On the socket the
+  first frame of every connection is `{"type": "auth", "token": ...}`, answered by the
+  socket thread and never queued; anything else gets one `UNAUTHORIZED` envelope and a
+  close. On HTTP every request must present `Authorization: Bearer <token>` and a
+  missing or wrong one gets a typed `401` before dispatch. A loopback address or
+  `localhost` requires none, which is what keeps every existing single-machine install
+  unchanged; a token that exists is required there too.
 
 ## Streamable HTTP in the add-in
 
@@ -45,9 +47,13 @@ The add-in also hosts a stdlib-only stateless MCP Streamable HTTP endpoint on
 from the TCP socket's variables). Every non-`ping` tool command except `report_issue`
 (served in-process) is dispatched through the same `EventBridge` queue; `ping` keeps
 the bridge's fast path, and list/discover/prompt metadata is answered on the HTTP
-handler thread. Phase 1 is loopback only: a non-loopback `FUSION_MCP_HTTP_HOST` logs a
-refusal naming #303 and disables the HTTP listener without affecting startup or the
-legacy TCP socket.
+handler thread. The endpoint uses the same shared token as the TCP socket (#303): when
+a token exists every request requires `Authorization: Bearer <token>`, loopback
+included, and a missing or wrong token gets `401` with a typed `UNAUTHORIZED` refusal
+before dispatch. A non-loopback `FUSION_MCP_HTTP_HOST` without a token logs a refusal
+naming `--init-token`, shows it in a message box, and disables the HTTP listener
+without affecting startup or the legacy TCP socket. Loopback with no token needs no
+header, unchanged.
 
 The endpoint serves modern `2026-07-28` requests and legacy handshake clients on the
 same path:
@@ -74,10 +80,21 @@ Rules applied to every version:
   identical for every caller on a given version.
 - Notifications (including legacy `notifications/initialized`) return `202` with no
   body. JSON-RPC responses posted by a client are refused as invalid body.
-- **Origin validation**: a request with an `Origin` header is allowed only for this
-  loopback endpoint (`http://127.0.0.1:<port>`, `http://localhost:<port>` or the
-  configured loopback host); any other `Origin` gets `403`. A missing `Origin` (the
-  normal CLI case) is allowed.
+- **Authentication**: when a token is configured, `Authorization: Bearer <token>` is
+  required on every request (POST, the non-POST methods, and unsupported methods, which
+  would otherwise reach `BaseHTTPRequestHandler`'s 501) before any path, Origin, body or
+  dispatch check, including on loopback. The token is compared in constant time through
+  `token.py`; a missing, wrong, malformed or duplicated header gets `401` with
+  `WWW-Authenticate: Bearer` and a typed `UNAUTHORIZED` JSON body (`ok`, `error_kind`,
+  `error_message`, `hints`) built from `http_token_refusal()`. No token value is ever
+  logged or echoed, and the 401 hints do not expose the local home path.
+- **Origin validation**: checked after authentication (so an unauthenticated request on
+  a token-armed listener gets `401` first). A request with an `Origin` header is allowed
+  only for this listener's endpoint (`http://127.0.0.1:<port>`,
+  `http://localhost:<port>` or the configured host); any other `Origin` gets `403`. A
+  missing `Origin` (the normal CLI case) is allowed. A browser client on a LAN bind
+  needs `FUSION_MCP_HTTP_HOST` named to that LAN IP rather than `0.0.0.0` so the
+  `Origin` matches; the configured host plus `127.0.0.1` and `localhost` are allowed.
 - **Version routing**: `MCP-Protocol-Version: 2026-07-28` selects the modern path; a
   handshake version or an absent header selects the legacy path. Any other value gets
   `400` with `UnsupportedProtocolVersionError` listing `["2026-07-28", "2025-11-25",
@@ -101,17 +118,17 @@ Rules applied to every version:
 | `src/autodesk_fusion_mcp/hints.py` | error-kind table, imported from the add-in's file by `_canonical.py` |
 | `src/autodesk_fusion_mcp/_mutation_commands.py` | mutation set, the no-op exemptions and their judgement (imported the same way) |
 | `src/autodesk_fusion_mcp/_rules.py` | validation the add-in and mock mode share: refusals, and the sketch-plane `z` note (imported the same way) |
-| `src/autodesk_fusion_mcp/_token.py` | the socket token: filename, environment variables, comparison and refusals (imported the same way) |
+| `src/autodesk_fusion_mcp/_token.py` | the shared token: filename, environment variables, comparison and refusals (imported the same way) |
 | `src/autodesk_fusion_mcp/mock.py` | `--mode mock` responses, so the envelope is testable without Fusion |
 | `src/autodesk_fusion_mcp/_canonical.py` | finds the add-in's `server/` directory and imports the canonical modules above through a private namespace package |
 | `addon/server/socket_server.py` | listener, per-client threads, framing, malformed-input handling, the token handshake |
-| `addon/server/http_server.py` | stateless Streamable HTTP MCP endpoint (dual-era JSON-RPC, Origin/Accept/header rules, bridge dispatch) |
-| `addon/server/token.py` | the socket token: filename, env names, constant-time comparison and both refusals (imported the same way) |
+| `addon/server/http_server.py` | stateless Streamable HTTP MCP endpoint (dual-era JSON-RPC, bearer auth, Origin/Accept/header rules, bridge dispatch) |
+| `addon/server/token.py` | the shared token: filename, env names, constant-time comparison and the refusal factories (imported the same way) |
 | `addon/server/event_bridge.py` | CustomEvent bridge and the work queue |
 | `addon/server/command_handler.py` | the composed `CommandHandler`: `HandlerBase` plus one class per domain, declaring no command itself |
 | `addon/server/handler_base.py` | dispatch (`__init__`, `execute_command`), the attribute tables, and every helper two domains call |
 | `addon/server/handler_*.py` | one module per domain — the list is `COMMAND_MODULES` in `event_bridge.py` — holding its commands and the helpers only they call |
-| `addon/server/{hints,rules,mutation_commands,token}.py` | the canonical error table, validation rules, mutation set and socket token |
+| `addon/server/{hints,rules,mutation_commands,token}.py` | the canonical error table, validation rules, mutation set and shared token |
 | `addon/server/tools.py` | the canonical 106-tool registry, as plain MCP wire dicts |
 | `addon/server/schema_gate.py` | canonical stdlib schema validator and `INVALID_INPUT` refusal |
 | `addon/server/mcp_surface.py` | canonical MCP result formatting, resource/template definitions and prompts |

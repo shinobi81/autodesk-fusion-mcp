@@ -5,14 +5,18 @@ Registers a CustomEvent so all Fusion API calls run on the main thread.
 A TCP socket server (daemon thread) accepts JSON commands and dispatches
 them through an EventBridge.  A stdlib-only Streamable HTTP MCP endpoint
 serves MCP clients on 127.0.0.1:9877/mcp (FUSION_MCP_HTTP_HOST /
-FUSION_MCP_HTTP_PORT override; loopback only in phase 1).
+FUSION_MCP_HTTP_PORT override).
 
 Host/port override via env vars FUSION_MCP_HOST and FUSION_MCP_PORT.
 Set FUSION_MCP_HOST=0.0.0.0 to expose the add-in on all interfaces for
 cross-machine setups (MCP server on a different host).  Any host other than
-loopback requires a socket token: the add-in refuses to start without one, and
-every connection must present it before a command is dispatched (#253).  Create
-it with `autodesk-fusion-mcp --init-token`; the file is
+loopback requires a token: the TCP socket refuses to start without one, and
+every connection must present it before a command is dispatched (#253).  The
+Streamable HTTP endpoint uses the same token: when one exists every request
+must present `Authorization: Bearer <token>` (loopback included), a
+non-loopback FUSION_MCP_HTTP_HOST without one disables only that listener,
+and loopback with no token needs nothing (#303).  Create the token with
+`autodesk-fusion-mcp --init-token`; the file is
 `~/.autodesk-fusion-mcp-token` unless FUSION_MCP_TOKEN_FILE says otherwise.
 """
 
@@ -27,6 +31,13 @@ _server = None
 _http_server = None
 _handler = None
 _log = None
+
+
+def _message_box(text: str) -> None:
+    """Show *text* in Fusion's UI when the interface exposes a message box."""
+    box = getattr(_ui, "messageBox", None)
+    if callable(box):
+        box(text)
 
 
 def run(context) -> None:
@@ -74,17 +85,22 @@ def run(context) -> None:
             )
             port = 9876
 
-        # Read once, here.  ``bind_token`` judges the host and the environment before a
-        # socket exists, so a misconfigured start holds no port and builds no server -
-        # and a loopback bind with no token configured answers (None, None), which is
-        # every existing single-machine install, unchanged.
-        socket_token, refusal = _token.bind_token(host)
+        # Read once, here: both listeners share this token decision and no token file
+        # is read twice.  ``bind_policy`` judges the TCP host before a socket exists, so
+        # a refused TCP start holds no port and builds no server; an HTTP refusal later
+        # leaves the already-started TCP listener running by design.  A loopback bind
+        # with no token configured answers (None, None), which is every existing
+        # single-machine install, unchanged.
+        configured_token = _token.read_token()
+        socket_token, refusal = _token.bind_policy(host, configured_token)
         if refusal is not None:
             _log.error("%s", refusal)
             for hint in refusal.hints:
                 _log.error("  %s", hint)
-            if _ui:
-                _ui.messageBox(f"AutodeskFusionMCP failed to start:\n\n{refusal}")
+            _message_box(
+                "AutodeskFusionMCP failed to start:\n\n"
+                + "\n".join((str(refusal), *refusal.hints))
+            )
             return
 
         _handler = CommandHandler()
@@ -105,24 +121,39 @@ def run(context) -> None:
                 DEFAULT_HTTP_PORT,
             )
             http_port = DEFAULT_HTTP_PORT
-        try:
-            _candidate = StreamableHTTPServer(_bridge, host=http_host, port=http_port)
-            if _candidate.start():
-                _http_server = _candidate
-            else:
-                _http_server = None
-                _log.warning(
-                    "Streamable HTTP MCP endpoint disabled; TCP socket continues on "
-                    "%s:%s",
-                    host,
-                    port,
-                )
-        except Exception:
-            _http_server = None
-            _log.error(
-                "Streamable HTTP MCP endpoint failed to start:\n%s",
-                traceback.format_exc(),
+        http_token, http_refusal = _token.bind_policy(
+            http_host, configured_token, http=True
+        )
+        if http_refusal is not None:
+            _log.error("Streamable HTTP MCP endpoint disabled: %s", http_refusal)
+            for hint in http_refusal.hints:
+                _log.error("  %s", hint)
+            _message_box(
+                "AutodeskFusionMCP Streamable HTTP endpoint disabled:\n\n"
+                + "\n".join((str(http_refusal), *http_refusal.hints))
             )
+            _http_server = None
+        else:
+            try:
+                _candidate = StreamableHTTPServer(
+                    _bridge, host=http_host, port=http_port, token=http_token
+                )
+                if _candidate.start():
+                    _http_server = _candidate
+                else:
+                    _http_server = None
+                    _log.warning(
+                        "Streamable HTTP MCP endpoint disabled; TCP socket continues "
+                        "on %s:%s",
+                        host,
+                        port,
+                    )
+            except Exception:
+                _http_server = None
+                _log.error(
+                    "Streamable HTTP MCP endpoint failed to start:\n%s",
+                    traceback.format_exc(),
+                )
 
         _log.info(
             "AutodeskFusionMCP loaded - server on %s:%s  (log: %s)",
@@ -144,8 +175,7 @@ def run(context) -> None:
 
     except Exception:
         msg = traceback.format_exc()
-        if _ui:
-            _ui.messageBox(f"AutodeskFusionMCP failed to start:\n{msg}")
+        _message_box(f"AutodeskFusionMCP failed to start:\n{msg}")
         print(f"AutodeskFusionMCP startup error:\n{msg}")
 
 

@@ -14,9 +14,15 @@ The endpoint serves both protocol eras on one path (``/mcp``):
 * legacy ``2025-11-25`` / ``2025-06-18`` / ``2025-03-26``: stateless ``initialize``
   with no ``Mcp-Session-Id``, ``notifications/initialized`` -> 202, classic shapes.
 
-It is loopback-only until the bearer-auth follow-up (#303): a non-loopback
-``FUSION_MCP_HTTP_HOST`` logs a refusal and disables this listener without touching
-startup or the legacy TCP socket.
+Authentication reuses the one token in ``token.py`` (#303).  When a token is
+configured (``FUSION_MCP_TOKEN``, or the token file, default
+``~/.autodesk-fusion-mcp-token`` with ``FUSION_MCP_TOKEN_FILE`` overriding the path),
+every HTTP request must present it as
+``Authorization: Bearer <token>``; anything else gets a typed ``401`` refusal before
+dispatch, on loopback too, matching the TCP socket.  Loopback with no token is
+unchanged and needs no header.  A non-loopback ``FUSION_MCP_HTTP_HOST`` without a
+token logs a refusal naming ``--init-token`` and disables this listener without
+touching startup or the legacy TCP socket.
 
 JSON responses give no stream to observe a client disconnect while a handler waits
 on the bridge; a disconnect is noticed only when the response write fails, after the
@@ -135,19 +141,24 @@ _B64_SENTINEL = re.compile(r"^=\?base64\?(?P<payload>.*)\?=$")
 _CANONICAL_DECIMAL = re.compile(r"^-?[0-9]+(\.[0-9]+)?$")
 
 
-def bind_refusal(host: str) -> _hints.Refusal:
-    """Why a non-loopback HTTP host is refused in phase 1 (#303 owns the fix)."""
-    return _hints.Refusal(
-        "INVALID_INPUT",
-        f"Refusing to listen for Streamable HTTP on {host}: phase 1 is loopback only "
-        "(#303)",
-        hints=(
-            "Leave FUSION_MCP_HTTP_HOST unset or set it to a loopback address "
-            "(127.0.0.1, localhost, ::1).",
-            "Non-loopback HTTP requires bearer authentication (#303); the legacy TCP "
-            "socket is unaffected.",
-        ),
-    )
+#: The HTTP start-up refusal, named for the surface so it cannot be confused with the
+#: socket refusal in ``token.py``; ``bind_refusal`` is the #300 test alias.
+http_bind_refusal = _token.http_bind_refusal
+bind_refusal = http_bind_refusal
+
+
+def presented_bearer(headers: list[str]) -> str | None:
+    """The token from one ``Authorization: Bearer <token>`` header, else None.
+
+    Ambiguous duplicates, another scheme, an empty credential and extra words are
+    all no token: ``presented_ok`` then refuses, and no value is echoed anywhere.
+    """
+    if len(headers) != 1:
+        return None
+    parts = headers[0].strip().split()
+    if len(parts) != 2 or parts[0].lower() != "bearer":
+        return None
+    return parts[1]
 
 
 def _decode_header_value(value: str | None) -> str | None:
@@ -238,7 +249,7 @@ def _param_value_matches(
 
 
 class StreamableHTTPServer:
-    """Loopback HTTP server speaking stateless MCP over POST ``/mcp``."""
+    """HTTP server speaking stateless MCP over POST ``/mcp``."""
 
     def __init__(
         self,
@@ -246,10 +257,16 @@ class StreamableHTTPServer:
         host: str = DEFAULT_HTTP_HOST,
         port: int = DEFAULT_HTTP_PORT,
         path: str = DEFAULT_HTTP_PATH,
+        token: str | None = None,
     ):
         self.host = host
         self.port = port
         self.path = path
+        #: The shared secret this listener requires, or None when the gate is off.
+        #: Captured at construction like the socket server's, so a rotated token
+        #: needs an add-in restart and a caller cannot silently outrun ``run()``.
+        #: A blank string is no token, matching ``http_bind_token``.
+        self.token = token.strip() if isinstance(token, str) and token.strip() else None
         self._bridge = event_bridge
         self._httpd: _HTTPServer | None = None
         self._thread: threading.Thread | None = None
@@ -264,8 +281,8 @@ class StreamableHTTPServer:
     def start(self) -> bool:
         if self._running:
             return False
-        if not _token.is_loopback(self.host):
-            refusal = bind_refusal(self.host)
+        if self.token is None and not _token.is_loopback(self.host):
+            refusal = http_bind_refusal(self.host)
             log.error("%s", refusal)
             for hint in refusal.hints:
                 log.error("  %s", hint)
@@ -299,6 +316,10 @@ class StreamableHTTPServer:
             self.port,
             self.path,
         )
+        if self.token is not None:
+            log.info("HTTP bearer token required on every request")
+        else:
+            log.info("Loopback HTTP bind - no bearer token required")
         return True
 
     def stop(self) -> None:
@@ -962,6 +983,23 @@ class StreamableHTTPServer:
         return {"tools": {}, "resources": {}, "prompts": {}}
 
     @staticmethod
+    def auth_refusal() -> tuple[int, str, bytes, dict[str, str]]:
+        """The typed 401 refusal, built from the HTTP factory in ``token.py``."""
+        refusal = _token.http_token_refusal()
+        payload = {
+            "ok": False,
+            "error_kind": refusal.error_kind,
+            "error_message": str(refusal),
+            "hints": list(refusal.hints),
+        }
+        return (
+            401,
+            "application/json",
+            json.dumps(payload).encode("utf-8"),
+            {"WWW-Authenticate": "Bearer"},
+        )
+
+    @staticmethod
     def _json_result(
         request_id: object, result: dict
     ) -> tuple[int, str, bytes, dict[str, str]]:
@@ -1058,8 +1096,37 @@ class _MCPRequest(BaseHTTPRequestHandler):
         self._send(403, "text/plain; charset=utf-8", b"Invalid Origin header")
         return False
 
+    def _check_auth(self) -> bool:
+        expected = self.owner.token
+        if expected is None:
+            return True
+        presented = presented_bearer(self.headers.get_all("Authorization") or [])
+        if presented is not None and _token.presented_ok(presented, expected):
+            return True
+        log.warning("Refused an HTTP request that did not present the bearer token")
+        status, content_type, payload, extra = self.owner.auth_refusal()
+        self._send(status, content_type, payload, extra)
+        return False
+
+    def __getattr__(self, name: str):
+        """Route any unsupported ``do_*`` method through the normal request gate.
+
+        ``BaseHTTPRequestHandler`` answers an undefined method with 501 before any
+        ``do_*`` method runs, which would bypass both authentication and Origin
+        validation.  Returning ``_non_post`` keeps every method behind the same
+        gate and answers 405 (``Allow: POST``) once authenticated.
+        """
+        if name.startswith("do_"):
+            return self._non_post
+        raise AttributeError(
+            f"module {__name__!r}: {type(self).__name__!r} object has no attribute "
+            f"{name!r}"
+        )
+
     def do_POST(self) -> None:
         try:
+            if not self._check_auth():
+                return
             if not self._check_origin():
                 return
             path = urllib.parse.urlsplit(self.path).path
@@ -1121,6 +1188,8 @@ class _MCPRequest(BaseHTTPRequestHandler):
             self._send(status, content_type, payload, extra)
 
     def _non_post(self) -> None:
+        if not self._check_auth():
+            return
         if not self._check_origin():
             return
         path = urllib.parse.urlsplit(self.path).path

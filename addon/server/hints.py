@@ -712,8 +712,9 @@ _RULES: list[tuple[str, str, list[str]]] = [
 #: ``UNAUTHORIZED``.  ``FUSION_REFUSED`` is the easy one to drop - the first draft of
 #: this plan did, and the guard's ``kind in _KNOWN_KINDS`` assertion would have failed
 #: on every ``FUSION_REFUSED`` refusal until someone noticed.  ``UNAUTHORIZED`` never
-#: comes from ``_RULES`` at all: it is typed by the socket handshake and by the add-in's
-#: start-up refusal (``addon/server/token.py``), which no regex sees.
+#: comes from ``_RULES`` at all: it is typed by the socket handshake, the HTTP bearer
+#: gate and the add-in's start-up refusals (``addon/server/token.py``), which no regex
+#: sees.
 _KNOWN_KINDS: frozenset[str] = frozenset(
     {
         "AXIS_OUT_OF_PLANE",
@@ -779,8 +780,10 @@ _KIND_HINTS: dict[str, tuple[str, ...]] = {
         "Report it with the traceback; get_scene_info shows what was written.",
     ),
     "UNAUTHORIZED": (
-        "The add-in's socket requires a token this caller did not present.",
-        "Create it with `autodesk-fusion-mcp --init-token`; both ends read the file.",
+        "The add-in requires a token this caller did not present.",
+        "Create it with `autodesk-fusion-mcp --init-token`, then restart the add-in; "
+        "FUSION_MCP_TOKEN supplies the value and FUSION_MCP_TOKEN_FILE the path. HTTP "
+        "callers send it as Authorization: Bearer.",
     ),
 }
 

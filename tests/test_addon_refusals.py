@@ -188,10 +188,10 @@ def test_the_name_not_found_fallback_names_the_cam_enumeration():
 
 
 def test_the_unauthorized_fallback_names_the_flag():
-    """The socket's own hintless refusal, if one is ever built, still names the fix.
+    """A hintless auth refusal still names the fix.
 
-    Both factories in ``token.py`` pass hints of their own, so nothing reaches this
-    entry today - ``_hints_for`` returns the raiser's hints first.  It is pinned as
+    The refusal factories in ``token.py`` pass hints of their own, so nothing reaches
+    this entry today - ``_hints_for`` returns the raiser's hints first.  It is pinned as
     data, the same way ``NAME_NOT_FOUND``'s entry is: it is the next move an add-in
     author would need, and an entry nothing checks is an entry that drifts.
     """
@@ -202,6 +202,7 @@ def test_the_unauthorized_fallback_names_the_flag():
     assert kind == "UNAUTHORIZED"
     assert hints == list(addon_hints._KIND_HINTS["UNAUTHORIZED"])
     assert any("--init-token" in hint for hint in hints)
+    assert any("Authorization: Bearer" in hint for hint in hints)
 
 
 @pytest.mark.parametrize(

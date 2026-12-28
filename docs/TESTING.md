@@ -144,11 +144,14 @@ rule cannot make the distinction - `name 'x' is not defined` and `3 : invalid re
 point` both arrive as bare strings - and the raising frame is the only evidence of
 whose fault the failure is.
 
-**The socket token is tested at the wire, and one row is structurally unanswerable.**
+**The shared token is tested at both wires, and one row is structurally unanswerable.**
 `tests/test_addon_token.py` owns the module (path precedence, a blank or unreadable file,
-`hmac.compare_digest` against a wrong, wrong-length, non-string and non-ASCII frame, the
+`hmac.compare_digest` against a wrong, wrong-length, non-string and non-ASCII input, the
 `0600` write, and `--init-token` through `CliRunner`), `tests/test_addon_socket.py` drives
-the gate through one `_handle_client` and a started listener, and
+the socket gate through one `_handle_client` and a started listener,
+`tests/test_addon_http.py` drives the HTTP `Authorization: Bearer` gate (missing, wrong,
+wrong-length, duplicate, non-ASCII and wrong-scheme headers all 401 before dispatch,
+loopback parity, startup refusal and no token value in logs), and
 `tests/test_connection.py` drives the real add-in server from the client side - counting
 the handshake, so "once per connection, not once per command" is asserted rather than
 assumed. `tests/test_rules.py` carries the refusal row with a caveat the other rows do
@@ -186,11 +189,11 @@ is narrow, and the script's own output says so: editing a method *body* changes 
 and still prints ok, so reload whenever you have pulled, not only when the check
 complains.
 
-What it cannot cover: `event_bridge.py`, `socket_server.py` and `http_server.py` (and the
-entry module `AutodeskFusionMCP.py`) are not reloaded, and that line is printed only by
-a reload - restart the add-in for those. The socket token is the same kind of gap: the
-server captures it at construction, so a rotated token needs a restart too, and the
-script's line says so. The check also needs an
+What it cannot cover: `event_bridge.py`, `socket_server.py`, `http_server.py` and
+`token.py` (and the entry module `AutodeskFusionMCP.py`) are not reloaded, and that
+line is printed only by a reload - restart the add-in for those. Both listeners capture
+the token at construction, so a rotated token needs a restart too, and the script's
+line says so. The check also needs an
 **open document**, a precondition rather than a printed line: it rides on `execute_code`,
 which resolves the active design, so with none open it fails and says so instead of
 reporting.

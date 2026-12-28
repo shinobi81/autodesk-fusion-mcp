@@ -1,4 +1,4 @@
-"""The add-in socket's one shared secret.
+"""The add-in's one shared secret for the TCP socket and Streamable HTTP.
 
 The add-in's ``addon/server/token.py`` is the one copy: the filename, the two
 environment variables, the comparison and the refusals. This module is the package's

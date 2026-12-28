@@ -26,8 +26,9 @@ afterwards.  ``--check`` changes nothing and stops on the same mismatch.
 imports at module scope, the canonical MCP surface modules (``tools``, ``schema_gate``,
 ``mcp_surface``, ``reporting``), then ``COMMAND_MODULES``, that list being base first
 and ``command_handler`` last.  It does **not** reload ``event_bridge``,
-``socket_server`` or ``http_server`` (nor the entry module ``AutodeskFusionMCP.py``):
-a change in any of them still needs the add-in stopped and restarted.
+``socket_server``, ``http_server`` or ``token`` (nor the entry module
+``AutodeskFusionMCP.py``): a change in any of them still needs the add-in stopped and
+restarted.
 """
 
 from __future__ import annotations
@@ -252,8 +253,8 @@ def main(argv: list[str] | None = None) -> int:
                 return 1
             print(f"reloaded: {', '.join(RELOAD_ORDER)}")
             print(
-                "  not reloaded: event_bridge, socket_server, http_server "
-                "(restart the add-in for those, and for a new socket token)"
+                "  not reloaded: event_bridge, socket_server, http_server, token "
+                "(restart the add-in for those, and for a new token)"
             )
             # Read again: the comparison is against the class the reload produced, not
             # the one it replaced, which is the whole point of reloading first.
@@ -287,7 +288,8 @@ def main(argv: list[str] | None = None) -> int:
         print(
             "\nThe running class is not these files. Reload with "
             "`uv run python scripts/reload_addin.py`, or restart the add-in if the "
-            "change is in event_bridge.py, socket_server.py or http_server.py.",
+            "change is in event_bridge.py, socket_server.py, http_server.py or "
+            "token.py.",
             file=sys.stderr,
         )
         return 1
