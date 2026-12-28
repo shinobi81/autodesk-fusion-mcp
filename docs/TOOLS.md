@@ -170,7 +170,7 @@ parametric: `changed: true` both ways
 | `draw_spline` | ✅ a four-point `fit_points` spline through (20,0)..(26,2) | 2706.1.17 | Fit-point or control-point spline |
 | `create_polygon` | ✅ added a 6-sided R2 cm polygon at (-8,3) | 2706.1.17 | Regular polygon (3–64 sides) |
 | `draw_circles` | ✅ three R0.5 circles at 2 cm spacing in one deferred solve | 2706.1.17 | Several equally spaced circles in one solve — far faster than one call per circle |
-| `add_constraint` | ✅ applied `horizontal` to a sloped `SketchLine` by index<br>✅ made sketch point 5 coincident with curve 0 — point 5 moved `(20,3)` → `(20,0)` and line 4 moved to `(20,0)->(30,0)`, on line 0's extension (its segment spans `(0,0)->(10,0)`) (2707.1.38) (#292)<br>❌ `coincident` `entity_one` `-1` (or `99`) — refused as `INVALID_INPUT`, "entity_one -1 is outside sketch 'Sketch1': it has 7 point(s), indexed 0..6", hinting that coincident takes a POINT for `entity_one` and a CURVE for `entity_two` (2707.1.38) (#292)<br>❌ `coincident` with no `entity_one` — refused as `INVALID_INPUT`, "a coincident constraint needs entity_one (a point index) - sketch 'Sketch1' has 7 point(s)" (2707.1.38) (#292) | 2707.1.38 | Geometric constraint (coincident, parallel, tangent, etc.); `entity_one` is a sketch POINT for `midpoint` and `coincident` |
+| `add_constraint` | ✅ applied `horizontal` to a sloped `SketchLine` by index<br>✅ made sketch point 5 coincident with curve 0 — point 5 moved from `(20,3)` to `(20,0)` and line 4 moved to `(20,0)->(30,0)`, on line 0's extension (its segment spans `(0,0)->(10,0)`) (2707.1.38) (#292)<br>❌ `coincident` `entity_one` `-1` (or `99`) — refused as `INVALID_INPUT`, "entity_one -1 is outside sketch 'Sketch1': it has 7 point(s), indexed 0..6", hinting that coincident takes a POINT for `entity_one` and a CURVE for `entity_two` (2707.1.38) (#292)<br>❌ `coincident` with no `entity_one` — refused as `INVALID_INPUT`, "a coincident constraint needs entity_one (a point index) - sketch 'Sketch1' has 7 point(s)" (2707.1.38) (#292) | 2707.1.38 | Geometric constraint (coincident, parallel, tangent, etc.); `entity_one` is a sketch POINT for `midpoint` and `coincident` |
 | `auto_constrain` | ❌ every case — only a refusal is exercised: `NOT_ENTITLED`, `3 : AutoConstrain is not available since user is restricted` (2026-11-28, `2706.1.17`) — the account, not the call | — | **(2026+)** Auto-constrain a sketch via the AutoConstrain API — 3 result options (thorough / fast / tolerance-adjusting) |
 | `add_dimension` | ✅ applied a `distance` of 10 between two rectangle edges | 2706.1.17 | Driving dimension (distance, angle, radial, diameter) |
 | `offset_curve` | ✅ offset a spline by 1 cm | 2706.1.17 | Offset connected sketch curves |
@@ -208,9 +208,10 @@ in one deferred solve: `added: 3`, `total_curves: 17`
 `SketchLine` by index
 
 **`add_constraint`** — 2026-12-28, `2707.1.38`, #292: made sketch point 5 coincident
-with curve 0 on a 10x5 rectangle plus a separate line — point 5 moved `(20,3)` →
-`(20,0)` and line 4 moved `(20,3)->(30,3)` → `(20,0)->(30,0)`, landing on line 0's
-extension (its segment spans `(0,0)->(10,0)`); `constraint_count` 0 → 1, reply
+with curve 0 on a 10x5 rectangle plus a separate line — point 5 moved from
+`(20,3)` to `(20,0)` and line 4 moved from `(20,3)->(30,3)` to `(20,0)->(30,0)`,
+landing on line 0's extension (its segment spans `(0,0)->(10,0)`); `constraint_count`
+0 -> 1, reply
 `{"sketch": "Sketch1", "constraint_type": "coincident"}` with no `deltas`.
 `entity_one` `-1` and `99` refused as `INVALID_INPUT` naming the 7 points; a
 coincident call with no `entity_one` was refused naming the 7 points and one with no
