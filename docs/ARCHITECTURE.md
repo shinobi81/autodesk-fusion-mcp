@@ -132,7 +132,7 @@ Rules applied to every version:
 
 | Path | Role |
 | --- | --- |
-| `src/autodesk_fusion_mcp/server.py` | deprecated stdio sidecar: wires the canonical surface to the MCP SDK and the TCP connection; emits the stderr-only `--mode socket` warning |
+| `src/autodesk_fusion_mcp/server.py` | stdio MCP server: `--mode mock` (stays) and the deprecated `--mode socket` branch that wires the canonical surface to the TCP connection and emits the stderr-only warning |
 | `src/autodesk_fusion_mcp/connection.py` | deprecated TCP client, newline-delimited JSON, per-command timeouts; removed with TCP in 0.24.0 |
 | `src/autodesk_fusion_mcp/http_client.py` | client for the embedded HTTP endpoint used by the health/reload/audit scripts; bearer token and typed errors |
 | `src/autodesk_fusion_mcp/errors.py` | shared structured `FusionError` used by both transports |

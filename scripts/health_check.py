@@ -43,13 +43,20 @@ import sys
 import time
 
 from autodesk_fusion_mcp.errors import FusionError
-from autodesk_fusion_mcp.http_client import HttpConnection
+from autodesk_fusion_mcp.http_client import HttpConnection, HttpProtocolError
 
 
 def poll(connection: HttpConnection, timeout: float) -> tuple[int, dict]:
     """One health call; returns (exit code, what to print)."""
     try:
         reply = connection.health(timeout=timeout)
+    except HttpProtocolError as exc:
+        return 1, {
+            "answered": False,
+            "ok": False,
+            "error_kind": exc.error_kind,
+            "error": str(exc),
+        }
     except FusionError as exc:
         # A structured refusal from the add-in.  The common one in the field is an
         # add-in loaded before this command existed: a "reload it", not a wedge.
@@ -59,25 +66,20 @@ def poll(connection: HttpConnection, timeout: float) -> tuple[int, dict]:
                 "error_kind": exc.error_kind,
                 "error": "the running add-in has no `health`: reload or restart it",
             }
-        # A 401 is answered by the HTTP gate, not the main thread.
-        answered = exc.error_kind != "UNAUTHORIZED"
         return 1, {
-            "answered": answered,
+            "answered": True,
             "ok": False,
             "error_kind": exc.error_kind,
             "error": str(exc),
         }
-    except ValueError as exc:
-        return 1, {"answered": False, "error_kind": "BAD_REPLY", "error": str(exc)}
     except ConnectionError as exc:
         # The HTTP request timed out before the main thread answered, or the endpoint
         # was unreachable - a wedge, a busy thread, or a lost connection.
         return 1, {"answered": False, "error_kind": "NO_ANSWER", "error": str(exc)}
     if reply.get("ok") is not True:
-        # The add-in answered with a *failure* inside its envelope; `send_command`
-        # only raises for transport-level errors, so this is the only place that sees
-        # it.  The thread did answer, which is why `answered` stays true: a supervisor
-        # must be able to tell this from a wedge.
+        # A connection implementation may hand back an `ok: false` envelope instead
+        # of raising; the thread answered with a failure, which a supervisor must be
+        # able to tell from a wedge.
         return 1, {
             "answered": True,
             "ok": False,

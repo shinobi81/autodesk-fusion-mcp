@@ -38,8 +38,14 @@ def test_readme_naming_the_deprecated_path_points_at_the_removal_and_url():
     assert REMOVAL in readme
     assert ENDPOINT in readme
     client_section = readme.split("### Your MCP client", 1)[1].split("### Across", 1)[0]
-    assert '"type": "http"' in client_section
-    assert '"type": "stdio"' not in client_section
+    client_code = "".join(client_section.split("```")[1::2])
+    assert '"type": "http"' in client_code
+    assert "claude mcp add --transport http" in client_code
+    assert '"url": "http://127.0.0.1:9877/mcp"' in client_code
+    assert '"type": "stdio"' not in client_code
+    assert '"command"' not in client_code
+    assert "uvx" not in client_code
+    assert "--mode socket" not in client_code
 
 
 def test_deprecation_doc_carries_the_window_steps_and_tooling_fate():
@@ -66,6 +72,8 @@ def test_deprecation_doc_carries_the_window_steps_and_tooling_fate():
         "devcontainer/fusion-mcp-wrapper.sh",
         "docs/TESTING.md",
         "addon/server/socket_server.py",
+        "src/autodesk_fusion_mcp/server.py",
+        "fuzz/fuzz_socket_framing.py",
     ):
         assert tool in doc, f"the tooling fate table dropped {tool}"
 
@@ -88,9 +96,11 @@ def test_architecture_agents_llms_and_tooling_pages_keep_the_http_default():
         assert "deprecated" in text.lower(), relative
 
 
-def test_the_deprecated_command_warning_names_the_endpoint_and_removal():
+def test_the_deprecated_command_warning_names_the_endpoint_and_removal(monkeypatch):
     from autodesk_fusion_mcp import server
 
+    monkeypatch.delenv("FUSION_MCP_HTTP_HOST", raising=False)
+    monkeypatch.delenv("FUSION_MCP_HTTP_PORT", raising=False)
     warning = server.socket_deprecation_warning()
 
     assert ENDPOINT in warning

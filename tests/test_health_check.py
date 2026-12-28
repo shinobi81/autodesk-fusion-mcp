@@ -16,6 +16,7 @@ import pathlib
 import pytest
 
 from autodesk_fusion_mcp.errors import FusionError
+from autodesk_fusion_mcp.http_client import HttpProtocolError
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
@@ -246,6 +247,19 @@ def test_a_failed_command_is_reported_as_an_answer_not_a_wedge(
     report = json.loads(capsys.readouterr().out.strip())
     assert report["answered"] is True
     assert report["ok"] is False
+
+
+def test_an_http_protocol_error_is_not_a_main_thread_answer(connection_factory, capsys):
+    """HTTP 4xx/5xx never reached Fusion's main thread, so it is not an answer."""
+    connection_factory(
+        raises=HttpProtocolError("Fusion HTTP endpoint returned HTTP 503", "UNKNOWN")
+    )
+
+    assert CHECK.main(["--json"]) == 1
+    report = json.loads(capsys.readouterr().out.strip())
+    assert report["answered"] is False
+    assert report["ok"] is False
+    assert report["error_kind"] == "UNKNOWN"
 
 
 def test_a_typed_tool_error_still_counts_as_an_answer(connection_factory, capsys):

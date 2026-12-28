@@ -1,7 +1,9 @@
 # Deprecation and migration notes
 
 This page records the one-minor compatibility window agreed in
-[#255](https://github.com/shinobi81/autodesk-fusion-mcp/pull/304): 0.23.0 introduces
+[#255](https://github.com/shinobi81/autodesk-fusion-mcp/issues/255) and the
+[streamable HTTP design](https://github.com/shinobi81/autodesk-fusion-mcp/pull/304):
+0.23.0 introduces
 the embedded Streamable HTTP endpoint as the default transport and **0.24.0** removes
 the legacy TCP socket and the socket-backed stdio sidecar.
 
@@ -23,17 +25,20 @@ The add-in now serves MCP itself on `http://127.0.0.1:9877/mcp`.
 
 During 0.23.x the add-in **also** starts the legacy TCP socket on
 `127.0.0.1:9876` (`FUSION_MCP_HOST` / `FUSION_MCP_PORT`) so an unchanged 0.22.x
-client configured as a stdio sidecar still works:
+client configured as a stdio sidecar still works.  The 0.23.x package keeps
+`--mode socket` too, but that command is deprecated and prints a warning on **stderr
+only** (stdout is the MCP stdio channel) naming `http://127.0.0.1:9877/mcp` and the
+0.24.0 removal:
 
 ```bash
-uvx --from 'git+https://github.com/shinobi81/autodesk-fusion-mcp@v0.22.0' \
-  autodesk-fusion-mcp --mode socket
+uvx autodesk-fusion-mcp --mode socket
 ```
 
-That command is deprecated.  It prints a warning on **stderr only** (stdout is the
-MCP stdio channel) naming `http://127.0.0.1:9877/mcp` and the 0.24.0 removal.  The
-warning text is pinned by `tests/test_deprecation.py` so a later edit cannot drop the
-endpoint or the removal release.
+An unchanged 0.22.x client keeps working against the 0.23.x add-in without printing
+this warning; the warning is what the 0.23.x package adds.  The warning text is pinned
+by `tests/test_deprecation.py` and its stderr-only placement by
+`tests/test_server_protocol.py`, so a later edit cannot drop the endpoint or the
+removal release.
 
 The #253 token behaviour is unchanged through 0.23.x: loopback with no token needs
 nothing, a token that exists is required on both listeners, a non-loopback TCP bind
@@ -48,8 +53,9 @@ and only accepts this endpoint's loopback/configured origins.
 1. Update the add-in (Community Store or `uvx ... --install-addon` at the 0.23.0 tag)
    and restart it.  In the TEXT COMMANDS window it logs the HTTP endpoint on
    `http://127.0.0.1:9877/mcp` and the legacy TCP listener on `127.0.0.1:9876`.
-2. Existing `--mode socket` clients keep working against 0.23.0; the CLI warns on
-   stderr but nothing else changes.
+2. Existing `--mode socket` clients keep working against 0.23.0; the 0.23.x package
+   warns on stderr when run with `--mode socket`, while an unchanged 0.22.x client
+   works without the warning.  Nothing else changes.
 3. To drop the sidecar, change the client entry to the Streamable HTTP URL
    `http://127.0.0.1:9877/mcp` and delete the `uvx ... --mode socket`
    command/arguments.  Run clients on another host with
@@ -67,14 +73,16 @@ and only accepts this endpoint's loopback/configured origins.
 | Path | In 0.23.x | Fate in 0.24.0 |
 | --- | --- | --- |
 | `src/autodesk_fusion_mcp/http_client.py` (`HttpConnection`) | New HTTP client for scripts and monitoring | Stays |
+| `src/autodesk_fusion_mcp/server.py` | Stdio server for `--mode mock` (stays) and the deprecated `--mode socket` branch | Mock stays; socket branch and warning removed in 0.24.0 |
 | `src/autodesk_fusion_mcp/connection.py` (`FusionConnection`) | Used only by the deprecated `--mode socket` sidecar | Removed with the TCP socket and sidecar |
 | `scripts/health_check.py` | Polls `health` through the HTTP endpoint | Stays; same exit-code contract |
-| `scripts/reload_addin.py` | Reloads through HTTP: one `execute_code` call finds the bridge and invokes `reload_handler` on the main thread | Stays; `reload_handler` remains an internal main-thread command |
+| `scripts/reload_addin.py` | Reloads through HTTP: `execute_code` reads the loaded path, one `execute_code` call finds the bridge and invokes `reload_handler` on the main thread, then `execute_code` verifies it | Stays; `reload_handler` remains an internal main-thread command |
 | `scripts/check_fusion_api.py` | Runs the `adsk` audit through HTTP `execute_code` | Stays |
 | `scripts/install-addon.sh` | Prints the HTTP endpoint and notes the TCP deprecation | Stays |
 | `devcontainer/fusion-mcp-bridge.ps1` | Defaults to the HTTP port `9877` | Stays |
 | `devcontainer/fusion-mcp-wrapper.sh` | Legacy TCP relay/wrapper for 0.23.x clients; warns on stderr | Removed; point the client at `http://host.docker.internal:9877/mcp` |
 | `addon/server/socket_server.py`, `socket_server` reload note | Still listening for 0.23.x compatibility | Removed with TCP in 0.24.0 |
+| `fuzz/fuzz_socket_framing.py`, `tests/test_fuzz_targets.py` | Fuzz the 0.23.x socket framing and token gate | Removed with the socket in 0.24.0 |
 | `docs/TESTING.md` | Describes HTTP scripts and the deprecated socket | Socket-wording removed with the socket |
 | `--mode socket` | Works with stderr `DeprecationWarning` | Removed |
 | `--mode mock` | Opt-in stdio development fixture | Stays opt-in |
@@ -82,7 +90,9 @@ and only accepts this endpoint's loopback/configured origins.
 
 ## Guard
 
-`tests/test_deprecation.py` pins the warning and the docs: it checks that the CLI
-warning is stderr-only, names `http://127.0.0.1:9877/mcp` and `0.24.0`, and that
+`tests/test_deprecation.py` pins the warning text and the docs: it checks that the
+text names `http://127.0.0.1:9877/mcp` and `0.24.0`, and that
 README/ARCHITECTURE/AGENTS/this page keep the HTTP default and the removal note
-rather than re-advertising the sidecar as the default.
+rather than re-advertising the sidecar as the default.  `tests/test_server_protocol.py`
+pins that `--mode socket` writes the warning to stderr only and keeps stdout
+protocol-clean.

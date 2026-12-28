@@ -3,9 +3,10 @@
 The add-in serves MCP over ``POST /mcp`` on ``FUSION_MCP_HTTP_HOST`` /
 ``FUSION_MCP_HTTP_PORT`` (default ``127.0.0.1:9877``), separate from the deprecated
 TCP socket's ``FUSION_MCP_HOST`` / ``FUSION_MCP_PORT``.  This module is the package's
-counterpart for scripts and monitoring: it speaks the stateless legacy handshake
-(``2025-11-25``) and sends ``Authorization: Bearer <token>`` whenever the shared token
-is configured, through the same ``_token`` module the add-in uses.
+counterpart for scripts and monitoring: it speaks the stateless legacy protocol
+version (``2025-11-25``) with direct JSON-RPC requests and sends
+``Authorization: Bearer <token>`` whenever the shared token is configured, through the
+same ``_token`` module the add-in uses.
 
 The endpoint returns each tool result as the canonical MCP text rendering, so
 :meth:`HttpConnection.call_tool_fields` parses the ``key: value`` lines the scripts
@@ -25,6 +26,11 @@ from .errors import FusionError
 from .hints import classify as _classify
 
 log = logging.getLogger("autodesk_fusion_mcp.http_client")
+
+
+class HttpProtocolError(FusionError):
+    """An HTTP or JSON-RPC failure before the request reached a tool handler."""
+
 
 DEFAULT_HTTP_HOST = "127.0.0.1"
 DEFAULT_HTTP_PORT = 9877
@@ -94,7 +100,7 @@ def _parse_fields(text: str) -> dict:
         if not line.startswith("  ") or line.startswith("    "):
             continue
         body = line[2:]
-        if body in ("hints:", "deltas:") or body.startswith("deltas:"):
+        if body in ("hints:", "deltas:"):
             continue
         if ": " not in body:
             continue
@@ -109,7 +115,10 @@ def _parse_error(name: str, text: str) -> FusionError:
     header = _ERROR_HEADER.match(lines[0]) if lines else None
     if header is None:
         message = text.strip() or f"{name} failed"
-        fallback_kind, fallback_hints = _classify(message)
+        # The endpoint renders an unregistered tool as ``Unknown tool: <name>``;
+        # map it to the same UNKNOWN_COMMAND kind the add-in's handler uses.
+        classified_text = message.replace("Unknown tool:", "Unknown command:")
+        fallback_kind, fallback_hints = _classify(classified_text)
         return FusionError(
             message, error_kind=fallback_kind, hints=list(fallback_hints)
         )
@@ -140,7 +149,7 @@ def _first_text(result: dict) -> str:
         for block in content:
             if isinstance(block, dict) and block.get("type") == "text":
                 return str(block.get("text", ""))
-    raise FusionError(
+    raise HttpProtocolError(
         "Fusion HTTP endpoint returned a tool result with no text content",
         error_kind="INTERNAL_ERROR",
     )
@@ -181,8 +190,6 @@ class HttpConnection:
             return True
         try:
             self._request("ping", {}, timeout=_PING_TIMEOUT)
-        except FusionError:
-            raise
         except ConnectionError as exc:
             log.error("Failed to connect: %s", exc)
             return False
@@ -269,7 +276,7 @@ class HttpConnection:
         return self._parse_response(status, data)
 
     def _parse_response(self, status: int, data: bytes) -> dict:
-        """Decode one HTTP response, mapping refusals to typed ``FusionError``."""
+        """Decode one HTTP response, mapping HTTP faults to ``HttpProtocolError``."""
         try:
             body = json.loads(data.decode("utf-8")) if data else {}
         except UnicodeDecodeError, ValueError:
@@ -283,7 +290,7 @@ class HttpConnection:
             kind = str(typed.get("error_kind") or "UNAUTHORIZED")
             raw_hints = typed.get("hints")
             hints = list(raw_hints) if isinstance(raw_hints, list) else []
-            raise FusionError(message, error_kind=kind, hints=hints)
+            raise HttpProtocolError(message, error_kind=kind, hints=hints)
         if status != 200:
             message = self._error_message(status, body)
             kind, classified_hints = _classify(message)
@@ -294,9 +301,9 @@ class HttpConnection:
             )
             if isinstance(body, dict) and isinstance(body.get("error_kind"), str):
                 kind = body["error_kind"]
-            raise FusionError(message, error_kind=kind, hints=hints)
+            raise HttpProtocolError(message, error_kind=kind, hints=hints)
         if not isinstance(body, dict):
-            raise FusionError(
+            raise HttpProtocolError(
                 f"Fusion HTTP endpoint sent a non-JSON reply (HTTP {status})",
                 error_kind="UNKNOWN",
             )
@@ -304,10 +311,10 @@ class HttpConnection:
             error = body["error"]
             message = str(error.get("message") or "JSON-RPC error")
             kind, hints = _classify(message)
-            raise FusionError(message, error_kind=kind, hints=list(hints))
+            raise HttpProtocolError(message, error_kind=kind, hints=list(hints))
         result = body.get("result")
         if not isinstance(result, dict):
-            raise FusionError(
+            raise HttpProtocolError(
                 "Fusion HTTP endpoint answered without a result object",
                 error_kind="UNKNOWN",
             )

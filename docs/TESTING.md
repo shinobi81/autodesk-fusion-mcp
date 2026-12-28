@@ -232,8 +232,10 @@ is what keeps it fixed.
 ## The fuzz targets
 
 Four targets live in `fuzz/`: `fuzz_hints_classify`, `fuzz_parameter_units`,
-`fuzz_hole_geometry` and `fuzz_socket_framing`. atheris is **Linux-only and CI-only** -
-it publishes no Windows wheel, and the `fuzz` dependency group in `pyproject.toml` carries
+`fuzz_hole_geometry` and `fuzz_socket_framing`. The socket-framing target and its
+regression tests retire with the TCP socket in 0.24.0 ([DEPRECATIONS.md](DEPRECATIONS.md)).
+atheris is **Linux-only and CI-only** - it publishes no Windows wheel, and the `fuzz`
+dependency group in `pyproject.toml` carries
 a marker that keeps it empty everywhere else. Run them from the repository root, in module
 mode:
 

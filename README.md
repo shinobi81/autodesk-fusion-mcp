@@ -199,8 +199,9 @@ claude mcp add --transport http autodesk-fusion-mcp http://127.0.0.1:9877/mcp
 
 </details>
 
-A client still configured with the 0.22.x `uvx ... --mode socket` stdio command keeps
-working against 0.23.x (the CLI warns on stderr) and must move to the HTTP URL before
+A stdio client still configured with `uvx ... --mode socket` keeps working against a
+0.23.x add-in; the 0.23.x package prints a deprecation warning on stderr (an unchanged
+0.22.x client works without it), and every client must move to the HTTP URL before
 0.24.0. See [docs/DEPRECATIONS.md](docs/DEPRECATIONS.md).
 
 ### Across machines (LAN)
@@ -308,7 +309,7 @@ call is safe.
 | --- | --- |
 | Client cannot reach `http://127.0.0.1:9877/mcp` / `Connection refused` | The add-in isn't running, or its HTTP listener is disabled (for example a non-loopback `FUSION_MCP_HTTP_HOST` without a token). Shift+S → Add-Ins → Run and check `~/autodeskfusionmcp.log`. |
 | HTTP `401` / `UNAUTHORIZED` | A shared token exists, so every HTTP request needs `Authorization: Bearer <token>` on the `http://127.0.0.1:9877/mcp` endpoint (loopback included). Create it with `autodesk-fusion-mcp --init-token` or remove the token file and restart the add-in. |
-| `DeprecationWarning: --mode socket …` on stderr | Expected on a 0.22.x stdio client during 0.23.x. Move the client to the HTTP URL; `--mode socket` and TCP are removed in 0.24.0. |
+| `DeprecationWarning: --mode socket …` on stderr | Expected when the 0.23.x package runs `--mode socket` (an unchanged 0.22.x client keeps working without it). Move the client to the HTTP URL; `--mode socket` and TCP are removed in 0.24.0. |
 | Every call times out | Fusion's main thread is blocked — a modal dialog, or a long computation. |
 | `create_sketch` geometry is offset | You passed `z` to a draw tool; it is ignored. Use `create_sketch(z_offset=…)`. |
 | `NOT_ENTITLED` on `auto_constrain` | Fusion refuses that API for your account. Retrying will not help. |

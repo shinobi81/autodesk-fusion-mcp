@@ -16,6 +16,7 @@ from autodesk_fusion_mcp import _token, http_client
 from autodesk_fusion_mcp.errors import FusionError
 from autodesk_fusion_mcp.http_client import (
     HttpConnection,
+    HttpProtocolError,
     _first_text,
     _parse_error,
     _parse_fields,
@@ -250,6 +251,18 @@ def test_a_tool_error_becomes_a_typed_fusion_error(endpoint, clean_token):
     assert raised.value.traceback.startswith("Traceback")
 
 
+def test_an_unregistered_tool_maps_to_unknown_command(endpoint, clean_token):
+    """The endpoint says Unknown tool, not a typed body; map it to UNKNOWN_COMMAND."""
+    server, _bridge = endpoint
+    conn = HttpConnection(host="127.0.0.1", port=server.port)
+
+    with pytest.raises(FusionError) as raised:
+        conn.call_tool_fields("no_such_tool", {})
+
+    assert raised.value.error_kind == "UNKNOWN_COMMAND"
+    assert "Unknown tool: no_such_tool" in str(raised.value)
+
+
 def test_bearer_token_is_sent_when_configured(endpoint, clean_token, monkeypatch):
     server, _bridge = endpoint
     token = "a" * 64
@@ -268,7 +281,7 @@ def test_bearer_token_is_sent_when_configured(endpoint, clean_token, monkeypatch
 def test_http_refusals_and_malformed_replies_are_errors(endpoint, clean_token):
     server, _bridge = endpoint
     conn = HttpConnection(host="127.0.0.1", port=server.port, path="/wrong")
-    with pytest.raises(FusionError) as not_found:
+    with pytest.raises(HttpProtocolError) as not_found:
         conn.connect()
     assert not_found.value.error_kind == "UNKNOWN"
     assert "HTTP 404" in str(not_found.value)
@@ -293,9 +306,12 @@ def test_http_refusals_and_malformed_replies_are_errors(endpoint, clean_token):
 
 
 def test_transport_exceptions_become_connection_errors(monkeypatch):
+    created: list = []
+
     class BrokenConnection:
         def __init__(self, *args, **kwargs):
             self.closed = False
+            created.append(self)
 
         def request(self, *args, **kwargs):
             raise TimeoutError("timed out")
@@ -308,23 +324,27 @@ def test_transport_exceptions_become_connection_errors(monkeypatch):
 
     with pytest.raises(ConnectionError, match="timed out"):
         conn._request("ping", {}, timeout=0.1)
+    assert created and created[-1].closed is True
 
 
 def test_unreachable_health_still_maps_through_transport(monkeypatch):
     """Health's timeout is a transport failure; the caller maps it to NO_ANSWER."""
+    created: list = []
 
     class BrokenConnection:
         def __init__(self, *args, **kwargs):
-            pass
+            self.closed = False
+            created.append(self)
 
         def request(self, *args, **kwargs):
             raise ConnectionRefusedError("refused")
 
         def close(self):
-            pass
+            self.closed = True
 
     monkeypatch.setattr(http_client.http.client, "HTTPConnection", BrokenConnection)
     conn = HttpConnection(host="127.0.0.1", port=9877)
 
     with pytest.raises(ConnectionError):
         conn.health()
+    assert created and created[-1].closed is True
