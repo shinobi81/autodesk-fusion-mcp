@@ -22,7 +22,7 @@ from collections.abc import Iterator
 from typing import Any, ClassVar, cast
 
 from .appearance import FakeAppearances
-from .bodies import FakeBody, FakeFace, FakePhysicalProperties
+from .bodies import FakeBody, FakeBoundingBox, FakeFace, FakePhysicalProperties
 from .collection import FakeCollection, FakeDeletable, FakeItemCollection
 from .features import (
     FakeAnalyses,
@@ -221,6 +221,30 @@ def _component_mass(component) -> float:
     for occurrence in component.occurrences:
         mass += _component_mass(occurrence.component)
     return mass
+
+
+def _component_bounding_box(component) -> FakeBoundingBox | None:
+    """The union of a component's own bodies and those of every occurrence below it.
+
+    The root's box is read by ``_snapshot`` and ``_orient_camera``; deriving it from
+    the children keeps it in step with fixture bodies added after construction, the
+    same way ``physicalProperties`` derives the mass.  Occurrence placement transforms
+    are not applied - the same limit as ``get_bounding_box``'s component union in the
+    handler - and ``None`` means no body was reachable.
+    """
+    boxes = [body.boundingBox for body in component.bRepBodies]
+    for occurrence in component.occurrences:
+        child = _component_bounding_box(occurrence.component)
+        if child is not None:
+            boxes.append(child)
+    if not boxes:
+        return None
+    lows = [box.minPoint.coords() for box in boxes]
+    highs = [box.maxPoint.coords() for box in boxes]
+    return FakeBoundingBox(
+        min_point=tuple(min(low[i] for low in lows) for i in range(3)),
+        max_point=tuple(max(high[i] for high in highs) for i in range(3)),
+    )
 
 
 def _all_occurrences(component) -> list:
@@ -1572,6 +1596,15 @@ class FakeRoot:
         ``FakeComponent.allOccurrences``.
         """
         return FakeItemCollection(_all_occurrences(self))
+
+    @property
+    def boundingBox(self) -> FakeBoundingBox | None:
+        """``Component.boundingBox`` on the root: the union of every body's box.
+
+        Derived from the fixture bodies and their occurrences, so a test's box is the
+        one it gave the body rather than a parallel number it has to keep in step.
+        """
+        return _component_bounding_box(self)
 
     @property
     def physicalProperties(self) -> FakePhysicalProperties:

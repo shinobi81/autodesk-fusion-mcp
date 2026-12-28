@@ -24,7 +24,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from tests.fakes.bodies import FakeBody, FakePhysicalProperties
+from tests.fakes.bodies import FakeBody, FakeBoundingBox, FakePhysicalProperties
 from tests.fakes.design import FakeDesign
 from tests.fakes.runtime import FakeMatrix3D
 
@@ -99,6 +99,27 @@ def test_the_snapshot_counts_a_component_body_once(handler_module):
 
     assert snapshot["body_count"] == 2
     assert snapshot["mass_g"] == pytest.approx(235.5)
+
+
+def test_the_snapshot_reads_the_box_and_mass_from_a_plain_fake_root(handler_module):
+    """``FakeRoot`` itself carries both measures, so no subclass has to supply them."""
+    design = FakeDesign(
+        bodies=[
+            FakeBody(
+                "Body1",
+                bounding_box=FakeBoundingBox((1.0, 2.0, 3.0), (4.0, 6.0, 8.0)),
+                physical_properties=FakePhysicalProperties(0.25),
+            )
+        ]
+    )
+
+    snapshot = _handler(handler_module, design)._snapshot()
+
+    assert snapshot["bbox"] == {
+        "min": [1.0, 2.0, 3.0],
+        "max": [4.0, 6.0, 8.0],
+    }
+    assert snapshot["mass_g"] == pytest.approx(250.0)
 
 
 def test_a_body_added_inside_a_component_moves_the_mass_by_its_own_weight(

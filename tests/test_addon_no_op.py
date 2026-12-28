@@ -16,7 +16,6 @@ and it is what these tests pin.
 from __future__ import annotations
 
 import pathlib
-from types import SimpleNamespace
 
 import pytest
 
@@ -30,7 +29,7 @@ from addon.server.mutation_commands import (
     NO_OP_EXEMPT,
     no_op_warning,
 )
-from tests.fakes.bodies import FakeBody, FakeBoundingBox
+from tests.fakes.bodies import FakeBody, FakeBoundingBox, FakePhysicalProperties
 from tests.fakes.design import FakeDesign, FakeRoot
 
 UNCHANGED = {
@@ -340,27 +339,7 @@ def _result(handler, command: str, **params):
     return handler.execute_command({"type": command, "params": params})["result"]
 
 
-class _MeasuredRoot(FakeRoot):
-    """``FakeRoot`` plus the two shapes ``_snapshot`` reads, with the numbers pinned.
-
-    ``FakeRoot`` answers a ``physicalProperties`` derived from its fixture bodies and
-    carries no ``boundingBox``, so a snapshot taken through it reports an unread box -
-    and a design nothing was read from is exactly what must *not* be judged.  This root
-    pins the mass and the box instead, so "unchanged" in these tests means measured
-    twice, on numbers the test chose.
-    """
-
-    def __init__(self, design, mass_kg: float, box: FakeBoundingBox | None):
-        super().__init__(design=design, bodies=[FakeBody("Body1")])
-        self.boundingBox = box
-        self._mass_kg = mass_kg
-
-    @property
-    def physicalProperties(self):
-        return SimpleNamespace(mass=self._mass_kg)
-
-
-class _UnreadableMassRoot(_MeasuredRoot):
+class _UnreadableMassRoot(FakeRoot):
     """A design whose mass cannot be read, as one with a closed document cannot."""
 
     @property
@@ -368,33 +347,50 @@ class _UnreadableMassRoot(_MeasuredRoot):
         raise RuntimeError("4 : An API Object refers to a deleted Object")
 
 
-class _MassLostAfterTheCallRoot(_MeasuredRoot):
+class _MassLostAfterTheCallRoot(FakeRoot):
     """Readable before the call, unreadable after it - a document invalidated mid-call.
 
     The reply must keep the number it did measure and blank only the delta.
     """
 
-    reads = 0
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.reads = 0
 
     @property
     def physicalProperties(self):
         self.reads += 1
         if self.reads > 1:
             raise RuntimeError("4 : An API Object refers to a deleted Object")
-        return SimpleNamespace(mass=self._mass_kg)
+        return super().physicalProperties
+
+
+class _UnreadableBoxRoot(FakeRoot):
+    """A design whose box cannot be read, as one with a closed document cannot."""
+
+    @property
+    def boundingBox(self):
+        raise RuntimeError("4 : An API Object refers to a deleted Object")
 
 
 _BOX = FakeBoundingBox(min_point=(0.0, 0.0, 0.0), max_point=(1.0, 1.0, 1.0))
 
 
-def _measured_design(
-    root_class=_MeasuredRoot,
-    mass_kg: float = 7.85,
-    box: FakeBoundingBox | None = _BOX,
-):
-    """A one-body design whose snapshot is measured, not guessed."""
-    design = FakeDesign(bodies=[FakeBody("Body1")])
-    design.rootComponent = root_class(design, mass_kg, box)
+def _measured_design(root_class=FakeRoot, mass_kg: float = 7.85):
+    """A one-body design whose snapshot is measured through ``FakeRoot`` itself."""
+    design = FakeDesign(
+        bodies=[
+            FakeBody(
+                "Body1",
+                bounding_box=_BOX,
+                physical_properties=FakePhysicalProperties(mass_kg),
+            )
+        ]
+    )
+    if root_class is not FakeRoot:
+        design.rootComponent = root_class(
+            design, bodies=list(design.rootComponent.bRepBodies)
+        )
     return design
 
 
@@ -456,7 +452,7 @@ def test_an_unreadable_mass_is_reported_as_unknown_not_as_zero(bound_handler):
 
 def test_a_design_with_bodies_and_no_bounding_box_is_not_judged(bound_handler):
     """The other unreadable measure, through the envelope this time."""
-    handler = bound_handler(_measured_design(box=None))
+    handler = bound_handler(_measured_design(root_class=_UnreadableBoxRoot))
 
     result = _result(handler, "execute_code", code=NO_OP_WRITE)
 
