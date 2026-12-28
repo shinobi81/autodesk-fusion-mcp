@@ -167,15 +167,12 @@ def _ci_step_start(lines: list[str], name: str) -> int | None:
     )
 
 
-def _ci_step_lines(name: str) -> list[str]:
-    """The lines of ci.yml's ``- name: <name>`` step, header to the next step.
-
-    Scoped to the step rather than to the file: a command that exists somewhere in
-    the workflow gates nothing when the job around it never runs.  Returns ``[]``
-    when the step is gone, which the caller reports.
-    """
-    lines = _ci_lines()
-    start = _ci_step_start(lines, name)
+def _step_lines(lines: list[str], name: str, next_step_prefix: str) -> list[str]:
+    """A ``- name: <name>`` step's lines, header to the next step at its indent."""
+    start = next(
+        (i for i, line in enumerate(lines) if line.strip() == f"- name: {name}"),
+        None,
+    )
     if start is None:
         return []
     indent = len(lines[start]) - len(lines[start].lstrip())
@@ -184,12 +181,22 @@ def _ci_step_lines(name: str) -> list[str]:
         (
             offset
             for offset, line in enumerate(rest)
-            if line.strip().startswith("- name:")
+            if line.strip().startswith(next_step_prefix)
             and len(line) - len(line.lstrip()) == indent
         ),
         len(rest),
     )
     return [lines[start], *rest[:end]]
+
+
+def _ci_step_lines(name: str) -> list[str]:
+    """The lines of ci.yml's ``- name: <name>`` step, header to the next step.
+
+    Scoped to the step rather than to the file: a command that exists somewhere in
+    the workflow gates nothing when the job around it never runs.  Returns ``[]``
+    when the step is gone, which the caller reports.
+    """
+    return _step_lines(_ci_lines(), name, "- name:")
 
 
 def _ci_lint_step_lines() -> list[str]:
@@ -1587,8 +1594,10 @@ not expand the glob - PowerShell and cmd on this project's primary OS - would ha
 literal pattern to the check and have it refused.
 """
 
+TAG_VERSION_STEP = "Check the tag names the tree's version"
 TAG_VERSION_EXTRACT = (
-    "version=$(sed -n 's/^version = \"\\(.*\\)\"$/\\1/p' pyproject.toml)"
+    "version=$(sed -n '/^\\[project\\]/,/^\\[/s/^version = \"\\(.*\\)\"$/\\1/p' "
+    "pyproject.toml)"
 )
 TAG_VERSION_PRESENT = (
     '[ -n "$version" ] || { echo "pyproject.toml has no version line"; exit 1; }'
@@ -1671,28 +1680,37 @@ def test_the_release_builds_checks_and_attaches_the_community_store_zip():
 
 def _release_step_lines(name: str) -> list[str]:
     """The lines of release.yml's ``- name: <name>`` step, header to the next step."""
-    lines = _release_workflow().splitlines()
-    start = next(
-        (i for i, line in enumerate(lines) if line.strip() == f"- name: {name}"),
-        None,
-    )
-    if start is None:
-        return []
-    indent = len(lines[start]) - len(lines[start].lstrip())
-    rest = lines[start + 1 :]
-    end = next(
-        (
-            offset
-            for offset, line in enumerate(rest)
-            if line.strip().startswith("- ")
-            and len(line) - len(line.lstrip()) == indent
-        ),
-        len(rest),
-    )
-    return [lines[start], *rest[:end]]
+    return _step_lines(_release_workflow().splitlines(), name, "- ")
 
 
-def test_the_release_refuses_a_tag_that_does_not_name_the_tree_version():
+def _run_tag_guard(
+    cwd: Path, ref: str | None = None, script: str | None = None
+) -> subprocess.CompletedProcess:
+    """Run the guard (or one extraction command) in *cwd*, optionally with a ref."""
+    guard_lines = (
+        TAG_VERSION_EXTRACT,
+        TAG_VERSION_PRESENT,
+        TAG_VERSION_COMPARE,
+        TAG_VERSION_REFUSAL,
+    )
+    env = dict(os.environ)
+    if ref is not None:
+        env["GITHUB_REF_NAME"] = ref
+    return subprocess.run(
+        [_bash(), "-c", script if script is not None else "\n".join(guard_lines)],
+        cwd=cwd,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+
+
+def test_the_release_refuses_a_tag_that_does_not_name_the_tree_version(
+    tmp_path: Path,
+):
     """A v* tag publishes the tree, so its name must match pyproject's version; the
     guard runs before setup/build and its extraction reads the value the suite sees."""
     workflow = _release_workflow()
@@ -1703,33 +1721,29 @@ def test_the_release_refuses_a_tag_that_does_not_name_the_tree_version():
         TAG_VERSION_COMPARE,
         TAG_VERSION_REFUSAL,
     )
-    for line in guard_lines:
-        assert line in workflow
 
-    positions = [workflow.index(line) for line in guard_lines]
-    assert positions == sorted(positions), "guard lines are not in execution order"
-    checkout = workflow.index("uses: actions/checkout@")
-    setup_uv = workflow.index("uses: astral-sh/setup-uv@")
-    build = workflow.index("uv build")
-    assert checkout < positions[0] and positions[-1] < setup_uv < build
-
-    step = _release_step_lines("Check the tag names the tree's version")
+    step = _release_step_lines(TAG_VERSION_STEP)
     assert step, "release.yml has no tag-version guard step"
+    stripped = [line.strip() for line in step]
+    for line in guard_lines:
+        assert line in stripped, (
+            f"the tag-version guard step is missing {line!r} verbatim"
+        )
+    positions = [stripped.index(line) for line in guard_lines]
+    assert positions == sorted(positions), "guard lines are not in execution order"
     disarmed = [
-        line.strip()
-        for line in step
-        if line.strip().startswith(("if:", "continue-on-error:"))
+        line for line in stripped if line.startswith(("if:", "continue-on-error:"))
     ]
     assert disarmed == [], f"the tag-version guard must not be conditional: {disarmed}"
 
-    extracted = subprocess.run(
-        [_bash(), "-c", f"{TAG_VERSION_EXTRACT}; printf '%s' \"$version\""],
-        cwd=REPO_ROOT,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
+    checkout = workflow.index("uses: actions/checkout@")
+    guard = workflow.index(f"- name: {TAG_VERSION_STEP}")
+    setup_uv = workflow.index("uses: astral-sh/setup-uv@")
+    build = workflow.index("uv build")
+    assert checkout < guard < setup_uv < build
+
+    extracted = _run_tag_guard(
+        REPO_ROOT, script=f"{TAG_VERSION_EXTRACT}; printf '%s' \"$version\""
     )
     assert extracted.returncode == 0, extracted.stderr
     expected = _pyproject()["project"]["version"]
@@ -1738,21 +1752,35 @@ def test_the_release_refuses_a_tag_that_does_not_name_the_tree_version():
         f"pyproject.toml: expected {expected!r}, got {extracted.stdout!r}"
     )
 
-    mismatch = "v9.9.9"
-    refused = subprocess.run(
-        [_bash(), "-c", "\n".join(guard_lines)],
-        cwd=REPO_ROOT,
-        env={**os.environ, "GITHUB_REF_NAME": mismatch},
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
-    )
+    positive = _run_tag_guard(REPO_ROOT, ref=f"v{expected}")
+    assert positive.returncode == 0, positive.stdout
+    assert positive.stdout == ""
+
+    mismatch = f"v{expected}-scratch"
+    refused = _run_tag_guard(REPO_ROOT, ref=mismatch)
     assert refused.returncode != 0
     assert f"tag {mismatch} does not name the tree's version {expected}" in (
         refused.stdout
     )
+
+    scoped = tmp_path / "scoped"
+    scoped.mkdir()
+    (scoped / "pyproject.toml").write_text(
+        '[project]\nversion = "1.2.3"\n\n[tool.other]\nversion = "9.9.9"\n',
+        encoding="utf-8",
+    )
+    chosen = _run_tag_guard(
+        scoped, script=f"{TAG_VERSION_EXTRACT}; printf '%s' \"$version\""
+    )
+    assert chosen.returncode == 0, chosen.stderr
+    assert chosen.stdout == "1.2.3"
+
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    (empty / "pyproject.toml").write_text('[project]\nname = "x"\n', encoding="utf-8")
+    unreadable = _run_tag_guard(empty, ref=f"v{expected}")
+    assert unreadable.returncode != 0
+    assert "pyproject.toml has no version line" in unreadable.stdout
 
     normalized = " ".join(contributing.split())
     assert "refuses a tag that does not name the tree's version" in normalized
