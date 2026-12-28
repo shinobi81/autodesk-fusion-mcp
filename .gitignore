@@ -26,9 +26,13 @@ Thumbs.db
 
 .worktrees
 
-# local planning notes — design/spec docs and the SDD ledger stay out of the repo
+# local planning notes — design/spec docs and the SDD ledger stay out of the repo;
+# the one tracked exception is the RFC design note #255 required under specs/.
 .superpowers/
-docs/superpowers/
+docs/superpowers/*
+!docs/superpowers/specs/
+docs/superpowers/specs/*
+!docs/superpowers/specs/2026-12-28-streamable-http-in-addin-design.md
 
 # review/PR scratch files: a 'git add -A' must not swallow these.
 # The pattern is deliberately broad: a review pass also writes `.pr_pass1…` and
