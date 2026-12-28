@@ -179,7 +179,7 @@ and this rule replaces them.
    same way; `release.yml` builds and checks it before anything publishes:
 
    ```bash
-   uv run --no-project python scripts/build_addon_zip.py assets/AutodeskFusionMCP-vX.Y.Z.zip
+   uv run --no-project python scripts/build_addon_zip.py --tag vX.Y.Z assets/AutodeskFusionMCP-vX.Y.Z.zip
    uv run --no-project python scripts/check_artifacts_ship_addon.py assets/AutodeskFusionMCP-vX.Y.Z.zip
    ```
 
@@ -196,7 +196,9 @@ and this rule replaces them.
    the zip there is no package Community Store can install, so the palette shows the
    add-in without an install action; the workflow builds and checks the zip before
    publishing, so a zip that cannot be built or carries anything but the tracked
-   add-on files fails there.
+   add-on files fails there. The zip build also refuses a tag that is not
+   `v<manifest version>`, because Community Store rejects a package whose manifest
+   version is not its release tag.
 
    The PyPI publisher is configured once, in the PyPI UI, before the first tag that
    carries the step. A *pending* publisher creates the project on first upload:

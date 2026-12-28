@@ -120,7 +120,7 @@ leave two halves that nothing checks against each other, and the symptom of a mi
 a refusal that reads like a bug. Each release publishes the wheel, the sdist, the
 Community Store zip (`AutodeskFusionMCP-vX.Y.Z.zip`), an
 [SBOM](https://github.com/shinobi81/autodesk-fusion-mcp/releases) and a sigstore
-test-build-provenance attestation for exactly this reason.
+build-provenance attestation for exactly this reason.
 
 **Working on the add-in.** From a clone, `./scripts/install-addon.sh` symlinks `addon/`
 into Fusion's AddIns directory, so edits are picked up on the next add-in restart. A

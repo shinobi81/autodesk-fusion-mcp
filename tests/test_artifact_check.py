@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib.util
 import io
 import subprocess
+import sys
 import tarfile
 import zipfile
 from pathlib import Path
@@ -160,6 +161,16 @@ def test_a_zip_with_a_byte_difference_is_a_finding(tmp_path: Path, monkeypatch, 
     assert f"{path}: server/hints.py differs from the tracked file" in stderr
 
 
+def _replace_first_entry(
+    path: Path, *, local_offset: int, central_offset: int, value: int
+) -> None:
+    """Patch one header byte of the first zip entry and its central-directory copy."""
+    data = bytearray(path.read_bytes())
+    data[data.index(b"PK\x03\x04") + local_offset] = value
+    data[data.index(b"PK\x01\x02") + central_offset] = value
+    path.write_bytes(bytes(data))
+
+
 def test_a_zip_folder_not_named_after_its_manifest_is_refused(tmp_path: Path, capsys):
     path = _addon_zip(tmp_path / "addon.zip", TRACKED, folder="WrongName")
 
@@ -182,7 +193,63 @@ def test_a_zip_with_files_outside_the_add_in_folder_is_refused(tmp_path: Path, c
 
     assert refused.value.code == 2
     stderr = capsys.readouterr().err
-    assert "README.md" in stderr
+    assert "README.md is outside the add-in folder" in stderr
+    assert len(stderr.strip().splitlines()) == 1, stderr
+
+
+def test_an_empty_zip_is_refused(tmp_path: Path, capsys):
+    path = tmp_path / "addon.zip"
+    with zipfile.ZipFile(path, "w"):
+        pass
+
+    with pytest.raises(SystemExit) as refused:
+        CHECK.read_artifact(path)
+
+    assert refused.value.code == 2
+    stderr = capsys.readouterr().err
+    assert "add-in folder" in stderr
+    assert len(stderr.strip().splitlines()) == 1, stderr
+
+
+def test_a_zip_without_a_manifest_is_refused(tmp_path: Path, capsys):
+    path = _addon_zip(
+        tmp_path / "addon.zip",
+        {k: v for k, v in TRACKED.items() if not k.endswith(".manifest")},
+    )
+
+    with pytest.raises(SystemExit) as refused:
+        CHECK.read_artifact(path)
+
+    assert refused.value.code == 2
+    stderr = capsys.readouterr().err
+    assert "must hold one manifest" in stderr
+    assert len(stderr.strip().splitlines()) == 1, stderr
+
+
+def test_a_zip_with_two_manifests_is_refused(tmp_path: Path, capsys):
+    path = _addon_zip(tmp_path / "addon.zip", {**TRACKED, "Other.manifest": b"{}"})
+
+    with pytest.raises(SystemExit) as refused:
+        CHECK.read_artifact(path)
+
+    assert refused.value.code == 2
+    stderr = capsys.readouterr().err
+    assert "Other.manifest" in stderr
+    assert len(stderr.strip().splitlines()) == 1, stderr
+
+
+def test_a_zip_without_its_entry_point_is_refused(tmp_path: Path, capsys):
+    path = _addon_zip(
+        tmp_path / "addon.zip",
+        {k: v for k, v in TRACKED.items() if k != "AutodeskFusionMCP.py"},
+    )
+
+    with pytest.raises(SystemExit) as refused:
+        CHECK.read_artifact(path)
+
+    assert refused.value.code == 2
+    stderr = capsys.readouterr().err
+    assert "AutodeskFusionMCP.py" in stderr
     assert len(stderr.strip().splitlines()) == 1, stderr
 
 
@@ -196,7 +263,55 @@ def test_a_zip_with_a_traversal_entry_is_refused(tmp_path: Path, capsys):
 
     assert refused.value.code == 2
     stderr = capsys.readouterr().err
+    assert "unsafe entry" in stderr
     assert "escape.py" in stderr
+    assert len(stderr.strip().splitlines()) == 1, stderr
+
+
+def test_a_zip_with_a_traversal_directory_entry_is_refused(tmp_path: Path, capsys):
+    path = _addon_zip(tmp_path / "addon.zip", TRACKED)
+    with zipfile.ZipFile(path, "a") as archive:
+        archive.writestr("AutodeskFusionMCP/../evil/", b"")
+
+    with pytest.raises(SystemExit) as refused:
+        CHECK.read_artifact(path)
+
+    assert refused.value.code == 2
+    stderr = capsys.readouterr().err
+    assert "unsafe entry" in stderr
+    assert len(stderr.strip().splitlines()) == 1, stderr
+
+
+def test_a_zip_with_a_drive_qualified_entry_is_refused(tmp_path: Path, capsys):
+    path = _addon_zip(tmp_path / "addon.zip", TRACKED)
+    with zipfile.ZipFile(path, "a") as archive:
+        archive.writestr("C:/evil.py", b"")
+
+    with pytest.raises(SystemExit) as refused:
+        CHECK.read_artifact(path)
+
+    assert refused.value.code == 2
+    stderr = capsys.readouterr().err
+    assert "unsafe entry" in stderr
+    assert len(stderr.strip().splitlines()) == 1, stderr
+
+
+def test_a_zip_with_a_backslash_entry_is_refused(tmp_path: Path, capsys):
+    path = _addon_zip(tmp_path / "addon.zip", TRACKED)
+    with zipfile.ZipFile(path, "a") as archive:
+        archive.writestr("AutodeskFusionMCP/evil.py", b"")
+    # zipfile normalises a backslash while writing, so patch the stored name in place.
+    patch = path.read_bytes().replace(
+        b"AutodeskFusionMCP/evil.py", b"AutodeskFusionMCP\\evil.py"
+    )
+    path.write_bytes(patch)
+
+    with pytest.raises(SystemExit) as refused:
+        CHECK.read_artifact(path)
+
+    assert refused.value.code == 2
+    stderr = capsys.readouterr().err
+    assert "unsafe entry" in stderr
     assert len(stderr.strip().splitlines()) == 1, stderr
 
 
@@ -214,6 +329,80 @@ def test_a_zip_with_a_repeated_entry_is_refused(tmp_path: Path, capsys):
     assert refused.value.code == 2
     stderr = capsys.readouterr().err
     assert "server/hints.py" in stderr
+    assert len(stderr.strip().splitlines()) == 1, stderr
+
+
+def test_a_duplicate_entry_refusal_is_one_line_on_the_cli(tmp_path: Path):
+    path = _addon_zip(tmp_path / "addon.zip", TRACKED)
+    with (
+        pytest.warns(UserWarning, match="Duplicate name"),
+        zipfile.ZipFile(path, "a") as archive,
+    ):
+        archive.writestr("AutodeskFusionMCP/server/hints.py", b"X = 1\n")
+
+    completed = subprocess.run(
+        [
+            sys.executable,
+            str(REPO_ROOT / "scripts" / "check_artifacts_ship_addon.py"),
+            str(path),
+        ],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert completed.returncode == 2
+    assert len(completed.stderr.strip().splitlines()) == 1, completed.stderr
+
+
+def test_a_corrupt_zip_is_refused_not_a_traceback(tmp_path: Path, capsys):
+    path = tmp_path / "addon.zip"
+    path.write_bytes(b"not a zip")
+
+    with pytest.raises(SystemExit) as refused:
+        CHECK.read_artifact(path)
+
+    assert refused.value.code == 2
+    stderr = capsys.readouterr().err
+    assert len(stderr.strip().splitlines()) == 1, stderr
+
+
+def test_a_truncated_zip_is_refused_not_a_traceback(tmp_path: Path, capsys):
+    path = _addon_zip(tmp_path / "addon.zip", TRACKED)
+    path.write_bytes(path.read_bytes()[:-10])
+
+    with pytest.raises(SystemExit) as refused:
+        CHECK.read_artifact(path)
+
+    assert refused.value.code == 2
+    stderr = capsys.readouterr().err
+    assert len(stderr.strip().splitlines()) == 1, stderr
+
+
+def test_an_encrypted_zip_is_refused_not_a_traceback(tmp_path: Path, capsys):
+    path = _addon_zip(tmp_path / "addon.zip", TRACKED)
+    _replace_first_entry(path, local_offset=6, central_offset=8, value=1)
+
+    with pytest.raises(SystemExit) as refused:
+        CHECK.read_artifact(path)
+
+    assert refused.value.code == 2
+    stderr = capsys.readouterr().err
+    assert len(stderr.strip().splitlines()) == 1, stderr
+
+
+def test_a_zip_with_unsupported_compression_is_refused_not_a_traceback(
+    tmp_path: Path, capsys
+):
+    path = _addon_zip(tmp_path / "addon.zip", TRACKED)
+    _replace_first_entry(path, local_offset=8, central_offset=10, value=99)
+
+    with pytest.raises(SystemExit) as refused:
+        CHECK.read_artifact(path)
+
+    assert refused.value.code == 2
+    stderr = capsys.readouterr().err
     assert len(stderr.strip().splitlines()) == 1, stderr
 
 

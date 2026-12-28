@@ -7,8 +7,8 @@
 ## Start here
 
 - [README](https://github.com/shinobi81/autodesk-fusion-mcp/blob/main/README.md):
-  install from a tag, behaviour worth knowing (centimetres, 30 s bridge timeout, undo
-  semantics), and troubleshooting.
+  install from Community Store or a pinned tag, behaviour worth knowing (centimetres,
+  30 s bridge timeout, undo semantics), and troubleshooting.
 - [docs/TOOLS.md](https://github.com/shinobi81/autodesk-fusion-mcp/blob/main/docs/TOOLS.md):
   all 106 tools with descriptions, grouped by category.
 - [AGENTS.md](https://github.com/shinobi81/autodesk-fusion-mcp/blob/main/AGENTS.md):

@@ -44,7 +44,7 @@ jobs:
       - name: Build and check the add-in zip for Community Store
         run: |
           zip="assets/AutodeskFusionMCP-${GITHUB_REF_NAME}.zip"
-          uv run --no-project python scripts/build_addon_zip.py "$zip"
+          uv run --no-project python scripts/build_addon_zip.py --tag "${GITHUB_REF_NAME}" "$zip"
           uv run --no-project python scripts/check_artifacts_ship_addon.py "$zip"
 
       # Scorecard's SBOM check looks for an SBOM among the release assets, so it
@@ -61,13 +61,13 @@ jobs:
           uvx --from cyclonedx-bom cyclonedx-py requirements /tmp/req-audited.txt \
             --output-format JSON -o assets/sbom.cdx.json
 
-      # SLSA-style provenance for the wheel and sdist: proves they were built
-      # by this workflow from this commit, not uploaded by hand.
+      # SLSA-style provenance for the wheel, sdist and Community Store zip: proves
+      # they were built by this workflow from this commit, not uploaded by hand.
       # actions/attest-build-provenance v4.2.2
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
         id: attest
         with:
-          subject-path: "dist/*.whl, dist/*.tar.gz"
+          subject-path: "dist/*.whl, dist/*.tar.gz, assets/AutodeskFusionMCP-*.zip"
 
       # Trusted Publishing: no token and no secret.  PyPI trusts this repository, this
       # workflow and the `pypi` environment, and the OIDC token from `id-token: write`

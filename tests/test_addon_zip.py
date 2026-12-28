@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import subprocess
 import zipfile
@@ -38,6 +39,29 @@ def _tracked_add_on() -> list[str]:
     )
 
 
+def _git_tree(
+    tmp_path: Path,
+    entries: dict[str, str] | None = None,
+    *,
+    manifests: tuple[str, ...] = ("Addon",),
+) -> Path:
+    """A temporary git repo whose index tracks the add-on files under `addon/`."""
+    root = tmp_path / "repo"
+    addon = root / "addon"
+    addon.mkdir(parents=True)
+    all_entries = dict(entries or {})
+    for stem in manifests:
+        all_entries.setdefault(f"{stem}.manifest", '{"version": "0.22.0"}\n')
+        all_entries.setdefault(f"{stem}.py", "x = 1\n")
+    for relative, text in all_entries.items():
+        path = addon / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    subprocess.run(["git", "-C", str(root), "init", "-q"], check=True)
+    subprocess.run(["git", "-C", str(root), "add", "addon"], check=True)
+    return root
+
+
 def test_the_zip_holds_every_tracked_add_on_file_under_the_add_in_folder(tmp_path):
     output = tmp_path / "assets" / "AutodeskFusionMCP-v0.22.0.zip"
 
@@ -54,59 +78,29 @@ def test_the_zip_holds_every_tracked_add_on_file_under_the_add_in_folder(tmp_pat
             )
 
 
-def _temp_git_tree(tmp_path: Path) -> Path:
-    root = tmp_path / "repo"
-    addon = root / "addon"
-    (addon / "server").mkdir(parents=True)
-    (addon / "Addon.manifest").write_text("{}\n", encoding="utf-8")
-    (addon / "Addon.py").write_text("x = 1\n", encoding="utf-8")
-    (addon / "server" / "__init__.py").write_text("", encoding="utf-8")
-    subprocess.run(["git", "-C", str(root), "init", "-q"], check=True)
-    subprocess.run(["git", "-C", str(root), "add", "addon"], check=True)
-    return root
-
-
 def test_the_zip_bytes_are_reproducible(tmp_path):
-    root = _temp_git_tree(tmp_path)
-    first = tmp_path / "first.zip"
-    second = tmp_path / "second.zip"
-    assert BUILD.build(first, root) == 0
-    for path in (root / "addon").rglob("*"):
-        if path.is_file():
-            # Different mtimes, so only fixed zip metadata can keep the bytes equal.
-            os.utime(path, (1_000_000, 1_000_000))
-    assert BUILD.build(second, root) == 0
-    for path in (root / "addon").rglob("*"):
-        if path.is_file():
-            os.utime(path, (2_000_000, 2_000_000))
-    third = tmp_path / "third.zip"
-    assert BUILD.build(third, root) == 0
+    root = _git_tree(tmp_path)
+    outputs = [tmp_path / "first.zip", tmp_path / "second.zip", tmp_path / "third.zip"]
+    assert BUILD.build(outputs[0], root) == 0
+    for stamp, output in ((1_000_000, outputs[1]), (2_000_000, outputs[2])):
+        for path in (root / "addon").rglob("*"):
+            if path.is_file():
+                # Different mtimes, so only fixed zip metadata can keep bytes equal.
+                os.utime(path, (stamp, stamp))
+        assert BUILD.build(output, root) == 0
 
-    assert first.read_bytes() == second.read_bytes() == third.read_bytes()
+    assert len({output.read_bytes() for output in outputs}) == 1
 
 
-def test_the_builder_packs_only_tracked_files(tmp_path):
-    root = _temp_git_tree(tmp_path)
-    (root / "addon" / "untracked.py").write_text("y = 2\n", encoding="utf-8")
-    output = tmp_path / "addon.zip"
-
-    assert BUILD.build(output, root) == 0
-
-    with zipfile.ZipFile(output) as archive:
-        assert archive.namelist() == [
-            "Addon/Addon.manifest",
-            "Addon/Addon.py",
-            "Addon/server/__init__.py",
-        ]
-
-
-def test_the_zip_entries_carry_a_fixed_timestamp(tmp_path):
+def test_the_zip_entries_carry_fixed_unix_metadata(tmp_path):
     output = tmp_path / "addon.zip"
     assert BUILD.main([str(output)]) == 0
 
     with zipfile.ZipFile(output) as archive:
         for info in archive.infolist():
             assert info.date_time == (1980, 1, 1, 0, 0, 0)
+            assert info.create_system == 3
+            assert info.external_attr == 0o100644 << 16
 
 
 def test_the_builder_creates_the_output_directory(tmp_path):
@@ -116,16 +110,38 @@ def test_the_builder_creates_the_output_directory(tmp_path):
     assert output.is_file()
 
 
-def _root_with_manifests(tmp_path: Path, names: list[str]) -> Path:
-    addon = tmp_path / "addon"
-    addon.mkdir()
-    for name in names:
-        (addon / name).write_text("{}", encoding="utf-8")
-    return tmp_path
+def test_the_builder_packs_only_tracked_files(tmp_path):
+    root = _git_tree(tmp_path)
+    (root / "addon" / "untracked.py").write_text("y = 2\n", encoding="utf-8")
+    output = tmp_path / "addon.zip"
+
+    assert BUILD.build(output, root) == 0
+
+    with zipfile.ZipFile(output) as archive:
+        assert archive.namelist() == [
+            "Addon/Addon.manifest",
+            "Addon/Addon.py",
+        ]
 
 
-def test_the_builder_refuses_a_tree_without_one_manifest(tmp_path, capsys):
-    root = _root_with_manifests(tmp_path, [])
+def test_an_untracked_manifest_does_not_name_the_folder_or_ship(tmp_path):
+    root = _git_tree(tmp_path)
+    (root / "addon" / "Extra.manifest").write_text(
+        '{"version": "9.9.9"}\n', encoding="utf-8"
+    )
+    output = tmp_path / "addon.zip"
+
+    assert BUILD.build(output, root) == 0
+
+    with zipfile.ZipFile(output) as archive:
+        assert archive.namelist() == [
+            "Addon/Addon.manifest",
+            "Addon/Addon.py",
+        ]
+
+
+def test_the_builder_refuses_a_tree_without_a_tracked_manifest(tmp_path, capsys):
+    root = _git_tree(tmp_path, {"server/__init__.py": ""}, manifests=())
 
     with pytest.raises(SystemExit) as refused:
         BUILD.build(tmp_path / "out.zip", root)
@@ -136,8 +152,8 @@ def test_the_builder_refuses_a_tree_without_one_manifest(tmp_path, capsys):
     assert "manifest" in stderr
 
 
-def test_the_builder_refuses_two_manifests(tmp_path, capsys):
-    root = _root_with_manifests(tmp_path, ["One.manifest", "Two.manifest"])
+def test_the_builder_refuses_two_tracked_manifests(tmp_path, capsys):
+    root = _git_tree(tmp_path, manifests=("One", "Two"))
 
     with pytest.raises(SystemExit) as refused:
         BUILD.build(tmp_path / "out.zip", root)
@@ -149,9 +165,12 @@ def test_the_builder_refuses_two_manifests(tmp_path, capsys):
     assert "Two.manifest" in stderr
 
 
-def test_the_builder_refuses_a_directory_named_like_a_manifest(tmp_path, capsys):
-    root = _root_with_manifests(tmp_path, [])
-    (root / "addon" / "Addon.manifest").mkdir()
+def test_the_builder_refuses_a_manifest_without_its_entry_point(tmp_path, capsys):
+    root = _git_tree(
+        tmp_path,
+        {"Addon.manifest": '{"version": "0.22.0"}\n'},
+        manifests=(),
+    )
 
     with pytest.raises(SystemExit) as refused:
         BUILD.build(tmp_path / "out.zip", root)
@@ -159,7 +178,95 @@ def test_the_builder_refuses_a_directory_named_like_a_manifest(tmp_path, capsys)
     assert refused.value.code == 2
     stderr = capsys.readouterr().err
     assert len(stderr.strip().splitlines()) == 1, stderr
-    assert "Addon.manifest" in stderr
+    assert "Addon.py" in stderr
+
+
+def test_the_builder_refuses_a_manifest_that_is_not_json(tmp_path, capsys):
+    root = _git_tree(
+        tmp_path,
+        {"Addon.manifest": "{", "Addon.py": "x = 1\n"},
+        manifests=(),
+    )
+
+    with pytest.raises(SystemExit) as refused:
+        BUILD.build(tmp_path / "out.zip", root)
+
+    assert refused.value.code == 2
+    stderr = capsys.readouterr().err
+    assert len(stderr.strip().splitlines()) == 1, stderr
+    assert "JSON" in stderr
+
+
+def test_the_builder_refuses_a_manifest_without_a_version(tmp_path, capsys):
+    root = _git_tree(
+        tmp_path,
+        {"Addon.manifest": "{}\n", "Addon.py": "x = 1\n"},
+        manifests=(),
+    )
+
+    with pytest.raises(SystemExit) as refused:
+        BUILD.build(tmp_path / "out.zip", root)
+
+    assert refused.value.code == 2
+    stderr = capsys.readouterr().err
+    assert len(stderr.strip().splitlines()) == 1, stderr
+    assert "version" in stderr
+
+
+def test_the_builder_refuses_a_tag_that_does_not_name_the_manifest_version(
+    tmp_path, capsys
+):
+    root = _git_tree(tmp_path)
+    output = tmp_path / "out.zip"
+
+    with pytest.raises(SystemExit) as refused:
+        BUILD.build(output, root, tag="v0.23.0")
+
+    assert refused.value.code == 2
+    assert not output.exists()
+    stderr = capsys.readouterr().err
+    assert len(stderr.strip().splitlines()) == 1, stderr
+    assert "v0.23.0" in stderr
+    assert "0.22.0" in stderr
+
+
+def test_the_command_line_accepts_a_matching_tag(tmp_path):
+    manifest = json.loads(
+        (REPO_ROOT / "addon" / "AutodeskFusionMCP.manifest").read_text(encoding="utf-8")
+    )
+    output = tmp_path / "addon.zip"
+
+    assert BUILD.main(["--tag", f"v{manifest['version']}", str(output)]) == 0
+    assert output.is_file()
+
+
+def test_a_failed_build_removes_the_partial_zip(tmp_path, monkeypatch, capsys):
+    root = _git_tree(tmp_path)
+    output = tmp_path / "out.zip"
+
+    def failing_writestr(*_args: object, **_kwargs: object):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(BUILD.zipfile.ZipFile, "writestr", failing_writestr)
+
+    with pytest.raises(SystemExit) as refused:
+        BUILD.build(output, root)
+
+    assert refused.value.code == 2
+    assert not output.exists()
+    stderr = capsys.readouterr().err
+    assert len(stderr.strip().splitlines()) == 1, stderr
+
+
+def test_the_built_zip_passes_the_release_check(tmp_path, capsys):
+    output = tmp_path / "AutodeskFusionMCP-v0.22.0.zip"
+    assert BUILD.main([str(output)]) == 0
+    capsys.readouterr()
+
+    assert BUILD.CHECK.main([str(output)]) == 0
+
+    matched = f"{len(_tracked_add_on())} add-on files match addon/"
+    assert capsys.readouterr().out.splitlines() == [f"{output}: {matched}"]
 
 
 def test_the_builder_refuses_an_unwritable_output(tmp_path, capsys):
@@ -174,6 +281,10 @@ def test_the_builder_refuses_an_unwritable_output(tmp_path, capsys):
     assert len(stderr.strip().splitlines()) == 1, stderr
 
 
-def test_the_builder_refuses_a_missing_argument(capsys):
+def test_the_builder_refuses_bad_arguments(capsys):
     assert BUILD.main([]) == 2
+    assert "usage" in capsys.readouterr().err
+    assert BUILD.main(["--tag"]) == 2
+    assert "usage" in capsys.readouterr().err
+    assert BUILD.main(["one.zip", "two.zip"]) == 2
     assert "usage" in capsys.readouterr().err

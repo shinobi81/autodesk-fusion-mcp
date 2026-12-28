@@ -29,7 +29,10 @@ from __future__ import annotations
 import subprocess
 import sys
 import tarfile
+import warnings
 import zipfile
+import zlib
+from collections.abc import Iterable
 from pathlib import Path, PurePosixPath
 from typing import NoReturn
 
@@ -86,6 +89,19 @@ def shipped_findings(shipped: dict[str, bytes], tracked: dict[str, bytes]) -> li
         if not installable(path)
     ]
     return findings
+
+
+def root_manifests(names: Iterable[str]) -> list[str]:
+    """The one-level, non-dot `*.manifest` names in *names*, sorted.
+
+    Shared with `build_addon_zip.py`, so the folder the builder names and the folder
+    the checker expects come from the same rule.
+    """
+    return sorted(
+        name
+        for name in names
+        if "/" not in name and name.endswith(".manifest") and not name.startswith(".")
+    )
 
 
 def installable(path: str) -> bool:
@@ -165,7 +181,15 @@ def read_artifact(path: Path) -> dict[str, bytes]:
             return _read_sdist(path)
         if path.name.endswith(_ZIP_SUFFIX):
             return _read_addon_zip(path)
-    except (OSError, zipfile.BadZipFile, tarfile.ReadError) as error:
+    except (
+        OSError,
+        zipfile.BadZipFile,
+        tarfile.ReadError,
+        zlib.error,
+        EOFError,
+        RuntimeError,
+        NotImplementedError,
+    ) as error:
         # `tarfile` names every compression it tried, one per line, so collapse it.
         _refuse(f"{path}: cannot be read as an artifact: {_one_line(str(error))}")
     _refuse(
@@ -174,40 +198,56 @@ def read_artifact(path: Path) -> dict[str, bytes]:
     )
 
 
+def _refuse_unsafe_entry(path: Path, name: str) -> None:
+    """Refuse *name* if it could escape the add-in folder or is not portable."""
+    raw = name.removesuffix("/")
+    parts = raw.split("/")
+    if (
+        not raw
+        or "\\" in raw
+        or ".." in parts
+        or "." in parts
+        or "" in parts
+        or any(ord(char) < 32 or ord(char) == 127 or char in '<>:"|?*' for char in raw)
+    ):
+        _refuse(f"{path}: unsafe entry {name!r}")
+
+
 def _read_addon_zip(path: Path) -> dict[str, bytes]:
     """The add-in files under the single add-in folder in a Community Store zip.
 
     Community Store requires one top-level folder named after the manifest stem, with
     the manifest and its same-stem entry module at that folder's root.  Entries outside
-    that folder, a second top-level folder, or a folder whose name is not the manifest
-    stem would be refused by the Store or land outside the add-in, so each is a refusal
-    here rather than a file silently ignored.
+    that folder, a second top-level folder, a folder whose name is not the manifest
+    stem, or a missing entry point would be refused by the Store or land outside the
+    add-in, so each is a refusal here rather than a file silently ignored.
     """
-    with zipfile.ZipFile(path) as archive:
-        entries = [name for name in archive.namelist() if not name.endswith("/")]
-        files = {name: archive.read(name) for name in entries}
-    if len(set(entries)) != len(entries):
-        repeated = sorted({name for name in entries if entries.count(name) > 1})[0]
-        _refuse(f"{path}: repeats entry {repeated}")
-    for name in files:
-        parts = name.split("/")
-        if name.startswith("/") or "\\" in name or ".." in parts or "" in parts:
-            _refuse(f"{path}: unsafe entry {name!r}")
-    root_entries = sorted(name for name in files if "/" not in name)
-    if root_entries:
-        _refuse(f"{path}: {root_entries[0]} is outside the add-in folder")
-    folders = sorted({name.split("/", 1)[0] for name in files})
-    if len(folders) != 1:
-        listed = ", ".join(folders) or "none"
-        _refuse(f"{path}: must hold one add-in folder; found {listed}")
-    (folder,) = folders
-    prefix = f"{folder}/"
-    relative = {name.removeprefix(prefix): data for name, data in files.items()}
-    manifests = sorted(
-        name
-        for name in relative
-        if "/" not in name and name.endswith(".manifest") and not name.startswith(".")
-    )
+    with warnings.catch_warnings():
+        # A duplicate name warns on stderr; a refusal must stay one line.
+        warnings.simplefilter("ignore", UserWarning)
+        with zipfile.ZipFile(path) as archive:
+            entries = archive.infolist()
+            names = [info.orig_filename for info in entries]
+            for name in names:
+                _refuse_unsafe_entry(path, name)
+            if len(set(names)) != len(names):
+                repeated = sorted({name for name in names if names.count(name) > 1})[0]
+                _refuse(f"{path}: repeats entry {repeated}")
+            root_entries = sorted(name for name in names if "/" not in name)
+            if root_entries:
+                _refuse(f"{path}: {root_entries[0]} is outside the add-in folder")
+            folders = sorted({name.split("/", 1)[0] for name in names})
+            if len(folders) != 1:
+                listed = ", ".join(folders) or "none"
+                _refuse(f"{path}: must hold one add-in folder; found {listed}")
+            (folder,) = folders
+            prefix = f"{folder}/"
+            relative = {
+                info.orig_filename.removeprefix(prefix): archive.read(info)
+                for info in entries
+                if not info.orig_filename.endswith("/")
+            }
+    manifests = root_manifests(relative)
     if len(manifests) != 1:
         listed = ", ".join(manifests) or "none"
         _refuse(f"{path}: {folder}/ must hold one manifest; found {listed}")
@@ -216,6 +256,9 @@ def _read_addon_zip(path: Path) -> dict[str, bytes]:
         _refuse(
             f"{path}: add-in folder {folder} does not name its manifest {manifests[0]}"
         )
+    entry = f"{stem}.py"
+    if entry not in relative:
+        _refuse(f"{path}: {folder}/ holds no {entry} entry point")
     return relative
 
 
