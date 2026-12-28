@@ -125,8 +125,8 @@ GET/DELETE).
 ### Session model and the main-thread bridge
 
 **Stateless HTTP fits the existing bridge naturally.** The add-in's EventBridge is
-already process-global: every command is one `WorkItem` queued to Fusion's main thread
-and every client blocks on its own `threading.Event`. The embedded HTTP handler thread
+already process-global: every non-`ping` command is one `WorkItem` queued to Fusion's
+main thread and every client blocks on its own `threading.Event`. The embedded HTTP handler thread
 can call `bridge.submit(...)` exactly as socket threads do today. Nothing needs a
 per-client session or a per-connection handshake.
 
@@ -146,11 +146,12 @@ per-client session or a per-connection handshake.
   work continues in the Fusion process, exactly as it does over the socket today; the
   bridge never tracked it and stateless HTTP does not change that. MCP session teardown
   must not be promised to kill such work.
-- **Timeouts and disconnects.** The 30 s bridge bound and structured `TIMEOUT` envelope
-  stay. HTTP request threads wait on the same `WorkItem`; a mutation is never retried
-  by the server. Cancellation stays timeout-driven: the `WorkItem` is marked cancelled
-  only when the 30 s wait expires, and `drain_queue` skips a cancelled item that has
-  not started. With JSON responses there is no response stream to observe a client
+- **Timeouts and disconnects.** The bridge's default 30 s wait bound, the shorter
+  `health` bound (5 s, matching `FusionConnection.health`) and the structured `TIMEOUT`
+  envelope stay. HTTP request threads wait on the same `WorkItem`; a mutation is never
+  retried by the server. Cancellation stays wait-driven: the `WorkItem` is marked
+  cancelled when its wait expires or when the bridge stops, and `drain_queue` skips a
+  cancelled item that has not started. With JSON responses there is no response stream to observe a client
   disconnect while the handler is blocked in `submit`; a disconnect is noticed only
   when the response write fails, after the command may have run (or may still be
   queued). Once Fusion's main thread has started an operation it cannot be interrupted
@@ -208,12 +209,13 @@ per-client session or a per-connection handshake.
   Community Store needs none.
 - **`report_issue` / `reporting.py`.** `report_issue` is the 106th tool and currently
   server-local: `reporting.py` is stdlib-only, holds the per-call journal in the server
-  process, reads the package version via `importlib.metadata`, and runs `gh` as a
-  subprocess with a prefilled-link fallback. The embedded server is now that process,
-  so #301 moves `reporting.py` and the journal into the add-in, reads the version from
-  the add-in manifest, and keeps `gh` best-effort from Fusion's process (the user's
-  `PATH`/credentials; a GUI launch may not see a shell `PATH`, so the prefilled-link
-  fallback stays part of the contract). The journal dies with Fusion, as it dies with
+  process, reads the package version via `importlib.metadata`, honours
+  `FUSION_MCP_ISSUE_REPO`, and files through `gh`, else `GH_TOKEN`/`GITHUB_TOKEN`, else
+  a prefilled-link fallback. The embedded server is now that process, so #301 moves
+  `reporting.py` and the journal into the add-in, reads the version from the add-in
+  manifest, and keeps the repo override and `gh` token/link filing best-effort from
+  Fusion's process (the user's `PATH`/credentials; a GUI launch may not see a shell
+  `PATH`, so the prefilled-link fallback stays part of the contract). The journal dies with Fusion, as it dies with
   the sidecar today.
 - **`connection.py` and TCP-dependent dev tooling.** `FusionConnection` remains through
   0.23.x for the sidecar and for `scripts/health_check.py`, `scripts/reload_addin.py`
