@@ -783,6 +783,18 @@ class TestNameCollision:
         assert out["body"] == "Body1"
 
 
+def _no_design_handler(handler_module, viewport):
+    """A handler whose real ``_design()`` raises: no document or design is open."""
+    handler = handler_module.CommandHandler.__new__(handler_module.CommandHandler)
+    handler.app = SimpleNamespace(
+        activeDocument=None,
+        activeProduct=None,
+        activeViewport=viewport,
+    )
+    handler.ui = object()
+    return handler
+
+
 class TestRenderViewCapture:
     """The successful capture: the lines after the refusal nothing reached before.
 
@@ -899,6 +911,20 @@ class TestRenderViewCapture:
         handler.render_view(view="front")
 
         assert viewport.targets_at_capture[0] == pytest.approx((0.0, 0.0, 0.0))
+        assert viewport.eyes_at_capture[0] == pytest.approx((0.0, -20.0, 0.0))
+
+    def test_a_named_view_with_no_design_open_renders_from_the_origin(
+        self, handler_module
+    ):
+        """``_design()`` raising is the no-document case: render, target the origin."""
+        viewport = _Viewport()
+        handler = _no_design_handler(handler_module, viewport)
+
+        result = handler.render_view(view="front")
+
+        assert result["view"] == "front"
+        assert viewport.fitted == 1
+        assert viewport.targets_at_capture == [(0.0, 0.0, 0.0)]
         assert viewport.eyes_at_capture[0] == pytest.approx((0.0, -20.0, 0.0))
 
     def test_dimensions_are_clamped_to_a_renderable_range(self, bound_handler):
@@ -1172,6 +1198,51 @@ class TestExportViewSheet:
         assert viewport.camera.isFitView is caller_fit, (
             "the caller's camera comes back with its own isFitView"
         )
+
+    def test_a_sheet_frames_bodies_inside_occurrences(self, bound_handler, tmp_path):
+        """The root holds no body, so the frame comes from the occurrence walk."""
+        hidden_component = FakeComponent(
+            "Hidden",
+            bodies=[
+                FakeBody(
+                    "HiddenBody",
+                    bounding_box=FakeBoundingBox(
+                        (-100.0, -100.0, -100.0), (100.0, 100.0, 100.0)
+                    ),
+                )
+            ],
+        )
+        hidden_occurrence = FakeOccurrence(hidden_component)
+        hidden_occurrence.isVisible = False
+
+        visible_component = FakeComponent(
+            "Visible",
+            bodies=[
+                FakeBody(
+                    "Block",
+                    bounding_box=FakeBoundingBox((2.0, 4.0, 6.0), (8.0, 10.0, 10.0)),
+                ),
+                FakeBody(
+                    "HiddenBlock",
+                    bounding_box=FakeBoundingBox(
+                        (-100.0, -100.0, -100.0), (100.0, 100.0, 100.0)
+                    ),
+                ),
+            ],
+        )
+        visible_component.bRepBodies.item(1).isVisible = False
+
+        design = FakeDesign(features=0, bodies=[])
+        design.rootComponent.occurrences.add(hidden_occurrence)
+        design.rootComponent.occurrences.add(FakeOccurrence(visible_component))
+        viewport = _Viewport()
+        handler = bound_handler(design, app=SimpleNamespace(activeViewport=viewport))
+
+        handler.export_view_sheet(views=["front"], output_dir=str(tmp_path))
+
+        # Centre (5, 7, 8), span 6 -> radius 6, eye 3 * 6 = 18 cm along -Y.
+        assert viewport.targets_at_capture == [(5.0, 7.0, 8.0)]
+        assert viewport.eyes_at_capture[0] == pytest.approx((5.0, -11.0, 8.0))
 
     def test_a_document_with_no_visible_body_frames_the_origin(
         self, bound_handler, tmp_path
