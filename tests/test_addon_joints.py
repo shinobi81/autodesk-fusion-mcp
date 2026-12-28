@@ -101,12 +101,15 @@ def test_motion_setter_arities_are_pinned(handler_class):
         assert setters[joint_type][1] == 1, (
             f"{joint_type} takes exactly one JointDirections argument"
         )
+    assert set(rules.JOINT_SECOND_AXIS_TYPES) == {
+        joint_type for joint_type, (_, directions) in setters.items() if directions == 2
+    }
 
 
 def test_the_world_axis_table_covers_the_joint_axes(handler_class):
-    """``_joint_direction`` indexes ``_WORLD_AXES`` with a key it checked against
-    ``_JOINT_AXES``, so a fourth axis added to one and not the other would raise a
-    bare ``KeyError`` instead of the "Use one of ..." refusal.
+    """``_joint_direction`` indexes ``_WORLD_AXES`` after ``rules.JOINT_AXES``
+    accepted the key, so a fourth axis added to one and not the others would raise
+    a bare ``KeyError`` instead of the "Use one of ..." refusal.
     """
     assert set(handler_class._WORLD_AXES) == set(handler_class._JOINT_AXES)
     assert set(handler_class._WORLD_AXES) == set(rules.JOINT_AXES)

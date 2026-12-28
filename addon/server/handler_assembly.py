@@ -690,8 +690,6 @@ class AssemblyCommands(_Contract):
         measured cylinder geometry world +X is only reachable as joint Z, which
         slides along -X.
         """
-        if refusal := _rules.joint_axis_refusal(axis):
-            raise refusal
         key = axis.lower()
         if frame is None:
             # Only reachable for a joint whose motion takes no direction at all

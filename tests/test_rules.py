@@ -320,9 +320,10 @@ def test_the_handler_and_the_mock_refuse_a_target_body_on_a_new_body(bare_handle
     assert refused["error_message"] == str(raised.value)
 
 
-def test_a_usable_operation_is_refused_by_neither_side():
+def test_a_usable_operation_is_refused_by_neither_side(bare_handler):
     for operation in rules.OPERATION_NAMES:
         assert rules.operation_refusal(operation) is None
+        bare_handler._operation_type(operation)
         reply = mock.mock_command("extrude", {"height": 1.0, "operation": operation})
         assert reply["ok"] is True
 
@@ -407,6 +408,7 @@ def test_boolean_operation_judges_its_operation_before_the_body_lookup(bound_han
         ("extrude", {"height": 1.0, "direction": "both"}),
         ("revolve", {"angle": 90, "axis_direction_x": 0, "axis_direction_y": 0}),
         ("loft", {"profile_sketch_names": ["S1"]}),
+        ("set_design_type", {"design_type": "hybrid"}),
         (
             "add_joint",
             {
@@ -1776,7 +1778,7 @@ def test_the_handler_and_mock_refuse_an_unknown_joint_axis_alike(
         ),
     ],
 )
-def test_a_second_axis_the_motion_does_not_read_is_accepted_on_both_sides(
+def test_a_second_axis_the_motion_ignores_or_treats_as_absent_is_accepted(
     bound_handler, method, params
 ):
     handler = bound_handler(_joint_axis_design())
@@ -1789,20 +1791,39 @@ def test_a_second_axis_the_motion_does_not_read_is_accepted_on_both_sides(
 
 
 def test_a_usable_joint_axis_is_refused_by_neither_side():
+    assert set(mock._MOCK_WORLD_AXES) == set(rules.JOINT_AXES)
     for axis in rules.JOINT_AXES:
         assert rules.joint_axis_refusal(axis) is None
-        assert (
-            rules.joint_axes_refusal(
-                {"joint_type": "ball", "axis": axis, "second_axis": axis}
-            )
-            is None
-        )
-    assert rules.joint_axes_refusal({"joint_type": "rigid", "axis": "w"}) is None
+        params = {
+            "joint_type": "ball",
+            "axis": axis,
+            "second_axis": axis,
+            "component_one": "A",
+            "component_two": "B",
+            "face_one": 0,
+            "face_two": 0,
+        }
+        assert rules.joint_axes_refusal(params) is None
+        assert mock.mock_command("add_joint", params)["ok"] is True
+    rigid = {
+        "joint_type": "rigid",
+        "axis": "w",
+        "component_one": "A",
+        "component_two": "B",
+        "face_one": 0,
+        "face_two": 0,
+    }
+    assert rules.joint_axes_refusal(rigid) is None
+    assert mock.mock_command("add_joint", rigid)["ok"] is True
 
 
-def test_a_usable_design_type_is_refused_by_neither_side():
+def test_a_usable_design_type_is_refused_by_neither_side(bound_handler):
     for design_type in rules.DESIGN_TYPES:
         assert rules.design_type_refusal(design_type) is None
+        handler = bound_handler(FakeDesign(features=0))
+        assert handler.set_design_type(design_type)["design_type"] == design_type
+        reply = mock.mock_command("set_design_type", {"design_type": design_type})
+        assert reply["ok"] is True
 
 
 @pytest.mark.parametrize(
@@ -1824,6 +1845,17 @@ def test_a_usable_design_type_is_refused_by_neither_side():
         (
             "add_joint",
             {"component_one": "A", "component_two": "A", "joint_type": "weld"},
+        ),
+        (
+            "add_joint",
+            {
+                "component_one": "A",
+                "component_two": "A",
+                "joint_type": "slider",
+                "face_one": 0,
+                "face_two": 0,
+                "axis": "w",
+            },
         ),
         (
             "create_as_built_joint",

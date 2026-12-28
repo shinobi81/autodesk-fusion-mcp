@@ -56,6 +56,7 @@ from ._rules import (
     joint_geometry_refusal,
     joint_selector_refusal,
     keep_cells_refusal,
+    loft_profiles_refusal,
     missing_argument_refusal,
     move_component_refusal,
     offset_distance_refusal,
@@ -860,15 +861,9 @@ def _loft(p: dict) -> dict:
     operation = p.get("operation", "new_body")
     if refusal := operation_refusal(operation):
         return _refusal_error(refusal)
+    if refusal := loft_profiles_refusal(p):
+        return _refusal_error(refusal)
     names = p.get("profile_sketch_names")
-    # The schema requires two, but a raw socket caller is not the schema. A
-    # *missing* list is left alone: real mode rejects that in dispatch before the
-    # handler sees it, so refusing here would invent a failure real mode cannot
-    # produce (and would break the deltas guard for every empty-params mock).
-    if names is not None and len(names) < 2:
-        return _mock_error(
-            f"Invalid input: a loft needs at least two profiles — got {len(names)}"
-        )
     refused = _target_body_error(p)
     if refused is not None:
         return refused

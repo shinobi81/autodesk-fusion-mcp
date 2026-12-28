@@ -305,7 +305,7 @@ class TestMockSketch:
 class TestMockFeatures:
     @pytest.mark.parametrize("command", ["extrude", "revolve", "sweep", "loft"])
     def test_an_unknown_operation_is_refused(self, command):
-        """A mistyped operation is refused before any design is touched."""
+        """Mock mode answers the shared refusal for a mistyped operation."""
         result = mock_command(command, {"operation": "frobnicate"})
 
         assert result["ok"] is False

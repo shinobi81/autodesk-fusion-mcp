@@ -404,37 +404,32 @@ _UNJUDGEABLE: frozenset[tuple[str, int, str]] = frozenset(
         ),
         (
             "handler_assembly.py",
-            694,
-            "raise refusal: kind comes from _rules.joint_axis_refusal",
-        ),
-        (
-            "handler_assembly.py",
-            755,
+            753,
             "raise selector_refusal: kind comes from _rules.joint_selector_refusal",
         ),
         (
             "handler_assembly.py",
-            763,
+            761,
             "raise axis_refusal: kind comes from _rules.joint_axes_refusal",
         ),
         (
             "handler_assembly.py",
-            778,
+            776,
             "raise component_refusal: kind comes from _rules.components_differ_refusal",
         ),
         (
             "handler_assembly.py",
-            789,
+            787,
             "raise geometry_refusal: kind comes from _rules.as_built_geometry_refusal",
         ),
         (
             "handler_assembly.py",
-            965,
+            963,
             "raise refusal: kind comes from _rules.rigid_group_size_refusal",
         ),
         (
             "handler_assembly.py",
-            1042,
+            1040,
             "raise refusal: kind comes from _rules.move_component_refusal",
         ),
         (
@@ -564,22 +559,27 @@ _UNJUDGEABLE: frozenset[tuple[str, int, str]] = frozenset(
         ),
         (
             "handler_features.py",
-            830,
+            730,
+            "raise refusal: kind comes from _rules.loft_profiles_refusal",
+        ),
+        (
+            "handler_features.py",
+            829,
             "raise thickness_refusal: kind comes from _rules.thickness_refusal",
         ),
         (
             "handler_features.py",
-            838,
+            837,
             "raise refusal: kind comes from _rules.face_selector_refusal",
         ),
         (
             "handler_features.py",
-            1065,
+            1064,
             "message is not a literal",
         ),
         (
             "handler_features.py",
-            1279,
+            1278,
             "raise refusal: kind comes from _rules.offset_distance_refusal",
         ),
         (

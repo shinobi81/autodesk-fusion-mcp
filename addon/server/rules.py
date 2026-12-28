@@ -71,6 +71,9 @@ BOOLEAN_OPERATIONS = ("join", "cut", "intersect")
 #: The world axes both joint tools accept for ``axis`` and ``second_axis``.
 JOINT_AXES = ("x", "y", "z")
 
+#: The joint motions whose setter takes a second direction argument.
+JOINT_SECOND_AXIS_TYPES = ("pin_slot", "ball")
+
 #: The design types ``set_design_type`` accepts.
 DESIGN_TYPES = ("parametric", "direct")
 
@@ -329,7 +332,8 @@ MOCK_DIVERGENCES: dict[str, str] = {
     "timeline_mock_note": (
         "get_timeline, set_timeline_position and delete_feature answer a mock-only "
         "note key because mock keeps no marker state, and delete_feature's cascade "
-        "branch omits the marker fields it does not simulate"
+        "branch omits the marker fields it does not simulate and answers note where "
+        "the add-in answers warning"
     ),
     "mock_object_info_shape": (
         "mock answers counts as faces/edges/vertices where the add-in answers "
@@ -868,11 +872,26 @@ def joint_axes_refusal(params: Mapping[str, Any]) -> _hints.Refusal | None:
         return None
     if refusal := joint_axis_refusal(params.get("axis", "x")):
         return refusal
-    if joint_type in ("pin_slot", "ball"):
+    if joint_type in JOINT_SECOND_AXIS_TYPES:
         second = params.get("second_axis")
         if second:
             return joint_axis_refusal(second)
     return None
+
+
+def loft_profiles_refusal(params: Mapping[str, Any]) -> _hints.Refusal | None:
+    """The refusal a loft with fewer than two profile sketches earns, or None.
+
+    A missing list is left to the dispatch bind guard: real mode rejects it before
+    the handler sees it, and refusing here would invent a failure it cannot produce.
+    """
+    names = params.get("profile_sketch_names")
+    if names is None or len(names) >= 2:
+        return None
+    return _hints.Refusal(
+        "INVALID_INPUT",
+        f"Invalid input: a loft needs at least two profiles — got {len(names)}",
+    )
 
 
 def design_type_refusal(design_type: Any) -> _hints.Refusal | None:

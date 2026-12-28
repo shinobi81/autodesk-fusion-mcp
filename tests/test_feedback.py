@@ -60,11 +60,12 @@ class TestHintClassification:
     @pytest.mark.parametrize(
         "message",
         [
-            # Every feature tool raises this itself for a mistyped ``operation``.
-            # Without a rule it was UNKNOWN with no hints, so a caller that wrote
-            # ``union`` was told nothing at all — the failure mode this table
-            # exists to stop shipping. ``Unknown operation_type`` belongs to the
-            # CAM rule above and must keep its own wording.
+            # Feature tools and boolean_operation carry these sentences through a
+            # Refusal; this rule classifies the same text from a string or a
+            # traceback path. Without it that text was UNKNOWN with no hints, so a
+            # caller that wrote ``union`` was told nothing at all — the failure mode
+            # this table exists to stop shipping. ``Unknown operation_type`` belongs
+            # to the CAM rule above and must keep its own wording.
             "Unknown operation 'union' — use new_body/join/cut/intersect",
             "Unknown boolean op 'union' — use join/cut/intersect",
         ],

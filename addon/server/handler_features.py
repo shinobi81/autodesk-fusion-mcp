@@ -724,11 +724,10 @@ class FeatureCommands(_Contract):
         """
         # The operation first: a mistyped one invalidates everything after it.
         feature_operation = self._operation_type(operation)
-        if len(profile_sketch_names) < 2:
-            raise RuntimeError(
-                "Invalid input: a loft needs at least two profiles — got "
-                f"{len(profile_sketch_names)}"
-            )
+        if refusal := _rules.loft_profiles_refusal(
+            {"profile_sketch_names": profile_sketch_names}
+        ):
+            raise refusal
         root = self._root()
         target = self._resolve_target_body(target_body, operation)
         loft_feats = root.features.loftFeatures
@@ -1414,6 +1413,7 @@ class FeatureCommands(_Contract):
         operation: str = "join",
         keep_tool: bool = False,
     ):
+        # The operation first: a mistyped one invalidates everything after it.
         if refusal := _rules.boolean_operation_refusal(operation):
             raise refusal
         root = self._root()

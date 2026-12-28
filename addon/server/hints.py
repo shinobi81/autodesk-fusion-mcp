@@ -185,10 +185,12 @@ _RULES: list[tuple[str, str, list[str]]] = [
         ],
     ),
     (
-        # Every feature tool raises this itself for a mistyped ``operation``.
-        # Without a rule it classified as UNKNOWN with no hints, so a caller that
-        # wrote ``union`` was told nothing at all. Anchored on the quoted name so
-        # the CAM rule above keeps its own wording for ``operation_type``.
+        # The unknown-operation sentence feature tools and boolean_operation raise
+        # through a Refusal; this rule classifies the same text from a string or a
+        # traceback path. Without it that text was UNKNOWN with no hints, so a
+        # caller that wrote ``union`` was told nothing at all. Anchored on the
+        # quoted name so the CAM rule above keeps its own wording for
+        # ``operation_type``.
         r"unknown (?:boolean )?(?:operation|op)\s+'",
         "INVALID_INPUT",
         list(OPERATION_HINTS),
