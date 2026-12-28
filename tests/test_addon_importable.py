@@ -177,7 +177,7 @@ def test_the_bridge_and_socket_import_without_adsk(tmp_path):
 
 
 def test_the_canonical_mcp_modules_import_without_adsk(tmp_path):
-    """The moved tools, schema gate, surface and reporting stay stdlib-only."""
+    """The moved tools, schema gate, surface and reporting import without adsk."""
     result = _import_in_subprocess(
         tmp_path,
         "addon.server.tools",

@@ -20,7 +20,6 @@ if TYPE_CHECKING:
 
     # Ruff treats a star-import name as undefined on explicit use; this binding
     # gives it a name in the checker.
-
     TOOLS = _canonical_tools.TOOLS
 
 adopt(globals(), "tools")
