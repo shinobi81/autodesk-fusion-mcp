@@ -3,13 +3,14 @@
   // fight them: MD013 would demand 80-column tables. Prose is wrapped at 88 to
   // match ruff's line-length.
   // A pull request template is a fragment, not a document: it has no H1.
-  // The two superpowers paths are git-ignored local scratch — `docs/superpowers/` and
-  // `.superpowers/` are both in .gitignore — so CI never checks them out and the local
-  // gate must not lint them.
+  // The two superpowers paths are mostly git-ignored local scratch — `.superpowers/`
+  // and the rest of `docs/superpowers/` are in .gitignore — but the tracked RFC
+  // design note #255 required at docs/superpowers/specs/2026-12-28-streamable-http-in-addin-design.md
+  // must be linted like every other shipped doc, so docs/superpowers is not
+  // blanket-ignored and `.superpowers/` stays ignored.
   "ignores": [
     ".github/PULL_REQUEST_TEMPLATE.md",
-    ".superpowers",
-    "docs/superpowers"
+    ".superpowers"
   ],
   "config": {
     "default": true,
