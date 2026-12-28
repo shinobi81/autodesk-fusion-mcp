@@ -46,8 +46,6 @@ COMMAND_MODULES = (
 #: a command module imports at module scope, then ``COMMAND_MODULES``.  A new domain
 #: module is one entry here.
 RELOAD_ORDER = (
-    # The canonical MCP surface modules (tools, schema_gate, mcp_surface, reporting)
-    # are not imported by the handler yet; add them here when the endpoint does.
     "hints",
     "rules",
     "hole_geometry",
@@ -56,6 +54,12 @@ RELOAD_ORDER = (
     # ``handler_cam`` imports this at module scope, so a reload has to re-execute it
     # too - otherwise an edit to the tool JSON keeps serving the loaded copy.
     "cam_tool",
+    # The canonical MCP surface, read by the embedded HTTP endpoint and the handler's
+    # schema gate; re-executed so an edit takes effect without a full Fusion restart.
+    "tools",
+    "schema_gate",
+    "mcp_surface",
+    "reporting",
     *COMMAND_MODULES,
 )
 

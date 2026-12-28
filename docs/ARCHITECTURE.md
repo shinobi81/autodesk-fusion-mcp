@@ -38,6 +38,50 @@ explains most of the system's design:
   A loopback address or `localhost` requires none, which is what keeps every existing
   single-machine install unchanged; a token that exists is required there too.
 
+## Streamable HTTP in the add-in
+
+The add-in also hosts a stdlib-only stateless MCP Streamable HTTP endpoint on
+`http://127.0.0.1:9877/mcp` (`FUSION_MCP_HTTP_HOST` / `FUSION_MCP_HTTP_PORT`, separate
+from the TCP socket's variables). It dispatches every non-`ping` command through the
+same `EventBridge` queue; `ping` keeps the bridge's fast path. Phase 1 is loopback
+only: a non-loopback `FUSION_MCP_HTTP_HOST` logs a refusal naming #303 and disables the
+HTTP listener without affecting startup or the legacy TCP socket.
+
+The endpoint serves modern `2026-07-28` requests and legacy handshake clients on the
+same path:
+
+| Version | Handshake / discovery | Request headers | Response shape | Notes |
+| --- | --- | --- | --- | --- |
+| `2026-07-28` | No `initialize`; `server/discover` returns `supportedVersions` + capabilities; every request carries `params._meta` with `io.modelcontextprotocol/protocolVersion` and `.../clientCapabilities` (clientInfo optional) | `MCP-Protocol-Version` must equal body `_meta` version; `Mcp-Method` equals `method`; `Mcp-Name` on `tools/call`, `resources/read`, `prompts/get`; `Mcp-Param-*` only for schema properties annotated `x-mcp-header` | Result carries `resultType: "complete"`; list/discover results carry `ttlMs` and `cacheScope`; server `_meta.serverInfo` optional | Unknown method -> 404 + `-32601`; header mismatch -> 400 + `-32020`; unsupported version -> 400 + `-32022` listing supported versions |
+| `2025-11-25` | `initialize` negotiates highest mutual version; `notifications/initialized` -> 202 | `MCP-Protocol-Version` (introduced 2025-06-18); absent treated as `2025-03-26` | Classic `InitializeResult`; no session ID required; `ping` available | Tasks/execution fields are optional and not advertised |
+| `2025-06-18` | Same handshake | `MCP-Protocol-Version` | Same classic shape | Structured output/resource fields accepted |
+| `2025-03-26` | Same handshake | Header may be absent | Same classic shape | Must keep working with header-less follow-up requests |
+
+Rules applied to every version:
+
+- One **JSON-RPC request per HTTP POST**. Responses use content type
+  `application/json`. A client's `Accept` header must list both `application/json`
+  and `text/event-stream` per spec; the server requires `application/json` (`406` when
+  absent) and ignores `text/event-stream` because it always answers JSON. JSON-RPC
+  batches (array bodies) are refused on every version.
+- **No sessions.** The server never mints or requires `Mcp-Session-Id`, ignores
+  `Last-Event-ID`, and answers `GET` and `DELETE` with `405` (`Allow: POST`). Lists are
+  identical for every caller on a given version.
+- Notifications (including legacy `notifications/initialized`) return `202` with no
+  body. JSON-RPC responses posted by a client are refused as invalid body.
+- **Origin validation**: a request with an `Origin` header is allowed only for this
+  loopback endpoint (`http://127.0.0.1:<port>` / `http://localhost:<port>`); any other
+  `Origin` gets `403`. A missing `Origin` (the normal CLI case) is allowed.
+- **Version routing**: `MCP-Protocol-Version: 2026-07-28` selects the modern path; a
+  handshake version or an absent header selects the legacy path. Any other value gets
+  `400` with `UnsupportedProtocolVersionError` listing `["2026-07-28", "2025-11-25",
+  "2025-06-18", "2025-03-26"]`. Legacy unknown methods stay HTTP `200` with JSON-RPC
+  `-32601`; only the modern path maps `-32601` to HTTP `404`.
+- **Timeouts and disconnects**: the bridge's 30 s bound (5 s for `health`) and the
+  structured `TIMEOUT` envelope stay; mutations are never retried. With JSON responses
+  there is no stream to observe a disconnect while a handler waits: a disconnect is
+  noticed only on a failed response write.
+
 ## Where the pieces live
 
 | Path | Role |
@@ -55,6 +99,7 @@ explains most of the system's design:
 | `src/autodesk_fusion_mcp/mock.py` | `--mode mock` responses, so the envelope is testable without Fusion |
 | `src/autodesk_fusion_mcp/_canonical.py` | finds the add-in's `server/` directory and imports the canonical modules above through a private namespace package |
 | `addon/server/socket_server.py` | listener, per-client threads, framing, malformed-input handling, the token handshake |
+| `addon/server/http_server.py` | stateless Streamable HTTP MCP endpoint (dual-era JSON-RPC, Origin/Accept/header rules, bridge dispatch) |
 | `addon/server/token.py` | the socket token: filename, env names, constant-time comparison and both refusals (imported the same way) |
 | `addon/server/event_bridge.py` | CustomEvent bridge and the work queue |
 | `addon/server/command_handler.py` | the composed `CommandHandler`: `HandlerBase` plus one class per domain, declaring no command itself |

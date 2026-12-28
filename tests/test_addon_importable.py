@@ -184,6 +184,7 @@ def test_the_canonical_mcp_modules_import_without_adsk(tmp_path):
         "addon.server.schema_gate",
         "addon.server.mcp_surface",
         "addon.server.reporting",
+        "addon.server.http_server",
     )
 
     assert result.returncode == 0, result.stderr

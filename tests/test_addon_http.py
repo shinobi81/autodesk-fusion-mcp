@@ -1,0 +1,1563 @@
+"""Conformance tests for the add-in's stdlib Streamable HTTP MCP endpoint (#300).
+
+The endpoint is independent of Fusion's API, so these tests drive a real
+``ThreadingHTTPServer`` on an ephemeral loopback port with a recording bridge and
+raw HTTP requests - one case per protocol rule - plus the real ``mcp`` SDK v2
+client in both its modern (``mode="auto"``) and legacy (``mode="legacy"``) eras.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import http.client
+import json
+import pathlib
+import sys
+import threading
+from typing import Any
+
+import pytest
+from mcp import types as mcp_types
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from addon.server import http_server as addon_http  # noqa: E402
+from addon.server import reporting as addon_reporting  # noqa: E402
+from addon.server import tools as addon_tools  # noqa: E402
+from addon.server.http_server import (  # noqa: E402
+    DEFAULT_HTTP_HOST,
+    DEFAULT_HTTP_PORT,
+    LEGACY_PROTOCOL_VERSIONS,
+    MODERN_PROTOCOL_VERSION,
+    SUPPORTED_PROTOCOL_VERSIONS,
+    StreamableHTTPServer,
+)
+
+_TIMEOUT = 5.0
+
+
+class _RecordingBridge:
+    """The bridge seam: records commands, answers a scripted envelope."""
+
+    def __init__(self):
+        self.commands: list[dict] = []
+        self.reply: dict = {"status": "success", "result": {"ok": True}}
+        self.timeouts: list[float] = []
+
+    def submit(self, command: dict, timeout: float = 30.0) -> dict:
+        self.commands.append(command)
+        self.timeouts.append(timeout)
+        if command.get("type") == "ping":
+            return {
+                "status": "success",
+                "result": {"ok": True, "status": "pong"},
+            }
+        return self.reply
+
+
+@pytest.fixture
+def http_server():
+    bridge = _RecordingBridge()
+    server = StreamableHTTPServer(bridge, host="127.0.0.1", port=0)
+    assert server.start() is True
+    try:
+        yield server, bridge
+    finally:
+        server.stop()
+
+
+def _headers(**extra: str) -> dict[str, str]:
+    headers = {
+        "Accept": "application/json, text/event-stream",
+        "Content-Type": "application/json",
+    }
+    headers.update(extra)
+    return headers
+
+
+def _raw(
+    server: StreamableHTTPServer,
+    body: object | bytes | None,
+    *,
+    method: str = "POST",
+    path: str = "/mcp",
+    headers: dict[str, str] | None = None,
+) -> tuple[int, dict[str, str], bytes]:
+    payload: bytes
+    if isinstance(body, (dict, list)):
+        payload = json.dumps(body).encode("utf-8")
+    elif isinstance(body, str):
+        payload = body.encode("utf-8")
+    elif isinstance(body, bytes):
+        payload = body
+    else:
+        payload = b""
+    connection = http.client.HTTPConnection("127.0.0.1", server.port, timeout=_TIMEOUT)
+    try:
+        connection.request(
+            method,
+            path,
+            body=payload,
+            headers=_headers() if headers is None else headers,
+        )
+        response = connection.getresponse()
+        data = response.read()
+        reply_headers = {name.lower(): value for name, value in response.getheaders()}
+        return response.status, reply_headers, data
+    finally:
+        connection.close()
+
+
+def _json_response(
+    format_response: tuple[int, dict[str, str], bytes],
+) -> tuple[int, dict[str, str], Any]:
+    status, headers, data = format_response
+    parsed: Any = json.loads(data) if data else None
+    return status, headers, parsed
+
+
+def _meta(version: str = MODERN_PROTOCOL_VERSION) -> dict:
+    return {
+        "io.modelcontextprotocol/protocolVersion": version,
+        "io.modelcontextprotocol/clientCapabilities": {},
+    }
+
+
+def _modern_body(
+    method: str, params: dict | None = None, *, version: str = MODERN_PROTOCOL_VERSION
+) -> dict:
+    body_params = dict(params or {})
+    body_params["_meta"] = _meta(version)
+    return {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": method,
+        "params": body_params,
+    }
+
+
+def _modern_post(
+    server: StreamableHTTPServer,
+    method: str,
+    params: dict | None = None,
+    *,
+    name: str | None = None,
+    body: dict | None = None,
+    header_version: str = MODERN_PROTOCOL_VERSION,
+    header_method: str | None = None,
+    extra_headers: dict[str, str] | None = None,
+):
+    request = body if body is not None else _modern_body(method, params)
+    if "id" not in request and body is None:
+        request = dict(request)
+        request.pop("id", None)
+    headers = _headers(
+        **{
+            "MCP-Protocol-Version": header_version,
+            "Mcp-Method": method if header_method is None else header_method,
+        }
+    )
+    if name is not None:
+        headers["Mcp-Name"] = name
+    if extra_headers:
+        headers.update(extra_headers)
+    return _raw(server, request, headers=headers)
+
+
+def _legacy_post(
+    server: StreamableHTTPServer,
+    body: dict,
+    *,
+    version: str | None = None,
+    extra_headers: dict[str, str] | None = None,
+):
+    headers = _headers()
+    if version is not None:
+        headers["MCP-Protocol-Version"] = version
+    if extra_headers:
+        headers.update(extra_headers)
+    return _raw(server, body, headers=headers)
+
+
+# ---------------------------------------------------------------------------
+# Constants and loopback guard
+# ---------------------------------------------------------------------------
+
+
+def test_defaults_and_supported_versions_are_the_documented_ones():
+    assert DEFAULT_HTTP_HOST == "127.0.0.1"
+    assert DEFAULT_HTTP_PORT == 9877
+    assert MODERN_PROTOCOL_VERSION == "2026-07-28"
+    assert LEGACY_PROTOCOL_VERSIONS == ("2025-11-25", "2025-06-18", "2025-03-26")
+    assert SUPPORTED_PROTOCOL_VERSIONS == (
+        "2026-07-28",
+        "2025-11-25",
+        "2025-06-18",
+        "2025-03-26",
+    )
+
+
+def test_a_non_loopback_bind_is_refused_and_names_303(caplog):
+    bridge = _RecordingBridge()
+    server = StreamableHTTPServer(bridge, host="0.0.0.0", port=0)
+
+    with caplog.at_level("ERROR", logger="autodeskfusionmcp.http"):
+        assert server.start() is False
+
+    assert server.port == 0
+    assert "303" in caplog.text
+    assert "loopback" in caplog.text.lower()
+    assert server.is_running() is False
+
+
+# ---------------------------------------------------------------------------
+# Modern era: 2026-07-28
+# ---------------------------------------------------------------------------
+
+
+def test_modern_discover_reports_versions_capabilities_and_cache_hints(http_server):
+    server, bridge = http_server
+    status, headers, reply = _json_response(_modern_post(server, "server/discover"))
+
+    assert status == 200
+    assert headers["content-type"].startswith("application/json")
+    result = reply["result"]
+    assert result["supportedVersions"] == list(SUPPORTED_PROTOCOL_VERSIONS)
+    assert set(result["capabilities"]) >= {"tools", "resources", "prompts"}
+    assert result["resultType"] == "complete"
+    assert result["ttlMs"] == 0
+    assert result["cacheScope"] == "private"
+    assert result["_meta"]["io.modelcontextprotocol/serverInfo"] == {
+        "name": "autodesk-fusion-mcp",
+        "version": addon_reporting.package_version(),
+    }
+    assert bridge.commands == []
+
+
+def test_modern_tools_list_returns_the_canonical_registry(http_server):
+    server, bridge = http_server
+    status, _, reply = _json_response(_modern_post(server, "tools/list"))
+
+    assert status == 200
+    result = reply["result"]
+    assert len(result["tools"]) == len(addon_tools.TOOLS) == 106
+    assert result["resultType"] == "complete"
+    assert result["ttlMs"] == 0
+    assert result["cacheScope"] == "private"
+    assert result["tools"][0]["name"] == addon_tools.TOOLS[0]["name"]
+    assert bridge.commands == []
+
+
+def test_modern_tools_call_dispatches_through_the_bridge(http_server):
+    server, bridge = http_server
+    bridge.reply = {"status": "success", "result": {"ok": True, "pong": True}}
+
+    status, _, reply = _json_response(
+        _modern_post(
+            server,
+            "tools/call",
+            {"name": "ping", "arguments": {}},
+            name="ping",
+        )
+    )
+
+    assert status == 200
+    result = reply["result"]
+    assert result["resultType"] == "complete"
+    assert result["isError"] is False
+    assert "**ping** OK" in result["content"][0]["text"]
+    assert bridge.commands == [
+        {"type": "ping", "params": {}},
+    ]
+    assert "_meta" in result
+
+
+def test_modern_tools_call_enforces_the_shared_schema_gate(http_server):
+    server, bridge = http_server
+
+    status, _, reply = _json_response(
+        _modern_post(
+            server,
+            "tools/call",
+            {"name": "extrude", "arguments": {"height": 1.0, "direction": "both"}},
+            name="extrude",
+        )
+    )
+
+    assert status == 200
+    result = reply["result"]
+    assert result["isError"] is True
+    assert "INVALID_INPUT" in result["content"][0]["text"]
+    assert bridge.commands == []
+
+
+def test_modern_tools_call_journals_and_formats_an_addin_failure(http_server):
+    server, bridge = http_server
+    addon_reporting.reset_session()
+    bridge.reply = {
+        "status": "success",
+        "result": {
+            "ok": False,
+            "error_kind": "BODY_NOT_FOUND",
+            "error_message": "Body 'Nope' not found",
+            "hints": ["call get_scene_info"],
+            "traceback": "Traceback (...)",
+        },
+    }
+
+    status, _, reply = _json_response(
+        _modern_post(
+            server,
+            "tools/call",
+            {"name": "get_object_info", "arguments": {"name": "Nope"}},
+            name="get_object_info",
+        )
+    )
+
+    assert status == 200
+    result = reply["result"]
+    assert result["isError"] is True
+    assert "BODY_NOT_FOUND" in result["content"][0]["text"]
+    assert addon_reporting.journal()[-1]["error_kind"] == "BODY_NOT_FOUND"
+
+
+def test_modern_tools_call_maps_a_bridge_error_envelope_to_is_error(http_server):
+    server, bridge = http_server
+    bridge.reply = {
+        "status": "error",
+        "error_kind": "TIMEOUT",
+        "message": "Command timed out after 30.0s",
+        "hints": ["call get_scene_info"],
+    }
+
+    status, _, reply = _json_response(
+        _modern_post(
+            server,
+            "tools/call",
+            {"name": "extrude", "arguments": {"height": 1.0}},
+            name="extrude",
+        )
+    )
+
+    assert status == 200
+    result = reply["result"]
+    assert result["isError"] is True
+    text = result["content"][0]["text"]
+    assert "TIMEOUT" in text
+    assert "Command timed out" in text
+
+
+def test_modern_resources_and_prompts_use_the_canonical_surface(http_server):
+    server, bridge = http_server
+    status, _, reply = _json_response(_modern_post(server, "resources/list"))
+    assert status == 200
+    assert len(reply["result"]["resources"]) == 3
+    assert reply["result"]["ttlMs"] == 0
+
+    status, _, reply = _json_response(_modern_post(server, "resources/templates/list"))
+    assert status == 200
+    assert len(reply["result"]["resourceTemplates"]) == 2
+
+    status, _, reply = _json_response(
+        _modern_post(
+            server,
+            "resources/read",
+            {"uri": "autodesk-fusion-mcp://status"},
+            name="autodesk-fusion-mcp://status",
+        )
+    )
+    assert status == 200
+    assert reply["result"]["contents"][0]["uri"] == "autodesk-fusion-mcp://status"
+
+    status, _, reply = _json_response(_modern_post(server, "prompts/list"))
+    assert status == 200
+    assert len(reply["result"]["prompts"]) == 3
+
+    status, _, reply = _json_response(
+        _modern_post(
+            server,
+            "prompts/get",
+            {"name": "create-box", "arguments": {"length": "42"}},
+            name="create-box",
+        )
+    )
+    assert status == 200
+    assert "height=42" in reply["result"]["messages"][0]["content"]["text"]
+    assert bridge.commands == [{"type": "ping", "params": {}}]
+
+
+def test_modern_notification_returns_202_with_no_body(http_server):
+    server, bridge = http_server
+    body = {
+        "jsonrpc": "2.0",
+        "method": "notifications/cancelled",
+        "params": {"requestId": 1, "reason": "done"},
+    }
+
+    status, headers, data = _modern_post(server, "notifications/cancelled", body=body)
+
+    assert status == 202
+    assert data == b""
+    assert "content-type" not in headers
+    assert bridge.commands == []
+
+
+def test_modern_missing_meta_is_rejected_before_dispatch(http_server):
+    server, bridge = http_server
+    body = {
+        "jsonrpc": "2.0",
+        "id": 7,
+        "method": "tools/list",
+        "params": {},
+    }
+    status, _, reply = _json_response(_modern_post(server, "tools/list", body=body))
+
+    assert status == 400
+    assert reply["id"] == 7
+    assert reply["error"]["code"] == -32602
+    assert "params._meta" in reply["error"]["message"]
+    assert bridge.commands == []
+
+
+def test_modern_partial_meta_names_the_missing_keys(http_server):
+    server, _ = http_server
+    body = {
+        "jsonrpc": "2.0",
+        "id": 8,
+        "method": "tools/list",
+        "params": {
+            "_meta": {
+                "io.modelcontextprotocol/protocolVersion": MODERN_PROTOCOL_VERSION
+            }
+        },
+    }
+    status, _, reply = _json_response(_modern_post(server, "tools/list", body=body))
+
+    assert status == 400
+    assert reply["error"]["code"] == -32602
+    assert "clientCapabilities" in reply["error"]["message"]
+
+
+def test_modern_protocol_header_mismatch_is_32020(http_server):
+    server, _ = http_server
+    body = _modern_body("tools/list", version="2025-11-25")
+
+    status, _, reply = _json_response(_modern_post(server, "tools/list", body=body))
+
+    assert status == 400
+    assert reply["error"]["code"] == -32020
+
+
+def test_modern_method_header_mismatch_is_32020(http_server):
+    server, _ = http_server
+    status, _, reply = _json_response(
+        _modern_post(server, "tools/list", header_method="tools/call")
+    )
+
+    assert status == 400
+    assert reply["error"]["code"] == -32020
+
+
+def test_modern_name_header_is_required_and_must_match(http_server):
+    server, _ = http_server
+    missing = _modern_body("tools/call", {"name": "ping", "arguments": {}})
+    status, _, reply = _json_response(_modern_post(server, "tools/call", body=missing))
+    assert status == 400
+    assert reply["error"]["code"] == -32020
+
+    wrong = _modern_post(
+        server,
+        "tools/call",
+        {"name": "ping", "arguments": {}},
+        name="health",
+    )
+    status, _, reply = _json_response(wrong)
+    assert status == 400
+    assert reply["error"]["code"] == -32020
+
+
+def test_modern_name_header_accepts_the_base64_sentinel(http_server):
+    server, bridge = http_server
+    encoded = base64.b64encode(b"ping").decode("ascii")
+    status, _, reply = _json_response(
+        _modern_post(
+            server,
+            "tools/call",
+            {"name": "ping", "arguments": {}},
+            name=f"=?base64?{encoded}?=",
+        )
+    )
+
+    assert status == 200
+    assert reply["result"]["isError"] is False
+    assert bridge.commands == [{"type": "ping", "params": {}}]
+
+
+def test_modern_mcp_param_header_is_refused_for_unannotated_properties(http_server):
+    server, bridge = http_server
+    status, _, reply = _json_response(
+        _modern_post(
+            server,
+            "tools/call",
+            {"name": "ping", "arguments": {}},
+            name="ping",
+            extra_headers={"Mcp-Param-name": "ping"},
+        )
+    )
+
+    assert status == 400
+    assert reply["error"]["code"] == -32020
+    assert bridge.commands == []
+
+
+def test_modern_unknown_method_is_404_with_32601(http_server):
+    server, bridge = http_server
+    status, _, reply = _json_response(_modern_post(server, "does/not/exist"))
+
+    assert status == 404
+    assert reply["error"]["code"] == -32601
+    assert bridge.commands == []
+
+
+def test_modern_ping_is_not_a_method_it_is_not_found(http_server):
+    server, _ = http_server
+    status, _, reply = _json_response(_modern_post(server, "ping"))
+
+    assert status == 404
+    assert reply["error"]["code"] == -32601
+
+
+# ---------------------------------------------------------------------------
+# Legacy era: 2025-11-25, 2025-06-18, 2025-03-26
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("version", LEGACY_PROTOCOL_VERSIONS)
+def test_legacy_initialize_handshake_and_tools_list(http_server, version):
+    server, bridge = http_server
+
+    status, _, reply = _json_response(
+        _legacy_post(
+            server,
+            {
+                "jsonrpc": "2.0",
+                "id": 10,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": version,
+                    "capabilities": {},
+                    "clientInfo": {"name": "test", "version": "1"},
+                },
+            },
+            version=version,
+        )
+    )
+
+    assert status == 200
+    result = reply["result"]
+    assert result["protocolVersion"] == version
+    assert result["serverInfo"] == {
+        "name": "autodesk-fusion-mcp",
+        "version": addon_reporting.package_version(),
+    }
+    assert set(result["capabilities"]) >= {"tools", "resources", "prompts"}
+    assert "resultType" not in result
+
+    status, _, data = _legacy_post(
+        server,
+        {
+            "jsonrpc": "2.0",
+            "method": "notifications/initialized",
+            "params": {},
+        },
+        version=version,
+    )
+    assert status == 202
+    assert data == b""
+
+    status, _, reply = _json_response(
+        _legacy_post(
+            server,
+            {"jsonrpc": "2.0", "id": 20, "method": "tools/list", "params": {}},
+            version=version,
+        )
+    )
+    assert status == 200
+    result = reply["result"]
+    assert len(result["tools"]) == 106
+    assert "resultType" not in result
+    assert "ttlMs" not in result
+    assert "cacheScope" not in result
+    assert bridge.commands == []
+
+
+def test_legacy_initialize_without_a_header_is_2025_03_26(http_server):
+    server, _ = http_server
+    status, _, reply = _json_response(
+        _legacy_post(
+            server,
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-03-26",
+                    "capabilities": {},
+                    "clientInfo": {"name": "legacy", "version": "1"},
+                },
+            },
+        )
+    )
+
+    assert status == 200
+    assert reply["result"]["protocolVersion"] == "2025-03-26"
+
+
+def test_legacy_initialize_negotiates_its_latest_for_an_unknown_offer(http_server):
+    server, _ = http_server
+    status, _, reply = _json_response(
+        _legacy_post(
+            server,
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2024-11-05",
+                    "capabilities": {},
+                    "clientInfo": {"name": "legacy", "version": "1"},
+                },
+            },
+        )
+    )
+
+    assert status == 200
+    assert reply["result"]["protocolVersion"] == "2025-11-25"
+
+
+@pytest.mark.parametrize("version", LEGACY_PROTOCOL_VERSIONS)
+def test_legacy_tools_call_dispatches(http_server, version):
+    server, bridge = http_server
+    bridge.reply = {"status": "success", "result": {"ok": True, "pong": True}}
+    status, _, reply = _json_response(
+        _legacy_post(
+            server,
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {"name": "ping", "arguments": {}},
+            },
+            version=version,
+        )
+    )
+
+    assert status == 200
+    result = reply["result"]
+    assert result["isError"] is False
+    assert "**ping** OK" in result["content"][0]["text"]
+    assert "resultType" not in result
+    assert bridge.commands == [{"type": "ping", "params": {}}]
+
+
+def test_legacy_unknown_method_stays_http_200_with_32601(http_server):
+    server, _ = http_server
+    status, _, reply = _json_response(
+        _legacy_post(
+            server,
+            {"jsonrpc": "2.0", "id": 3, "method": "server/discover", "params": {}},
+            version="2025-11-25",
+        )
+    )
+
+    assert status == 200
+    assert reply["error"]["code"] == -32601
+
+
+def test_legacy_ping_uses_the_event_bridge_fast_path():
+    """The MCP ping never queues work and never touches Fusion."""
+    from addon.server import event_bridge
+    from tests.fakes.runtime import fake_runtime
+
+    class Handler:
+        def execute_command(self, command):
+            return {"ok": True}
+
+    with fake_runtime():
+        bridge = event_bridge.EventBridge(
+            __import__(
+                "tests.fakes.app", fromlist=["FakeApplication"]
+            ).FakeApplication.get(),
+            Handler(),
+        )
+        server = StreamableHTTPServer(bridge, host="127.0.0.1", port=0)
+        assert server.start() is True
+        try:
+            status, _, reply = _json_response(
+                _legacy_post(
+                    server,
+                    {"jsonrpc": "2.0", "id": 4, "method": "ping", "params": {}},
+                    version="2025-11-25",
+                )
+            )
+            assert status == 200
+            assert reply == {"jsonrpc": "2.0", "id": 4, "result": {}}
+            assert bridge.queue_depth() == 0
+        finally:
+            server.stop()
+            bridge.stop()
+
+
+def test_legacy_health_uses_the_shorter_bridge_bound(http_server):
+    server, bridge = http_server
+    status, _, reply = _json_response(
+        _legacy_post(
+            server,
+            {
+                "jsonrpc": "2.0",
+                "id": 5,
+                "method": "tools/call",
+                "params": {"name": "health", "arguments": {}},
+            },
+            version="2025-11-25",
+        )
+    )
+
+    assert status == 200
+    assert reply["result"]["isError"] is False
+    assert bridge.commands == [{"type": "health", "params": {}}]
+    assert bridge.timeouts == [5.0]
+
+
+# ---------------------------------------------------------------------------
+# Rules applied to every version
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("header", [None, MODERN_PROTOCOL_VERSION, "2025-11-25"])
+def test_get_and_delete_are_405_with_allow_post(http_server, header):
+    server, _ = http_server
+
+    for method in ("GET", "DELETE"):
+        headers = {}
+        if header is not None:
+            headers["MCP-Protocol-Version"] = header
+            if header == MODERN_PROTOCOL_VERSION:
+                headers["Accept"] = "application/json"
+        status, reply_headers, _ = _raw(server, None, method=method, headers=headers)
+        assert status == 405
+        assert reply_headers.get("allow") == "POST"
+
+
+@pytest.mark.parametrize(
+    "origin",
+    ["https://evil.example", "http://127.0.0.1:1", "null"],
+)
+def test_an_invalid_origin_is_403(http_server, origin):
+    server, _ = http_server
+    status, _, _ = _modern_post(server, "tools/list", extra_headers={"Origin": origin})
+    assert status == 403
+
+
+def test_loopback_origins_are_allowed(http_server):
+    server, _ = http_server
+    for origin in (
+        f"http://127.0.0.1:{server.port}",
+        f"http://localhost:{server.port}",
+    ):
+        status, _, _ = _modern_post(
+            server, "tools/list", extra_headers={"Origin": origin}
+        )
+        assert status == 200, origin
+
+
+@pytest.mark.parametrize(
+    "accept",
+    ["", "text/event-stream", "text/plain"],
+)
+def test_post_without_json_accept_is_406(http_server, accept):
+    server, _ = http_server
+    headers = _headers(
+        **{"MCP-Protocol-Version": MODERN_PROTOCOL_VERSION, "Mcp-Method": "tools/list"}
+    )
+    if accept:
+        headers["Accept"] = accept
+    else:
+        headers.pop("Accept", None)
+    status, _, _ = _raw(server, _modern_body("tools/list"), headers=headers)
+    assert status == 406
+
+
+def test_json_accept_alone_and_wildcards_are_allowed(http_server):
+    server, _ = http_server
+    for accept in ("application/json", "application/*", "*/*"):
+        headers = _headers(
+            **{
+                "MCP-Protocol-Version": MODERN_PROTOCOL_VERSION,
+                "Mcp-Method": "tools/list",
+                "Accept": accept,
+            }
+        )
+        status, _, _ = _raw(server, _modern_body("tools/list"), headers=headers)
+        assert status == 200, accept
+
+
+@pytest.mark.parametrize(
+    "version_header", [None, MODERN_PROTOCOL_VERSION, "2025-11-25"]
+)
+def test_batch_bodies_are_refused_on_every_version(http_server, version_header):
+    server, bridge = http_server
+    batch = [
+        {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
+        {"jsonrpc": "2.0", "id": 2, "method": "ping", "params": {}},
+    ]
+    headers = _headers()
+    if version_header is not None:
+        headers["MCP-Protocol-Version"] = version_header
+        if version_header == MODERN_PROTOCOL_VERSION:
+            headers["Mcp-Method"] = "tools/list"
+            batch = [_modern_body("tools/list"), _modern_body("ping")]
+    status, _, reply = _json_response(_raw(server, batch, headers=headers))
+
+    assert status == 400
+    assert reply["error"]["code"] == -32600
+    assert bridge.commands == []
+
+
+@pytest.mark.parametrize("version_header", [None, MODERN_PROTOCOL_VERSION])
+def test_posted_jsonrpc_responses_are_refused(http_server, version_header):
+    server, _ = http_server
+    response = {"jsonrpc": "2.0", "id": 1, "result": {"ok": True}}
+    headers = _headers()
+    if version_header is not None:
+        headers["MCP-Protocol-Version"] = version_header
+    status, _, reply = _json_response(_raw(server, response, headers=headers))
+
+    assert status == 400
+    assert reply["error"]["code"] == -32600
+
+
+@pytest.mark.parametrize("version_header", [None, MODERN_PROTOCOL_VERSION])
+def test_malformed_json_is_parse_error(http_server, version_header):
+    server, _ = http_server
+    headers = _headers()
+    if version_header is not None:
+        headers["MCP-Protocol-Version"] = version_header
+    status, _, reply = _json_response(_raw(server, b"{not json", headers=headers))
+
+    assert status == 400
+    assert reply["error"]["code"] == -32700
+
+
+@pytest.mark.parametrize("version_header", ["2024-11-05", "2099-01-01", "2026-07-29"])
+def test_an_unsupported_protocol_header_is_400_32022(http_server, version_header):
+    server, _ = http_server
+    headers = _headers(**{"MCP-Protocol-Version": version_header})
+    status, _, reply = _json_response(
+        _raw(
+            server,
+            {"jsonrpc": "2.0", "id": 9, "method": "tools/list", "params": {}},
+            headers=headers,
+        )
+    )
+
+    assert status == 400
+    assert reply["error"]["code"] == -32022
+    assert reply["error"]["data"] == {
+        "supported": list(SUPPORTED_PROTOCOL_VERSIONS),
+        "requested": version_header,
+    }
+
+
+def test_unknown_path_is_404(http_server):
+    server, _ = http_server
+    status, _, _ = _raw(
+        server,
+        {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
+        path="/other",
+    )
+    assert status == 404
+
+
+def test_duplicate_routing_headers_are_refused(http_server):
+    server, _ = http_server
+    payload = json.dumps(_modern_body("tools/list")).encode("utf-8")
+    connection = http.client.HTTPConnection("127.0.0.1", server.port, timeout=_TIMEOUT)
+    try:
+        connection.putrequest("POST", "/mcp")
+        connection.putheader("Accept", "application/json, text/event-stream")
+        connection.putheader("Content-Type", "application/json")
+        connection.putheader("Content-Length", str(len(payload)))
+        connection.putheader("MCP-Protocol-Version", MODERN_PROTOCOL_VERSION)
+        connection.putheader("MCP-Protocol-Version", MODERN_PROTOCOL_VERSION)
+        connection.putheader("Mcp-Method", "tools/list")
+        connection.endheaders(payload)
+        response = connection.getresponse()
+        data = response.read()
+    finally:
+        connection.close()
+
+    reply = json.loads(data)
+    assert response.status == 400
+    assert reply["error"]["code"] == -32020
+
+
+def test_no_session_id_is_ever_returned(http_server):
+    server, _ = http_server
+    for response in (
+        _modern_post(server, "server/discover"),
+        _legacy_post(
+            server,
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-11-25",
+                    "capabilities": {},
+                    "clientInfo": {"name": "x", "version": "1"},
+                },
+            },
+            version="2025-11-25",
+        ),
+    ):
+        status, headers, _ = response
+        assert status == 200
+        assert "mcp-session-id" not in headers
+
+
+# ---------------------------------------------------------------------------
+# Real MCP SDK v2 clients over HTTP
+# ---------------------------------------------------------------------------
+
+
+def _drive_client(server: StreamableHTTPServer, mode: str):
+    from mcp.client import Client
+
+    url = f"http://127.0.0.1:{server.port}/mcp"
+
+    async def scenario():
+        async with Client(url, mode=mode, read_timeout_seconds=10.0) as client:
+            tools = (await client.list_tools()).tools
+            result = await client.call_tool("ping", {})
+            return client.protocol_version, client.server_info, tools, result
+
+    return asyncio.run(scenario())
+
+
+def test_the_real_mcp_sdk_connects_in_mode_auto(http_server):
+    server, bridge = http_server
+    bridge.reply = {"status": "success", "result": {"ok": True, "status": "pong"}}
+
+    protocol_version, server_info, tools, result = _drive_client(server, "auto")
+
+    assert protocol_version == MODERN_PROTOCOL_VERSION
+    assert server_info is not None
+    assert server_info.name == "autodesk-fusion-mcp"
+    assert server_info.version == addon_reporting.package_version()
+    assert len(tools) == 106
+    assert result.is_error is False
+    block = result.content[0]
+    assert isinstance(block, mcp_types.TextContent)
+    assert "**ping** OK" in block.text
+    assert bridge.commands == [{"type": "ping", "params": {}}]
+
+
+def test_the_real_mcp_sdk_connects_in_mode_legacy(http_server):
+    server, bridge = http_server
+    bridge.reply = {"status": "success", "result": {"ok": True, "status": "pong"}}
+
+    protocol_version, server_info, tools, result = _drive_client(server, "legacy")
+
+    assert protocol_version == "2025-11-25"
+    assert server_info is not None
+    assert server_info.name == "autodesk-fusion-mcp"
+    assert server_info.version == addon_reporting.package_version()
+    assert len(tools) == 106
+    assert result.is_error is False
+    block = result.content[0]
+    assert isinstance(block, mcp_types.TextContent)
+    assert block.text.startswith("**ping** OK")
+    assert bridge.commands == [{"type": "ping", "params": {}}]
+
+
+def test_the_client_does_not_observe_a_second_queue_between_connections(http_server):
+    server, bridge = http_server
+    bridge.reply = {"status": "success", "result": {"ok": True}}
+    for _ in range(2):
+        status, _, _ = _modern_post(
+            server,
+            "tools/call",
+            {"name": "ping", "arguments": {}},
+            name="ping",
+        )
+        assert status == 200
+    assert len(bridge.commands) == 2
+    assert len({id(command) for command in bridge.commands}) == 2
+
+
+def test_concurrent_http_requests_are_served_by_the_threading_server(http_server):
+    server, bridge = http_server
+    bridge.reply = {"status": "success", "result": {"ok": True}}
+    results: list[int] = []
+
+    def request():
+        status, _, _ = _modern_post(
+            server,
+            "tools/call",
+            {"name": "ping", "arguments": {}},
+            name="ping",
+        )
+        results.append(status)
+
+    threads = [threading.Thread(target=request) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=_TIMEOUT)
+    assert results == [200, 200, 200, 200]
+
+
+# ---------------------------------------------------------------------------
+# Add-in startup wiring
+# ---------------------------------------------------------------------------
+
+
+class _RecordingTCPServer:
+    def __init__(self, *args, **kwargs):
+        self.args = args
+        self.kwargs = kwargs
+        self.started = False
+        self.stopped = False
+
+    def start(self):
+        self.started = True
+        return True
+
+    def stop(self):
+        self.stopped = True
+
+
+def _run_addin(monkeypatch, tmp_path, clean_logging, env, http_factory=None):
+    from addon import AutodeskFusionMCP as addin
+    from addon.server import socket_server
+    from addon.server import token as addon_token
+    from tests.fakes.runtime import fake_runtime
+
+    built_tcp: list[_RecordingTCPServer] = []
+
+    def make_tcp(*args, **kwargs):
+        server = _RecordingTCPServer(*args, **kwargs)
+        built_tcp.append(server)
+        return server
+
+    monkeypatch.setattr("addon.server.LOG_PATH", str(tmp_path / "log"))
+    monkeypatch.setattr(socket_server, "AutodeskFusionMCPServer", make_tcp)
+    for name in (
+        "FUSION_MCP_HOST",
+        "FUSION_MCP_PORT",
+        "FUSION_MCP_HTTP_HOST",
+        "FUSION_MCP_HTTP_PORT",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv(addon_token.TOKEN_ENV, raising=False)
+    monkeypatch.setenv(addon_token.TOKEN_FILE_ENV, str(tmp_path / "absent"))
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    for name in (
+        "_app",
+        "_ui",
+        "_log",
+        "_server",
+        "_http_server",
+        "_bridge",
+        "_handler",
+    ):
+        monkeypatch.setattr(addin, name, None)
+    if http_factory is not None:
+        monkeypatch.setattr(
+            "addon.server.http_server.StreamableHTTPServer", http_factory
+        )
+    with fake_runtime():
+        addin.run(None)
+    return addin, built_tcp
+
+
+def test_run_starts_the_http_endpoint_on_the_defaults(
+    monkeypatch, tmp_path, clean_logging
+):
+    built = []
+
+    class FakeHTTP:
+        def __init__(self, bridge, host, port):
+            self.bridge = bridge
+            self.host = host
+            self.port = port
+            self.started = False
+            self.stopped = False
+            built.append(self)
+
+        def start(self):
+            self.started = True
+            return True
+
+        def stop(self):
+            self.stopped = True
+
+    addin, tcp = _run_addin(
+        monkeypatch, tmp_path, clean_logging, {}, http_factory=FakeHTTP
+    )
+
+    assert len(tcp) == 1 and tcp[0].started is True
+    assert len(built) == 1
+    assert built[0].host == "127.0.0.1"
+    assert built[0].port == 9877
+    assert built[0].started is True
+    assert addin._http_server is built[0]
+
+    addin.stop(None)
+    assert built[0].stopped is True
+    assert tcp[0].stopped is True
+    assert addin._http_server is None
+
+
+def test_run_reads_the_http_env_and_tolerates_a_bad_port(
+    monkeypatch, tmp_path, clean_logging
+):
+    built = []
+
+    class FakeHTTP:
+        def __init__(self, bridge, host, port):
+            self.host = host
+            self.port = port
+            built.append(self)
+
+        def start(self):
+            return True
+
+        def stop(self):
+            pass
+
+    addin, _ = _run_addin(
+        monkeypatch,
+        tmp_path,
+        clean_logging,
+        {"FUSION_MCP_HTTP_HOST": "127.0.0.2", "FUSION_MCP_HTTP_PORT": "bad"},
+        http_factory=FakeHTTP,
+    )
+    assert built[0].host == "127.0.0.2"
+    assert built[0].port == 9877
+    addin.stop(None)
+
+
+def test_a_non_loopback_http_host_keeps_startup_and_tcp_and_names_303(
+    monkeypatch, tmp_path, clean_logging, caplog
+):
+    addin, tcp = _run_addin(
+        monkeypatch,
+        tmp_path,
+        clean_logging,
+        {"FUSION_MCP_HTTP_HOST": "0.0.0.0"},
+    )
+
+    assert addin._http_server is None
+    assert len(tcp) == 1 and tcp[0].started is True
+    assert "303" in caplog.text
+    assert "loopback" in caplog.text.lower()
+    addin.stop(None)
+    assert tcp[0].stopped is True
+
+
+# ---------------------------------------------------------------------------
+# Additional branch coverage and edge rules
+# ---------------------------------------------------------------------------
+
+
+def test_start_twice_is_one_listener_and_bind_failure_is_logged(monkeypatch, caplog):
+    module = addon_http
+    bridge = _RecordingBridge()
+    first = StreamableHTTPServer(bridge, host="127.0.0.1", port=0)
+    assert first.start() is True
+    try:
+        assert first.start() is False
+
+        def refuse_bind(host, port, owner):
+            raise OSError("address in use")
+
+        monkeypatch.setattr(module, "_HTTPServer", refuse_bind)
+        second = StreamableHTTPServer(bridge, host="127.0.0.1", port=0)
+        with caplog.at_level("ERROR", logger="autodeskfusionmcp.http"):
+            assert second.start() is False
+        assert "HTTP bind failed" in caplog.text
+    finally:
+        first.stop()
+
+
+def test_bad_ids_envelopes_and_unknown_jsonrpc_version_are_invalid_request(
+    http_server,
+):
+    server, _ = http_server
+    for body in (
+        {"jsonrpc": "2.0", "id": {}, "method": "tools/list", "params": {}},
+        {"jsonrpc": "1.0", "id": 1, "method": "tools/list", "params": {}},
+        {"jsonrpc": "2.0", "id": 1, "method": "", "params": {}},
+    ):
+        headers = _headers(**{"MCP-Protocol-Version": "2025-11-25"})
+        status, _, reply = _json_response(_raw(server, body, headers=headers))
+        assert status == 400
+        assert reply["error"]["code"] == -32600
+
+
+def test_legacy_initialize_without_a_version_is_invalid_params(http_server):
+    server, _ = http_server
+    status, _, reply = _json_response(
+        _legacy_post(
+            server,
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+            version="2025-11-25",
+        )
+    )
+    assert status == 200
+    assert reply["error"]["code"] == -32602
+
+
+def test_legacy_ping_reports_a_bridge_error_as_jsonrpc_error(http_server):
+    server, bridge = http_server
+    bridge.reply = {"status": "error", "error_kind": "TIMEOUT", "message": "late"}
+    # ping uses the bridge fast path in EventBridge; a fake bridge can still error.
+    original = bridge.submit
+
+    def fail_ping(command, timeout=30.0):
+        if command.get("type") == "ping":
+            return {"status": "error", "message": "ping failed"}
+        return original(command, timeout)
+
+    bridge.submit = fail_ping
+    status, _, reply = _json_response(
+        _legacy_post(
+            server,
+            {"jsonrpc": "2.0", "id": 4, "method": "ping", "params": {}},
+            version="2025-11-25",
+        )
+    )
+    assert status == 200
+    assert reply["error"]["code"] == -32603
+
+
+def test_legacy_resources_and_prompts_use_the_canonical_surface(http_server):
+    server, bridge = http_server
+    status, _, reply = _json_response(
+        _legacy_post(
+            server,
+            {"jsonrpc": "2.0", "id": 1, "method": "resources/list", "params": {}},
+            version="2025-11-25",
+        )
+    )
+    assert status == 200 and len(reply["result"]["resources"]) == 3
+
+    status, _, reply = _json_response(
+        _legacy_post(
+            server,
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "resources/templates/list",
+                "params": {},
+            },
+            version="2025-11-25",
+        )
+    )
+    assert status == 200 and len(reply["result"]["resourceTemplates"]) == 2
+
+    status, _, reply = _json_response(
+        _legacy_post(
+            server,
+            {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "resources/read",
+                "params": {"uri": "autodesk-fusion-mcp://status"},
+            },
+            version="2025-11-25",
+        )
+    )
+    assert status == 200
+    assert json.loads(reply["result"]["contents"][0]["text"])["connected"] is True
+    assert bridge.commands == [{"type": "ping", "params": {}}]
+
+    status, _, reply = _json_response(
+        _legacy_post(
+            server,
+            {"jsonrpc": "2.0", "id": 4, "method": "prompts/list", "params": {}},
+            version="2025-11-25",
+        )
+    )
+    assert status == 200 and len(reply["result"]["prompts"]) == 3
+
+    status, _, reply = _json_response(
+        _legacy_post(
+            server,
+            {
+                "jsonrpc": "2.0",
+                "id": 5,
+                "method": "prompts/get",
+                "params": {"name": "create-box", "arguments": {"length": "5"}},
+            },
+            version="2025-11-25",
+        )
+    )
+    assert status == 200
+    assert "height=5" in reply["result"]["messages"][0]["content"]["text"]
+
+
+def test_method_parameter_errors_are_invalid_params(http_server):
+    server, _ = http_server
+    cases = [
+        ("tools/call", {}),
+        ("tools/call", {"name": "ping", "arguments": []}),
+        ("resources/read", {"uri": 3}),
+        ("prompts/get", {"name": 3}),
+        ("prompts/get", {"name": "create-box", "arguments": []}),
+        ("resources/read", {"uri": "autodesk-fusion-mcp://unknown"}),
+        ("prompts/get", {"name": "no-such-prompt"}),
+    ]
+    for method, params in cases:
+        status, _, reply = _json_response(
+            _legacy_post(
+                server,
+                {"jsonrpc": "2.0", "id": 1, "method": method, "params": params},
+                version="2025-11-25",
+            )
+        )
+        assert status == 200, method
+        assert reply["error"]["code"] == -32602, (method, reply)
+
+
+def test_modern_resources_read_unknown_uri_is_jsonrpc_error(http_server):
+    server, _ = http_server
+    status, _, reply = _json_response(
+        _modern_post(
+            server,
+            "resources/read",
+            {"uri": "autodesk-fusion-mcp://unknown"},
+            name="autodesk-fusion-mcp://unknown",
+        )
+    )
+    assert status == 200
+    assert reply["error"]["code"] == -32602
+
+
+def test_a_bridge_exception_becomes_a_formatted_tool_error(http_server):
+    server, bridge = http_server
+
+    def explode(command, timeout=30.0):
+        raise RuntimeError("bridge exploded")
+
+    bridge.submit = explode
+    status, _, reply = _json_response(
+        _modern_post(
+            server,
+            "tools/call",
+            {"name": "ping", "arguments": {}},
+            name="ping",
+        )
+    )
+    assert status == 200
+    assert reply["result"]["isError"] is True
+    assert "bridge exploded" in reply["result"]["content"][0]["text"]
+
+
+def test_health_falls_back_for_a_bridge_without_a_timeout_parameter(http_server):
+    server, _bridge = http_server
+
+    class OldBridge:
+        def __init__(self):
+            self.commands = []
+
+        def submit(self, command):
+            self.commands.append(command)
+            return {"status": "success", "result": {"ok": True}}
+
+    old = OldBridge()
+    server._bridge = old
+    status, _, reply = _json_response(
+        _modern_post(
+            server,
+            "tools/call",
+            {"name": "health", "arguments": {}},
+            name="health",
+        )
+    )
+    assert status == 200
+    assert reply["result"]["isError"] is False
+    assert old.commands == [{"type": "health", "params": {}}]
+
+
+def test_report_issue_is_served_in_process_without_reaching_the_bridge(http_server):
+    server, bridge = http_server
+    addon_reporting.reset_session()
+    status, _, reply = _json_response(
+        _modern_post(
+            server,
+            "tools/call",
+            {"name": "report_issue", "arguments": {"summary": "test"}},
+            name="report_issue",
+        )
+    )
+    assert status == 200
+    assert reply["result"]["isError"] is False
+    assert bridge.commands == []
+    assert "draft_id" in reply["result"]["content"][0]["text"]
+
+
+def test_annotated_mcp_param_headers_are_validated(http_server, monkeypatch):
+    module = addon_http
+    server, bridge = http_server
+    real = module._tools.get_tool_by_name
+    schema = {
+        "type": "object",
+        "properties": {
+            "count": {"type": "integer", "x-mcp-header": "count"},
+            "flag": {"type": "boolean", "x-mcp-header": "flag"},
+        },
+    }
+    spec = {"name": "widget", "inputSchema": schema}
+
+    def lookup(name):
+        if name == "widget":
+            return spec
+        return real(name)
+
+    monkeypatch.setattr(module._tools, "get_tool_by_name", lookup)
+
+    def call(arguments, extra=None):
+        return _json_response(
+            _modern_post(
+                server,
+                "tools/call",
+                {"name": "widget", "arguments": arguments},
+                name="widget",
+                extra_headers=extra,
+            )
+        )
+
+    status, _, _reply = call(
+        {"count": 2, "flag": True},
+        {"Mcp-Param-count": "2", "Mcp-Param-flag": "true"},
+    )
+    assert status == 200
+    assert bridge.commands[-1] == {
+        "type": "widget",
+        "params": {"count": 2, "flag": True},
+    }
+
+    assert call({"count": 3}, {"Mcp-Param-count": "2"})[0] == 400
+    assert call({"count": 3}, {})[0] == 400
+    assert (
+        call({"count": 3}, {"Mcp-Param-count": "3", "Mcp-Param-other": "x"})[0] == 400
+    )
+    assert call({}, {"Mcp-Param-count": "3"})[0] == 400
+    assert call({"count": 3}, {"Mcp-Param-count": "=?base64?***?="})[0] == 400
+    assert (
+        call({"flag": False}, {"Mcp-Param-flag": "false"})[2]["result"]["isError"]
+        is False
+    )
+
+    payload = json.dumps(
+        _modern_body(
+            "tools/call",
+            {"name": "widget", "arguments": {"count": 2}},
+        )
+    ).encode("utf-8")
+    connection = http.client.HTTPConnection("127.0.0.1", server.port, timeout=_TIMEOUT)
+    try:
+        connection.putrequest("POST", "/mcp")
+        connection.putheader("Accept", "application/json, text/event-stream")
+        connection.putheader("Content-Type", "application/json")
+        connection.putheader("Content-Length", str(len(payload)))
+        connection.putheader("MCP-Protocol-Version", MODERN_PROTOCOL_VERSION)
+        connection.putheader("Mcp-Method", "tools/call")
+        connection.putheader("Mcp-Name", "widget")
+        connection.putheader("Mcp-Param-count", "2")
+        connection.putheader("Mcp-Param-count", "2")
+        connection.endheaders(payload)
+        response = connection.getresponse()
+        data = response.read()
+    finally:
+        connection.close()
+    assert response.status == 400
+    assert json.loads(data)["error"]["code"] == -32020
+
+
+def test_mcp_param_header_is_refused_on_non_tool_call_and_unknown_tool(http_server):
+    server, _ = http_server
+    status, _, reply = _json_response(
+        _modern_post(
+            server,
+            "tools/list",
+            extra_headers={"Mcp-Param-count": "2"},
+        )
+    )
+    assert status == 400 and reply["error"]["code"] == -32020
+
+    status, _, reply = _json_response(
+        _modern_post(
+            server,
+            "tools/call",
+            {"name": "no_such_tool", "arguments": {}},
+            name="no_such_tool",
+            extra_headers={"Mcp-Param-count": "2"},
+        )
+    )
+    assert status == 400 and reply["error"]["code"] == -32020
+
+
+def test_malformed_base64_name_header_is_a_header_mismatch(http_server):
+    server, _ = http_server
+    status, _, reply = _json_response(
+        _modern_post(
+            server,
+            "tools/call",
+            {"name": "ping", "arguments": {}},
+            name="=?base64?***?=",
+        )
+    )
+    assert status == 400
+    assert reply["error"]["code"] == -32020
+
+
+def test_unknown_non_post_methods_are_405_and_bad_content_length_is_400(http_server):
+    server, _ = http_server
+    for method in ("HEAD", "PUT", "PATCH", "OPTIONS"):
+        status, headers, _ = _raw(server, None, method=method, headers={})
+        assert status == 405, method
+        assert headers.get("allow") == "POST"
+    status, _, _ = _raw(server, None, method="GET", path="/other", headers={})
+    assert status == 404
+    connection = http.client.HTTPConnection("127.0.0.1", server.port, timeout=_TIMEOUT)
+    try:
+        connection.putrequest("POST", "/mcp")
+        connection.putheader("Accept", "application/json")
+        connection.putheader("Content-Type", "application/json")
+        connection.putheader("Content-Length", "nope")
+        connection.endheaders()
+        response = connection.getresponse()
+        response.read()
+    finally:
+        connection.close()
+    assert response.status == 400
+
+
+def test_a_handler_failure_returns_a_500_jsonrpc_error(http_server, monkeypatch):
+    server, _ = http_server
+
+    def boom(raw_headers, body):
+        raise RuntimeError("handler exploded")
+
+    monkeypatch.setattr(server, "handle_post", boom)
+    status, _, reply = _json_response(_modern_post(server, "tools/list"))
+    assert status == 500
+    assert reply["error"]["code"] == -32603

@@ -858,6 +858,7 @@ def test_the_repository_tracks_every_add_on_file():
         "server/handler_sketch.py",
         "server/handler_surface.py",
         "server/hints.py",
+        "server/http_server.py",
         "server/hole_geometry.py",
         "server/mcp_surface.py",
         "server/mutation_commands.py",
