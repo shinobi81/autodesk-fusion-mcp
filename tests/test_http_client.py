@@ -245,6 +245,7 @@ def test_a_tool_error_becomes_a_typed_fusion_error(endpoint, clean_token):
     with pytest.raises(FusionError) as raised:
         conn.call_tool_fields("get_object_info", {"name": "Nope"})
 
+    assert type(raised.value) is FusionError
     assert raised.value.error_kind == "BODY_NOT_FOUND"
     assert str(raised.value) == "Body 'Nope' not found"
     assert raised.value.hints == ["call get_scene_info"]
@@ -259,6 +260,7 @@ def test_an_unregistered_tool_maps_to_unknown_command(endpoint, clean_token):
     with pytest.raises(FusionError) as raised:
         conn.call_tool_fields("no_such_tool", {})
 
+    assert type(raised.value) is FusionError
     assert raised.value.error_kind == "UNKNOWN_COMMAND"
     assert "Unknown tool: no_such_tool" in str(raised.value)
 
@@ -287,7 +289,7 @@ def test_http_refusals_and_malformed_replies_are_errors(endpoint, clean_token):
     assert "HTTP 404" in str(not_found.value)
 
     good_path = HttpConnection(host="127.0.0.1", port=server.port)
-    with pytest.raises(FusionError) as unknown_method:
+    with pytest.raises(HttpProtocolError) as unknown_method:
         good_path._request("no/such/method", {}, timeout=5.0)
     assert "Method not found" in str(unknown_method.value)
 

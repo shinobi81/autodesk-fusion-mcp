@@ -158,7 +158,7 @@ Write-Host "     If it differs, re-run: .\fusion-mcp-bridge.ps1 -Port <actual-po
 Write-Host "  3. From inside the devcontainer, test connectivity:"
 Write-Host "     python3 -c ""import socket; s=socket.socket(); s.settimeout(3); s.connect(('host.docker.internal',$Port)); print('OK'); s.close()"""
 Write-Host "  4. Configure your MCP client with URL http://host.docker.internal:$Port/mcp"
-Write-Host "     (deprecated 0.23.x TCP wrapper: re-run with -Port 9876 and see devcontainer/README.md)"
+Write-Host "     (deprecated 0.23.x TCP wrapper: re-run with -Port 9876 and see README.md beside this script)"
 Write-Host ""
 Write-Host "To remove rules for this port: .\fusion-mcp-bridge.ps1 -Port $Port -Remove"
 Write-Host "  (old TCP rules: .\fusion-mcp-bridge.ps1 -Port 9876 -Remove)"
