@@ -534,8 +534,9 @@ class _FakeCamera:
     while the fake takes the write and raises later, at the capture or at ``state()``.
 
     ``export_view_sheet`` also saves ``isFitView``; the fake persists it across
-    ``viewport.camera = camera`` to pin that snapshot's shape, while Fusion 2707.1.23
-    and 2707.1.38 read it back ``False`` in a fresh call after assigning ``True``.
+    ``viewport.camera = camera`` to pin that snapshot's shape, while Fusion 2707.1.38
+    read it back ``False`` in a fresh call after assigning ``True`` (the issue's
+    2707.1.23 comment measured the same).
     """
 
     def __init__(
@@ -1105,10 +1106,10 @@ class TestExportViewSheet:
         """``_apply_view`` sets ``isFitView`` per view, so the restore writes the
         caller's own value back beside the other four.
 
-        Fusion measured the flag as transient on 2707.1.23 and 2707.1.38 (a fresh read
-        after an assignment answers ``False``), so this pins the snapshot/restore shape,
-        not a caller-visible leak; the ``True`` case is what fails a hardcoded
-        ``False``.
+        Fusion measured the flag as transient on 2707.1.38 (a fresh read after an
+        assignment answers ``False``; #186's 2707.1.23 comment measured the same), so
+        this pins the snapshot/restore shape, not a caller-visible leak; the ``True``
+        case is what fails a hardcoded ``False``.
         """
         camera = _FakeCamera()
         camera.isFitView = caller_fit
@@ -1120,7 +1121,7 @@ class TestExportViewSheet:
         handler.export_view_sheet(views=["iso", "top"], output_dir=str(tmp_path))
 
         assert viewport.fit_view_at_capture == [True, True], (
-            "_apply_view asked for a fit, so the restore has something to undo"
+            "_apply_view wrote True at every capture; the False case fails without it"
         )
         assert viewport.camera.isFitView is caller_fit, (
             "the caller's camera comes back with its own isFitView"
