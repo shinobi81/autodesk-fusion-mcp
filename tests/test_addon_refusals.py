@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import ast
 import pathlib
+from collections import Counter
+from collections.abc import Mapping
 
 import pytest
 
@@ -360,324 +362,237 @@ def test_a_declared_argument_set_still_dispatches(bound_handler):
 _UNCLASSIFIED_BASELINE: frozenset[tuple[str, str]] = frozenset()
 
 #: Raises the static walk cannot judge, each with why.  Never silently skipped.
-_UNJUDGEABLE: frozenset[tuple[str, int, str]] = frozenset(
-    {
-        (
-            "event_bridge.py",
-            101,
-            "raise NotImplementedError: no Refusal bound to it",
-        ),
+#: Keyed on (file, reason), not line, so an edit above a pinned site does not
+#: rewrite the table.  Multiplicity is part of the pin: a duplicate pair is listed
+#: twice, and an extra unjudged site with a familiar reason changes the count.
+_UNJUDGEABLE: Counter[tuple[str, str]] = Counter(
+    [
+        ("event_bridge.py", "raise NotImplementedError: no Refusal bound to it"),
         (
             "handler_assembly.py",
-            181,
             "raise refusal: kind comes from _rules.construction_plane_angle_refusal",
         ),
         (
             "handler_assembly.py",
-            188,
             "raise refusal: kind comes from _rules.construction_plane_angle_refusal",
         ),
         (
             "handler_assembly.py",
-            307,
             "raise refusal: kind comes from _rules.perpendicular_axis_refusal",
         ),
         (
             "handler_assembly.py",
-            467,
             "raise selector_refusal: kind comes from _rules.joint_selector_refusal",
         ),
         (
             "handler_assembly.py",
-            475,
             "raise axis_refusal: kind comes from _rules.joint_axes_refusal",
         ),
         (
             "handler_assembly.py",
-            491,
             "raise component_refusal: kind comes from _rules.components_differ_refusal",
         ),
         (
             "handler_assembly.py",
-            496,
             "raise geometry_refusal: kind comes from _rules.joint_geometry_refusal",
         ),
         (
             "handler_assembly.py",
-            753,
             "raise selector_refusal: kind comes from _rules.joint_selector_refusal",
         ),
         (
             "handler_assembly.py",
-            761,
             "raise axis_refusal: kind comes from _rules.joint_axes_refusal",
         ),
         (
             "handler_assembly.py",
-            776,
             "raise component_refusal: kind comes from _rules.components_differ_refusal",
         ),
         (
             "handler_assembly.py",
-            787,
             "raise geometry_refusal: kind comes from _rules.as_built_geometry_refusal",
         ),
         (
             "handler_assembly.py",
-            963,
             "raise refusal: kind comes from _rules.rigid_group_size_refusal",
         ),
         (
             "handler_assembly.py",
-            1040,
             "raise refusal: kind comes from _rules.move_component_refusal",
         ),
         (
             "handler_base.py",
-            386,
             "raise refusal: kind comes from _rules.point3d_refusal",
         ),
         (
             "handler_base.py",
-            469,
             "raise refusal: kind comes from _rules.body_name_refusal",
         ),
         (
             "handler_base.py",
-            709,
             "raise refusal: kind comes from _rules.construction_plane_name_refusal",
         ),
         (
             "handler_base.py",
-            724,
             "raise refusal: kind comes from _rules.construction_axis_name_refusal",
         ),
-        (
-            "handler_base.py",
-            997,
-            "message is not a literal",
-        ),
-        (
-            "handler_base.py",
-            1038,
-            "message is not a literal",
-        ),
+        ("handler_base.py", "message is not a literal"),
+        ("handler_base.py", "message is not a literal"),
+        ("handler_cam.py", "message is not a literal"),
         (
             "handler_cam.py",
-            144,
-            "message is not a literal",
-        ),
-        (
-            "handler_cam.py",
-            243,
             "raise stock_refusal: kind comes from _rules.cam_stock_mode_refusal",
         ),
         (
             "handler_cam.py",
-            590,
             "raise strategy_refusal: kind comes from _rules.cam_strategy_refusal",
         ),
         (
             "handler_cam.py",
-            598,
             "raise geometry_refusal: kind comes from _rules.cam_geometry_refusal",
         ),
         (
             "handler_cam.py",
-            608,
             "raise tool_refusal: kind comes from _rules.cam_tool_refusal",
         ),
         (
             "handler_cam.py",
-            645,
             "raise library_refusal: kind comes from _rules.cam_library_tool_refusal",
         ),
         (
             "handler_cam.py",
-            748,
             "raise refusal: kind comes from _rules.cam_target_refusal",
         ),
+        ("handler_cam.py", "message is not a literal"),
         (
             "handler_cam.py",
-            832,
-            "message is not a literal",
-        ),
-        (
-            "handler_cam.py",
-            906,
             "raise number_refusal: kind comes from _rules.cam_program_number_refusal",
         ),
         (
             "handler_export.py",
-            363,
             "raise target_refusal: kind comes from _rules.export_target_refusal",
         ),
         (
             "handler_export.py",
-            371,
             "raise body_refusal: kind comes from _rules.export_body_refusal",
         ),
         (
             "handler_export.py",
-            388,
             "raise refusal: kind comes from _rules.import_mesh_step_refusal",
         ),
         (
             "handler_export.py",
-            463,
             "raise refusal: kind comes from _rules.import_step_refusal",
         ),
         (
             "handler_features.py",
-            49,
             "raise refusal: kind comes from _rules.target_body_refusal",
         ),
         (
             "handler_features.py",
-            58,
             "raise refusal: kind comes from _rules.operation_refusal",
         ),
         (
             "handler_features.py",
-            101,
             "raise refusal: kind comes from _rules.edge_selector_refusal",
         ),
         (
             "handler_features.py",
-            409,
             "raise refusal: kind comes from _rules.face_selector_refusal",
         ),
         (
             "handler_features.py",
-            467,
             "raise refusal: kind comes from _rules.direction_refusal",
         ),
         (
             "handler_features.py",
-            541,
             "raise refusal: kind comes from _rules.revolve_axis_refusal",
         ),
         (
             "handler_features.py",
-            730,
             "raise refusal: kind comes from _rules.loft_profiles_refusal",
         ),
         (
             "handler_features.py",
-            829,
             "raise thickness_refusal: kind comes from _rules.thickness_refusal",
         ),
         (
             "handler_features.py",
-            837,
             "raise refusal: kind comes from _rules.face_selector_refusal",
         ),
+        ("handler_features.py", "message is not a literal"),
         (
             "handler_features.py",
-            1064,
-            "message is not a literal",
-        ),
-        (
-            "handler_features.py",
-            1278,
             "raise refusal: kind comes from _rules.offset_distance_refusal",
         ),
         (
             "handler_features.py",
-            1418,
             "raise refusal: kind comes from _rules.boolean_operation_refusal",
         ),
         (
             "handler_primitives.py",
-            287,
             "raise refusal: kind comes from _rules.timeline_selector_refusal",
         ),
         (
             "handler_primitives.py",
-            296,
             "raise range_refusal: kind comes from _rules.timeline_position_refusal",
         ),
         (
             "handler_primitives.py",
-            397,
             "raise selector_refusal: kind comes from _rules.delete_selector_refusal",
         ),
         (
             "handler_primitives.py",
-            404,
             "raise range_refusal: kind comes from _rules.delete_index_refusal",
         ),
+        ("handler_scene.py", "message is not a literal"),
         (
             "handler_scene.py",
-            865,
-            "message is not a literal",
-        ),
-        (
-            "handler_scene.py",
-            922,
             "raise refusal: kind comes from _rules.design_type_refusal",
         ),
         (
             "handler_scene.py",
-            983,
             "raise syntax_refusal: kind comes from _rules.script_syntax_refusal",
         ),
         (
             "handler_scene.py",
-            1029,
             "raise runtime_refusal: kind comes from _rules.script_runtime_refusal",
         ),
         (
             "handler_scene.py",
-            1030,
             "raise failure: local binding is not a Refusal call",
         ),
         (
             "handler_sketch.py",
-            318,
             "raise refusal: kind comes from _rules.symmetry_line_refusal",
         ),
-        (
-            "handler_sketch.py",
-            326,
-            "message is not a literal",
-        ),
-        (
-            "handler_sketch.py",
-            467,
-            "message is not a literal",
-        ),
+        ("handler_sketch.py", "message is not a literal"),
+        ("handler_sketch.py", "message is not a literal"),
         (
             "handler_surface.py",
-            126,
             "raise thickness_refusal: kind comes from _rules.thickness_refusal",
         ),
         (
             "handler_surface.py",
-            130,
             "raise refusal: kind comes from _rules.direction_refusal",
         ),
         (
             "handler_surface.py",
-            176,
             "raise refusal: kind comes from _rules.rule_type_refusal",
         ),
         (
             "handler_surface.py",
-            242,
             "raise tool_refusal: kind comes from _rules.surface_tool_refusal",
         ),
         (
             "handler_surface.py",
-            246,
             "raise self_refusal: kind comes from _rules.trim_self_refusal",
         ),
         (
             "handler_surface.py",
-            248,
             "raise cells_refusal: kind comes from _rules.keep_cells_refusal",
         ),
-    }
+    ]
 )
 
 _RENDER = "…"  # what a FormattedValue collapses to; every rule anchors on literals
@@ -829,6 +744,36 @@ def _unresolved_raises(module: ast.Module, name: str) -> set[tuple[str, int, str
     return rows
 
 
+_ADDON_DIR = pathlib.Path(__file__).resolve().parent.parent / "addon" / "server"
+
+
+def _addon_sources() -> dict[str, str]:
+    return {
+        path.name: path.read_text(encoding="utf-8")
+        for path in sorted(_ADDON_DIR.glob("*.py"))
+    }
+
+
+def _unjudgeable_pairs(sources: Mapping[str, str]) -> Counter[tuple[str, str]]:
+    """The pinned view of ``_unresolved_raises``: ``(file, reason)`` with count."""
+    counts: Counter[tuple[str, str]] = Counter()
+    for name, source in sources.items():
+        for _file, _line, reason in _unresolved_raises(ast.parse(source), name):
+            counts[(name, reason)] += 1
+    return counts
+
+
+def _assert_unjudgeable_pin(sources: Mapping[str, str]) -> None:
+    """Compare the live walk against ``_UNJUDGEABLE``, naming both directions."""
+    actual = _unjudgeable_pairs(sources)
+    extra = actual - _UNJUDGEABLE
+    missing = _UNJUDGEABLE - actual
+    assert not extra, f"unjudgeable raises with no pinned row:\n{sorted(extra.items())}"
+    assert not missing, (
+        f"pinned rows that no longer match a site:\n{sorted(missing.items())}"
+    )
+
+
 def test_every_raise_site_carries_a_named_kind():
     """The automated form of the audit: no literal-message raise reaches a caller
     UNKNOWN.
@@ -838,23 +783,49 @@ def test_every_raise_site_carries_a_named_kind():
     own rows and the last one empties the baseline.  A raise the walk cannot read at all
     is pinned by ``_UNJUDGEABLE``, also by equality.
     """
-    addon_dir = pathlib.Path(__file__).resolve().parent.parent / "addon" / "server"
+    sources = _addon_sources()
     unknown: set[tuple[str, str]] = set()
-    unjudgeable: set[tuple[str, int, str]] = set()
-    for path in sorted(addon_dir.glob("*.py")):
-        module = ast.parse(path.read_text(encoding="utf-8"))
-        unjudgeable |= _unresolved_raises(module, path.name)
+    for name, source in sources.items():
+        module = ast.parse(source)
         for kind, msg in _judged(module):
             if kind == "UNKNOWN":
-                unknown.add((path.name, msg))
+                unknown.add((name, msg))
             else:
-                assert kind in addon_hints._KNOWN_KINDS, (path.name, kind, msg)
+                assert kind in addon_hints._KNOWN_KINDS, (name, kind, msg)
 
     new = unknown - _UNCLASSIFIED_BASELINE
     stale = _UNCLASSIFIED_BASELINE - unknown
     assert not new, f"unclassified raises with no baseline row:\n{sorted(new)}"
     assert not stale, f"baseline rows that no longer match a site:\n{sorted(stale)}"
-    assert unjudgeable == _UNJUDGEABLE, sorted(unjudgeable ^ _UNJUDGEABLE)
+    _assert_unjudgeable_pin(sources)
+
+
+def test_a_blank_line_above_a_pinned_site_does_not_rewrite_the_pin():
+    """The row is keyed on (file, reason), not the line number the site sits on."""
+    sources = _addon_sources()
+    name = "handler_base.py"
+    reason = "raise refusal: kind comes from _rules.point3d_refusal"
+    rows = _unresolved_raises(ast.parse(sources[name]), name)
+    line = next(lineno for _file, lineno, why in rows if why == reason)
+    lines = sources[name].splitlines(keepends=True)
+    lines.insert(line - 1, "\n")
+    sources[name] = "".join(lines)
+
+    shifted = _unresolved_raises(ast.parse(sources[name]), name)
+    assert (name, line + 1, reason) in shifted
+    _assert_unjudgeable_pin(sources)
+
+
+def test_a_new_unjudged_raise_with_a_familiar_reason_fails_the_pin():
+    """Multiplicity still guards: a second site for a pinned pair changes the count."""
+    sources = _addon_sources()
+    sources["handler_base.py"] += (
+        "\n\ndef _new_unjudged(kind):\n"
+        "    refusal = _rules.point3d_refusal(kind)\n"
+        "    raise refusal\n"
+    )
+    with pytest.raises(AssertionError, match="point3d_refusal"):
+        _assert_unjudgeable_pin(sources)
 
 
 def test_a_typed_raise_is_judged_by_the_kind_it_states():
