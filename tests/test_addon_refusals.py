@@ -524,6 +524,11 @@ _UNJUDGEABLE: frozenset[tuple[str, int, str]] = frozenset(
         ),
         (
             "handler_features.py",
+            58,
+            "raise refusal: kind comes from _rules.operation_refusal",
+        ),
+        (
+            "handler_features.py",
             101,
             "raise refusal: kind comes from _rules.edge_selector_refusal",
         ),

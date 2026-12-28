@@ -264,6 +264,7 @@ def test_every_declared_enum_matches_the_set_the_add_in_refuses():
         EDGE_SELECTIONS,
         EXPORT_FORMATS,
         FACE_SELECTIONS,
+        OPERATION_NAMES,
     )
 
     answered = [
@@ -275,6 +276,9 @@ def test_every_declared_enum_matches_the_set_the_add_in_refuses():
         # row fails - not a caller.
         ("extrude", "direction", DIRECTION_NAMES),
         ("thicken_surface", "direction", DIRECTION_NAMES),
+        # The four feature tools share one _OPERATION dict; pinning extrude pins
+        # the enum's values to the rule's tuple.
+        ("extrude", "operation", OPERATION_NAMES),
         # The face selectors: shell keeps its two-value subset; draft_faces and
         # offset_faces share the four values _select_faces accepts.
         ("shell", "face_selection", ("top", "bottom")),

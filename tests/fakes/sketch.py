@@ -107,6 +107,14 @@ class FakeLine:
             ),
         )
 
+    def trim(self, point) -> None:
+        """``SketchLine.trim(point)``: the handler calls it and reads no result."""
+        self.trimmed_at = point
+
+    def extend(self, point) -> None:
+        """``SketchLine.extend(point)``: the handler calls it and reads no result."""
+        self.extended_to = point
+
     def __repr__(self) -> str:  # pragma: no cover - debugging aid
         return f"FakeLine({self.start} -> {self.end})"
 

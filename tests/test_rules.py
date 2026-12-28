@@ -320,6 +320,11 @@ def test_the_handler_and_the_mock_refuse_a_target_body_on_a_new_body(bare_handle
     assert refused["error_message"] == str(raised.value)
 
 
+def test_a_usable_operation_is_refused_by_neither_side():
+    for operation in rules.OPERATION_NAMES:
+        assert rules.operation_refusal(operation) is None
+
+
 @pytest.mark.parametrize("operation", ["cut", "join", "intersect"])
 def test_a_target_body_on_a_targeted_operation_is_refused_by_neither_side(operation):
     """No body is looked up here: mock mode has no design to look it up in."""
@@ -1153,6 +1158,50 @@ PARAMETER_REFUSALS = [
         + "builds nothing",
         ("Pass a thickness greater than zero; a typical wall is 0.1-0.3 cm.",),
     ),
+    (
+        "extrude",
+        {"height": 1.0, "operation": "frobnicate"},
+        "INVALID_INPUT",
+        "Unknown operation 'frobnicate' — use new_body/join/cut/intersect",
+        (
+            "Fusion has no operation by that name; nothing was written.",
+            "Features take new_body/join/cut/intersect, booleans join/cut/intersect.",
+        ),
+    ),
+    (
+        "revolve",
+        {"angle": 90, "operation": "frobnicate"},
+        "INVALID_INPUT",
+        "Unknown operation 'frobnicate' — use new_body/join/cut/intersect",
+        (
+            "Fusion has no operation by that name; nothing was written.",
+            "Features take new_body/join/cut/intersect, booleans join/cut/intersect.",
+        ),
+    ),
+    (
+        "sweep",
+        {
+            "profile_index": 0,
+            "path_sketch_name": "Path",
+            "operation": "frobnicate",
+        },
+        "INVALID_INPUT",
+        "Unknown operation 'frobnicate' — use new_body/join/cut/intersect",
+        (
+            "Fusion has no operation by that name; nothing was written.",
+            "Features take new_body/join/cut/intersect, booleans join/cut/intersect.",
+        ),
+    ),
+    (
+        "loft",
+        {"profile_sketch_names": ["Sketch1", "Sketch2"], "operation": "frobnicate"},
+        "INVALID_INPUT",
+        "Unknown operation 'frobnicate' — use new_body/join/cut/intersect",
+        (
+            "Fusion has no operation by that name; nothing was written.",
+            "Features take new_body/join/cut/intersect, booleans join/cut/intersect.",
+        ),
+    ),
 ]
 
 
@@ -1213,6 +1262,10 @@ PARAMETER_REFUSALS = [
         "thicken_surface_thickness_range_negative",
         "thicken_surface_thickness_finite",
         "thicken_surface_thickness_positive",
+        "extrude_unknown_operation",
+        "revolve_unknown_operation",
+        "sweep_unknown_operation",
+        "loft_unknown_operation",
     ],
 )
 def test_the_validator_and_mock_agree(
@@ -2044,10 +2097,11 @@ _DIVERGENCES = {
     "mock_object_info_shape",
     "no_design_model",
     "no_op_warning_shape",
-    "operation_not_judged",
     "parameters_failed",
     "revolve_axis_snap",
     "save_document_state",
+    "scene_info_summary",
+    "timeline_mock_note",
     "trim_keep_cells_default",
 }
 
@@ -2087,6 +2141,23 @@ def test_mock_echoes_a_name_it_never_resolved():
     assert reply["ok"] is True
     assert reply["name"] == "NoSuchBody"
     assert "no_design_model" in rules.MOCK_DIVERGENCES
+
+
+def test_mock_scene_info_summary_is_a_recorded_divergence():
+    """The summary is deliberate, so it is named in the table rather than a comment."""
+    reply = mock.mock_command("get_scene_info")
+
+    assert "design_type" not in reply
+    assert "features" in reply and "components" in reply
+    assert "scene_info_summary" in rules.MOCK_DIVERGENCES
+
+
+def test_mock_timeline_note_is_a_recorded_divergence():
+    """A mock-only note key is a divergence, not parity."""
+    reply = mock.mock_command("get_timeline")
+
+    assert "note" in reply
+    assert "timeline_mock_note" in rules.MOCK_DIVERGENCES
 
 
 def test_a_usable_strategy_and_selection_is_refused_by_neither_side():

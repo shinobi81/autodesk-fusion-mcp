@@ -58,6 +58,13 @@ STEP_EXTENSIONS = (".step", ".stp")
 #: them; ``tests/test_schema_gate.py`` pins the enum to this tuple.
 COMPONENT_ROTATION_AXES = ("x", "y", "z")
 
+#: The feature operations ``extrude``, ``revolve``, ``sweep`` and ``loft`` accept, in
+#: the order ``tools.py`` advertises them.  ``tests/test_schema_gate.py`` pins the
+#: shared ``_OPERATION`` enum to this tuple, and ``operation_refusal`` tests membership
+#: against it - one set, not two - because the enum is a JSON literal that cannot
+#: import this.
+OPERATION_NAMES = ("new_body", "join", "cut", "intersect")
+
 #: The directions ``extrude`` and ``thicken_surface`` accept, in the order ``tools.py``
 #: advertises them.  ``test_schema_gate`` pins **both** schema enums to this one tuple
 #: and ``direction_refusal`` tests membership against it, so the gate and the refusal
@@ -289,12 +296,6 @@ MOCK_DIVERGENCES: dict[str, str] = {
         "through rules.py, the file itself is only read in real mode (import_mesh's "
         "mock has behaved the same since #164)"
     ),
-    "operation_not_judged": (
-        "mock answers ok for an `operation` outside the four that extrude, revolve, "
-        "sweep and loft accept - the add-in's refusal there is a bare RuntimeError "
-        "from _operation_type, not a rules.py sentence, so mock has nothing shared to "
-        "answer with (#231)"
-    ),
     "execute_code_runs_nothing": (
         "mock never runs the script, so a script that would raise answers executed: "
         "true where the add-in answers SCRIPT_ERROR - it refuses the one class it can "
@@ -309,6 +310,17 @@ MOCK_DIVERGENCES: dict[str, str] = {
         "mock has no document to save, so it answers the untitled refusal for a call "
         "without a name and a fabricated folder for one with - real mode knows whether "
         "the document was already saved"
+    ),
+    "scene_info_summary": (
+        "mock answers a summary of its one-body scene rather than get_scene_info's "
+        "real rows: bodies and sketches are lists of names, features and components "
+        "are mock-only lists, and design_type, sketches_count, features_count, "
+        "timeline_count and camera are absent"
+    ),
+    "timeline_mock_note": (
+        "get_timeline, set_timeline_position and delete_feature answer a mock-only "
+        "note key because mock keeps no marker state, and delete_feature's cascade "
+        "branch omits the marker fields it does not simulate"
     ),
     "mock_object_info_shape": (
         "mock answers counts as faces/edges/vertices where the add-in answers "
@@ -788,6 +800,27 @@ def face_selector_refusal(params: Mapping[str, Any]) -> _hints.Refusal | None:
                 "numbers from list_faces",
             )
     return None
+
+
+def operation_refusal(name: Any) -> _hints.Refusal | None:
+    """The refusal an unknown feature ``operation`` earns, or None for the four.
+
+    ``extrude``, ``revolve``, ``sweep`` and ``loft`` all judge ``operation`` before
+    touching the design, and mock mode has nothing to judge it against, so one rule
+    carries the sentence both sides answer.  Membership against a tuple compares and
+    does not hash, so a non-string from a socket caller reaches this refusal instead
+    of raising ``TypeError``.
+    """
+    if name in OPERATION_NAMES:
+        return None
+    return _hints.Refusal(
+        "INVALID_INPUT",
+        f"Unknown operation '{name}' — use new_body/join/cut/intersect",
+        hints=(
+            "Fusion has no operation by that name; nothing was written.",
+            "Features take new_body/join/cut/intersect, booleans join/cut/intersect.",
+        ),
+    )
 
 
 def target_body_refusal(

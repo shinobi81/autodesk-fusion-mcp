@@ -5,6 +5,12 @@ import pytest
 from addon.server.cam_tool import build_tool_json
 from autodesk_fusion_mcp.mock import _DISPATCH, mock_command
 from autodesk_fusion_mcp.tools import TOOLS
+from tests.fakes.app import FakeApplication
+from tests.fakes.appearance import (
+    FakeAppearance,
+    FakeMaterialLibraries,
+    FakeMaterialLibrary,
+)
 from tests.fakes.bodies import (
     FakeBody,
     FakeBoundingBox,
@@ -12,8 +18,8 @@ from tests.fakes.bodies import (
     body_with_edges,
 )
 from tests.fakes.collection import FakeCollection
-from tests.fakes.design import FakeDesign
-from tests.fakes.features import FakeBRepCell, FakeThreadInfo
+from tests.fakes.design import FakeComponent, FakeDesign, FakeOccurrence
+from tests.fakes.features import FakeBRepCell, FakeMeasureManager, FakeThreadInfo
 from tests.fakes.runtime import FakePoint3D
 from tests.fakes.sketch import FakeSketch, xy_sketch_at
 
@@ -237,11 +243,19 @@ class TestMockSketch:
         result = mock_command("create_sketch", {"plane": "yz"})
         assert "yz" in result["sketch_name"]
         assert result["plane"] == "yz"
+        assert result["z_offset"] is None
+        assert set(result) - _ENVELOPE_KEYS == {"sketch_name", "plane", "z_offset"}
 
     def test_draw_rectangle(self):
         result = mock_command("draw_rectangle", {"width": 5, "height": 3})
         assert result["width"] == 5
         assert result["height"] == 3
+        assert set(result) - _ENVELOPE_KEYS == {
+            "sketch",
+            "width",
+            "height",
+            "model_origin",
+        }
 
     def test_draw_circle(self):
         result = mock_command("draw_circle", {"radius": 2.5})
@@ -262,6 +276,21 @@ class TestMockSketch:
 
 
 class TestMockFeatures:
+    @pytest.mark.parametrize("command", ["extrude", "revolve", "sweep", "loft"])
+    def test_an_unknown_operation_is_refused(self, command):
+        """A mistyped operation is refused before any design is touched."""
+        result = mock_command(command, {"operation": "frobnicate"})
+
+        assert result["ok"] is False
+        assert result["error_kind"] == "INVALID_INPUT"
+        assert result["error_message"] == (
+            "Unknown operation 'frobnicate' — use new_body/join/cut/intersect"
+        )
+        assert result["hints"] == [
+            "Fusion has no operation by that name; nothing was written.",
+            "Features take new_body/join/cut/intersect, booleans join/cut/intersect.",
+        ]
+
     def test_extrude(self):
         result = mock_command("extrude", {"height": 3, "operation": "cut"})
         assert result["height"] == 3
@@ -402,7 +431,16 @@ class TestMockBodyOps:
 class TestMockSceneControl:
     def test_delete_all(self):
         result = mock_command("delete_all")
-        assert result["deleted"] is True
+        assert result["deleted"] == {
+            "timeline": 0,
+            "joints": 0,
+            "occurrences": 0,
+            "construction": 0,
+            "bodies": 1,
+            "sketches": 1,
+        }
+        assert result["errors"] == []
+        assert set(result) - _ENVELOPE_KEYS == {"deleted", "remaining", "errors"}
 
     def test_delete_all_sweeps_mocks_one_body(self):
         """Mock's scene is one body; the synthetic "a body appeared" would invert the
@@ -412,6 +450,14 @@ class TestMockSceneControl:
         assert result["deltas"]["body_count_delta"] == -1
         assert result["deltas"]["mass_g_delta"] == -7.85
         assert result["deltas"]["bbox_after"] is None
+        assert result["remaining"] == {
+            "bodies": 0,
+            "sketches": 0,
+            "occurrences": 0,
+            "joints": 0,
+            "construction": 0,
+            "timeline": 0,
+        }
 
     def test_undo(self):
         result = mock_command("undo")
@@ -556,7 +602,9 @@ class TestMockNewGeometry:
 class TestMockAssembly:
     def test_create_component(self):
         result = mock_command("create_component", {"name": "Bracket"})
-        assert result["component_name"] == "Bracket"
+        assert result["created"] is True
+        assert result["name"] == "Bracket"
+        assert set(result) - _ENVELOPE_KEYS == {"created", "name"}
 
     def test_add_joint(self):
         result = mock_command(
@@ -569,8 +617,21 @@ class TestMockAssembly:
                 "face_two": 0,
             },
         )
+        assert result["created"] is True
         assert result["joint_type"] == "revolute"
-        assert "joint_name" in result
+        assert result["motion"] == "RevoluteJointMotion"
+        assert set(result) - _ENVELOPE_KEYS == {
+            "created",
+            "joint_name",
+            "joint_type",
+            "motion",
+            "snapped",
+            "moved_components",
+            "joint_origin",
+            "primary_axis",
+            "axis_world",
+            "directions",
+        }
 
     def test_list_components(self):
         """The add-in's row shape, including the qualifier its refusals point at."""
@@ -592,7 +653,9 @@ class TestMockExport:
 
     def test_export_f3d(self):
         result = mock_command("export_f3d", {})
-        assert "file_path" in result
+        assert result["exported"] is True
+        assert result["file_path"] == "~/Desktop/MockDesign.f3d"
+        assert set(result) - _ENVELOPE_KEYS == {"exported", "file_path"}
 
     def test_export_view_sheet_defaults(self):
         result = mock_command("export_view_sheet", {})
@@ -622,10 +685,16 @@ class TestMockExport:
 class TestMockParameters:
     def test_get_parameters(self):
         result = mock_command("get_parameters")
-        assert "parameters" in result
+        assert result["count"] == len(result["parameters"])
         assert len(result["parameters"]) > 0
-        assert "name" in result["parameters"][0]
-        assert "value" in result["parameters"][0]
+        assert set(result["parameters"][0]) == {
+            "name",
+            "value",
+            "expression",
+            "unit",
+            "comment",
+        }
+        assert set(result) - _ENVELOPE_KEYS == {"parameters", "count"}
 
     def test_create_parameter(self):
         result = mock_command(
@@ -636,9 +705,17 @@ class TestMockParameters:
                 "unit": "mm",
             },
         )
+        assert result["created"] is True
         assert result["name"] == "wall_thickness"
         assert result["value"] == 2.0
         assert result["unit"] == "mm"
+        assert set(result) - _ENVELOPE_KEYS == {
+            "created",
+            "name",
+            "value",
+            "unit",
+            "expression",
+        }
 
     def test_set_parameter(self):
         result = mock_command(
@@ -723,9 +800,9 @@ class TestMockConstraints:
                 "entity_two": 3,
             },
         )
+        assert result["sketch"] == "Sketch1"
         assert result["constraint_type"] == "coincident"
-        assert result["entity_one"] == 0
-        assert result["entity_two"] == 3
+        assert set(result) - _ENVELOPE_KEYS == {"sketch", "constraint_type"}
 
     def test_add_dimension_distance(self):
         result = mock_command(
@@ -737,8 +814,14 @@ class TestMockConstraints:
                 "entity_two": 1,
             },
         )
+        assert result["sketch"] == "Sketch1"
         assert result["dimension_type"] == "distance"
         assert result["value"] == 5.0
+        assert set(result) - _ENVELOPE_KEYS == {
+            "sketch",
+            "dimension_type",
+            "value",
+        }
 
 
 class TestMockConstructionGeometry:
@@ -876,8 +959,9 @@ class TestMockCurveOps:
                 "offset_distance": 0.5,
             },
         )
+        assert result["sketch"] == "Sketch1"
         assert result["offset_distance"] == 0.5
-        assert "new_curve_count" in result
+        assert set(result) - _ENVELOPE_KEYS == {"sketch", "offset_distance"}
 
     def test_trim_curve(self):
         result = mock_command(
@@ -888,8 +972,9 @@ class TestMockCurveOps:
                 "point_y": 0.5,
             },
         )
-        assert result["curve_index"] == 2
+        assert result["sketch"] == "Sketch1"
         assert result["trimmed"] is True
+        assert set(result) - _ENVELOPE_KEYS == {"sketch", "trimmed"}
 
     def test_extend_curve(self):
         result = mock_command(
@@ -900,8 +985,9 @@ class TestMockCurveOps:
                 "point_y": 0,
             },
         )
-        assert result["curve_index"] == 1
+        assert result["sketch"] == "Sketch1"
         assert result["extended"] is True
+        assert set(result) - _ENVELOPE_KEYS == {"sketch", "extended"}
 
 
 class TestMockAdvancedFeatures:
@@ -1110,9 +1196,16 @@ class TestMockAssemblyExtended:
                 "face_two": 0,
             },
         )
-        assert result["component_one"] == "Arm"
+        assert result["created"] is True
         assert result["joint_type"] == "revolute"
-        assert "joint_name" in result
+        assert result["kept_current_positions"] is True
+        assert set(result) - _ENVELOPE_KEYS == {
+            "created",
+            "joint_name",
+            "joint_type",
+            "motion",
+            "kept_current_positions",
+        }
 
     def test_create_rigid_group(self):
         result = mock_command(
@@ -1121,8 +1214,9 @@ class TestMockAssemblyExtended:
                 "component_names": ["A", "B", "C"],
             },
         )
-        assert result["component_names"] == ["A", "B", "C"]
-        assert "rigid_group_name" in result
+        assert result["created"] is True
+        assert result["component_count"] == 3
+        assert set(result) - _ENVELOPE_KEYS == {"created", "component_count"}
 
 
 class TestMockInspection:
@@ -1134,9 +1228,13 @@ class TestMockInspection:
                 "entity_two": "Body2",
             },
         )
-        assert result["entity_one"] == "Body1"
         assert isinstance(result["distance"], float)
-        assert "point_one" in result
+        assert result["point_one"] == [0, 0, 0]
+        assert set(result) - _ENVELOPE_KEYS == {
+            "distance",
+            "point_one",
+            "point_two",
+        }
 
     def test_measure_angle(self):
         result = mock_command(
@@ -1146,8 +1244,8 @@ class TestMockInspection:
                 "entity_two": "SideFace",
             },
         )
-        assert result["entity_one"] == "TopFace"
-        assert "angle_degrees" in result
+        assert result["angle_degrees"] == 90.0
+        assert set(result) - _ENVELOPE_KEYS == {"angle_degrees"}
 
     def test_get_physical_properties(self):
         result = mock_command(
@@ -1179,9 +1277,16 @@ class TestMockInspection:
                 "offset": 2.5,
             },
         )
+        assert result["created"] is True
         assert result["plane"] == "xz"
         assert result["offset"] == 2.5
         assert "analysis_name" in result
+        assert set(result) - _ENVELOPE_KEYS == {
+            "created",
+            "analysis_name",
+            "plane",
+            "offset",
+        }
 
     def test_check_interference(self):
         result = mock_command(
@@ -1190,8 +1295,9 @@ class TestMockInspection:
                 "component_names": ["Gear1", "Gear2"],
             },
         )
-        assert result["component_names"] == ["Gear1", "Gear2"]
-        assert "interference_count" in result
+        assert result["interferences"] == []
+        assert result["count"] == 0
+        assert set(result) - _ENVELOPE_KEYS == {"interferences", "count"}
 
 
 class TestMockAppearance:
@@ -1203,9 +1309,10 @@ class TestMockAppearance:
                 "appearance_name": "Aluminum - Anodized Red",
             },
         )
-        assert result["target_name"] == "Housing"
-        assert result["appearance_name"] == "Aluminum - Anodized Red"
+        assert result["target"] == "Housing"
+        assert result["appearance"] == "Aluminum - Anodized Red"
         assert result["applied"] is True
+        assert set(result) - _ENVELOPE_KEYS == {"applied", "target", "appearance"}
 
 
 class TestMockProjectGeometry:
@@ -1974,6 +2081,61 @@ def _parity_sheet_metal_design() -> FakeDesign:
     return FakeDesign(bodies=[FakeBody("DecoyBody"), body], sketches=[sketch])
 
 
+def _parity_sketch() -> FakeSketch:
+    """Four lines: enough for every curve-indexed sketch command."""
+    sketch = FakeSketch(name="Sketch1")
+    for row in range(4):
+        sketch.sketchCurves.sketchLines.addByTwoPoints(
+            FakePoint3D(0.0, float(row), 0.0),
+            FakePoint3D(1.0, float(row), 0.0),
+        )
+    return sketch
+
+
+def _parity_joint_design() -> FakeDesign:
+    """Two components, one body each, so a joint can be built from their faces."""
+    design = FakeDesign(features=0)
+    for name in ("A", "B"):
+        body = FakeBody(f"{name}Body", faces=FakeCollection([FakeFace()]))
+        design.rootComponent.occurrences.add(
+            FakeOccurrence(FakeComponent(name, [body]))
+        )
+    return design
+
+
+def _parity_rigid_group_design() -> FakeDesign:
+    design = FakeDesign(features=0)
+    for name in ("Left", "Right"):
+        design.rootComponent.occurrences.add(FakeOccurrence(FakeComponent(name)))
+    return design
+
+
+def _parity_interference_design() -> FakeDesign:
+    design = FakeDesign(features=0)
+    for name in ("Base", "Lid"):
+        design.rootComponent.occurrences.add(
+            FakeOccurrence(FakeComponent(name, [FakeBody(f"{name}Body")]))
+        )
+    return design
+
+
+def _parity_measure_app():
+    """The only thing the measure handlers read on the app is measureManager."""
+    return type("FakeApp", (), {"measureManager": FakeMeasureManager()})()
+
+
+def _parity_appearance_app() -> FakeApplication:
+    app = FakeApplication()
+    app.materialLibraries = FakeMaterialLibraries(
+        [
+            FakeMaterialLibrary(
+                "Fusion Appearance Library", [FakeAppearance("Steel - Satin")]
+            )
+        ]
+    )
+    return app
+
+
 @pytest.fixture
 def parity_handler(bound_handler):
     """A bound handler whose fake design can run each reply-key parity case."""
@@ -2096,6 +2258,44 @@ def parity_handler(bound_handler):
             "create_torus",
         ):
             return bound_handler(FakeDesign(features=0))
+        if command == "create_sketch":
+            return bound_handler(FakeDesign(features=0))
+        if command in (
+            "draw_rectangle",
+            "add_constraint",
+            "add_dimension",
+            "offset_curve",
+            "trim_curve",
+            "extend_curve",
+        ):
+            return bound_handler(FakeDesign(sketches=[_parity_sketch()]))
+        if command == "create_component":
+            return bound_handler(FakeDesign(features=0))
+        if command in ("add_joint", "create_as_built_joint"):
+            return bound_handler(_parity_joint_design())
+        if command == "create_rigid_group":
+            return bound_handler(_parity_rigid_group_design())
+        if command in ("measure_distance", "measure_angle"):
+            return bound_handler(
+                FakeDesign(features=0, bodies=[FakeBody("A"), FakeBody("B")]),
+                app=_parity_measure_app(),
+            )
+        if command == "create_section_analysis":
+            return bound_handler(FakeDesign(features=0, bodies=[FakeBody("Body1")]))
+        if command == "check_interference":
+            return bound_handler(_parity_interference_design())
+        if command == "set_appearance":
+            return bound_handler(
+                FakeDesign(features=0, bodies=[FakeBody("Body1")]),
+                app=_parity_appearance_app(),
+            )
+        if command in (
+            "get_parameters",
+            "create_parameter",
+            "export_f3d",
+            "delete_all",
+        ):
+            return bound_handler(FakeDesign(features=2))
         raise AssertionError(f"no parity fixture for {command}")
 
     return factory
@@ -2225,6 +2425,90 @@ def parity_handler(bound_handler):
         ("create_cylinder", {"radius": 2, "height": 8}),
         ("create_sphere", {"radius": 3}),
         ("create_torus", {"major_radius": 5, "minor_radius": 1}),
+        ("create_sketch", {"plane": "yz"}),
+        (
+            "draw_rectangle",
+            {"width": 2.0, "height": 1.0, "sketch_name": "Sketch1"},
+        ),
+        (
+            "add_constraint",
+            {
+                "constraint_type": "coincident",
+                "entity_one": 0,
+                "entity_two": 1,
+                "sketch_name": "Sketch1",
+            },
+        ),
+        (
+            "add_dimension",
+            {
+                "dimension_type": "distance",
+                "value": 5.0,
+                "entity_one": 0,
+                "entity_two": 1,
+                "sketch_name": "Sketch1",
+            },
+        ),
+        (
+            "offset_curve",
+            {
+                "curve_index": 0,
+                "offset_distance": 0.5,
+                "sketch_name": "Sketch1",
+            },
+        ),
+        (
+            "trim_curve",
+            {
+                "curve_index": 0,
+                "point_x": 0.5,
+                "point_y": 0.0,
+                "sketch_name": "Sketch1",
+            },
+        ),
+        (
+            "extend_curve",
+            {
+                "curve_index": 0,
+                "point_x": 0.5,
+                "point_y": 0.0,
+                "sketch_name": "Sketch1",
+            },
+        ),
+        ("create_component", {"name": "Bracket"}),
+        (
+            "add_joint",
+            {
+                "component_one": "A",
+                "component_two": "B",
+                "joint_type": "slider",
+                "body_one": "ABody",
+                "face_one": 0,
+                "body_two": "BBody",
+                "face_two": 0,
+                "axis": "z",
+            },
+        ),
+        (
+            "create_as_built_joint",
+            {"component_one": "A", "component_two": "B", "joint_type": "rigid"},
+        ),
+        ("create_rigid_group", {"component_names": ["Left", "Right"]}),
+        ("measure_distance", {"entity_one": "A", "entity_two": "B"}),
+        ("measure_angle", {"entity_one": "A", "entity_two": "B"}),
+        ("create_section_analysis", {"plane": "xz", "offset": 2.0}),
+        ("check_interference", {"component_names": ["Base", "Lid"]}),
+        (
+            "set_appearance",
+            {"target_name": "Body1", "appearance_name": "Steel - Satin"},
+        ),
+        ("get_parameters", {}),
+        (
+            "create_parameter",
+            {"name": "plate_width", "value": 42, "unit": "mm"},
+        ),
+        ("export_f3d", {"file_path": "out.f3d"}),
+        ("delete_all", {}),
     ],
 )
 def test_mock_reply_keys_are_the_add_in_keys(parity_handler, command, params):

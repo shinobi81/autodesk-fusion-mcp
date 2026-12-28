@@ -53,17 +53,17 @@ class FeatureCommands(_Contract):
 
     @staticmethod
     def _operation_type(name: str):
+        refusal = _rules.operation_refusal(name)
+        if refusal is not None:
+            raise refusal
         m = {
             "new_body": adsk.fusion.FeatureOperations.NewBodyFeatureOperation,
             "join": adsk.fusion.FeatureOperations.JoinFeatureOperation,
             "cut": adsk.fusion.FeatureOperations.CutFeatureOperation,
             "intersect": adsk.fusion.FeatureOperations.IntersectFeatureOperation,
         }
-        t = m.get(name)
-        if t is None:
-            raise RuntimeError(
-                f"Unknown operation '{name}' — use new_body/join/cut/intersect"
-            )
+        # The rule above judged the name, so the table holds it.
+        t = m[name]
         return t
 
     def _select_edges(
