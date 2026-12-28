@@ -666,7 +666,8 @@ def _judged(module: ast.Module) -> dict[tuple[str, str], str]:
 
 
 def _own_nodes(scope: ast.AST) -> list[ast.AST]:
-    """Nodes directly in *scope*, excluding nested functions, classes and lambdas."""
+    """Nodes directly in *scope*, excluding the bodies of nested functions,
+    classes and lambdas."""
     nodes: list[ast.AST] = []
     stack = list(reversed(list(ast.iter_child_nodes(scope))))
     while stack:
