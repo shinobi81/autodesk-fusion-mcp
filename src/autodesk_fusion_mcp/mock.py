@@ -43,6 +43,7 @@ from ._rules import (
     construction_plane_tangent_refusal,
     delete_index_refusal,
     delete_selector_refusal,
+    design_type_refusal,
     direction_refusal,
     document_untitled_refusal,
     edge_selector_refusal,
@@ -51,7 +52,7 @@ from ._rules import (
     face_selector_refusal,
     import_mesh_step_refusal,
     import_step_refusal,
-    joint_axis_refusal,
+    joint_axes_refusal,
     joint_geometry_refusal,
     joint_selector_refusal,
     keep_cells_refusal,
@@ -701,14 +702,14 @@ def _export_stl(p: dict) -> dict:
 
 
 def _boolean_operation(p: dict) -> dict:
+    operation = p.get("operation", "join")
+    if refusal := boolean_operation_refusal(operation):
+        return _refusal_error(refusal)
     # Both names go straight into ``_body_by_name``, target first as the handler does.
     for field in ("target_body", "tool_body"):
         refused = _body_name_error(p, field)
         if refused is not None:
             return refused
-    operation = p.get("operation", "join")
-    if refusal := boolean_operation_refusal(operation):
-        return _refusal_error(refusal)
     return {
         "feature_name": "Combine1",
         "operation": operation,
@@ -826,6 +827,8 @@ def _get_design_type(_p: dict) -> dict:
 
 def _set_design_type(p: dict) -> dict:
     dt = p.get("design_type", "parametric")
+    if refusal := design_type_refusal(dt):
+        return _refusal_error(refusal)
     if dt == "parametric":
         return {
             "changed": False,
@@ -958,8 +961,9 @@ def _create_component(p: dict) -> dict:
 
 #: The motion class and direction keys each joint type exposes, matching the
 #: per-motion sets measured in ``handler_assembly`` and pinned by
-#: ``tests/test_addon_joint_frame.py``.  Mock has no geometry, so it fabricates the
-#: directions from the requested axis rather than resolving a joint frame.
+#: ``tests/test_addon_joint_frame.py`` and the all-types parity test in
+#: ``tests/test_mock.py``.  Mock has no geometry, so it fabricates the directions
+#: from the requested axis rather than resolving a joint frame.
 _MOCK_JOINT_MOTIONS: dict[str, tuple[str, tuple[str, ...]]] = {
     "rigid": ("RigidJointMotion", ()),
     "revolute": ("RevoluteJointMotion", ("rotationAxis",)),
@@ -979,25 +983,13 @@ _MOCK_WORLD_AXES = {
 }
 
 
-def _joint_axis_error(p: dict, direction_keys: tuple[str, ...]) -> dict | None:
-    """The add-in's axis refusals for a joint whose motion takes a direction."""
-    if not direction_keys:
-        return None
-    if refusal := joint_axis_refusal(p.get("axis", "x")):
-        return _refusal_error(refusal)
-    second = p.get("second_axis")
-    if len(direction_keys) > 1 and second is not None:
-        refusal = joint_axis_refusal(second)
-        if refusal is not None:
-            return _refusal_error(refusal)
-    return None
-
-
 def _add_joint(p: dict) -> dict:
-    # The order is the handler's: the selector refusal is raised before anything reads
-    # the design, so a call with two faults earns the same sentence on both sides.
+    # The order is the handler's: the selector and axis refusals are raised before
+    # anything reads the design, so a call with two faults earns the same sentence on
+    # both sides.
     refusal = (
         joint_selector_refusal(p)
+        or joint_axes_refusal(p)
         or components_differ_refusal(p)
         or joint_geometry_refusal(p)
     )
@@ -1005,8 +997,6 @@ def _add_joint(p: dict) -> dict:
         return _refusal_error(refusal)
     joint_type = p.get("joint_type", "rigid")
     motion, direction_keys = _MOCK_JOINT_MOTIONS[joint_type]
-    if refused := _joint_axis_error(p, direction_keys):
-        return refused
     axis = (
         _MOCK_WORLD_AXES[p.get("axis", "x").lower()]
         if direction_keys
@@ -1754,15 +1744,14 @@ def _create_as_built_joint(p: dict) -> dict:
     # Order matches the handler's, as above.
     refusal = (
         joint_selector_refusal(p)
+        or joint_axes_refusal(p)
         or components_differ_refusal(p)
         or as_built_geometry_refusal(p)
     )
     if refusal is not None:
         return _refusal_error(refusal)
     joint_type = p.get("joint_type", "rigid")
-    motion, direction_keys = _MOCK_JOINT_MOTIONS[joint_type]
-    if refused := _joint_axis_error(p, direction_keys):
-        return refused
+    motion = _MOCK_JOINT_MOTIONS[joint_type][0]
     return {
         "created": True,
         "joint_name": "AsBuiltJoint_mock",

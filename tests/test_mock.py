@@ -259,13 +259,26 @@ class TestMockSketch:
         }
 
     def test_draw_circle(self):
-        result = mock_command("draw_circle", {"radius": 2.5})
+        result = mock_command(
+            "draw_circle",
+            {
+                "radius": 2.5,
+                "center_x": 2,
+                "center_y": 3,
+                "center_z": 0.5,
+            },
+        )
         assert result["radius"] == 2.5
+        assert result["center"] == [2, 3, 0.5]
+        assert result["ignored_z"] == 0.5
+        assert "sketch plane" in result["note"]
         assert set(result) - _ENVELOPE_KEYS == {
             "sketch",
             "radius",
             "center",
             "model_center",
+            "ignored_z",
+            "note",
         }
 
     def test_draw_line(self):
@@ -2302,6 +2315,7 @@ def parity_handler(bound_handler):
         if command in (
             "draw_rectangle",
             "draw_circle",
+            "draw_circles",
             "draw_line",
             "draw_arc",
             "draw_spline",
@@ -2509,6 +2523,15 @@ def parity_handler(bound_handler):
         (
             "create_polygon",
             {"sides": 4, "radius": 1.0, "sketch_name": "Sketch1"},
+        ),
+        (
+            "draw_circles",
+            {
+                "count": 2,
+                "radius": 1.0,
+                "spacing": 2.0,
+                "sketch_name": "Sketch1",
+            },
         ),
         (
             "add_constraint",

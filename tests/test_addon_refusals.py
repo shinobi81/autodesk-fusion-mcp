@@ -389,42 +389,52 @@ _UNJUDGEABLE: frozenset[tuple[str, int, str]] = frozenset(
         ),
         (
             "handler_assembly.py",
-            483,
+            475,
+            "raise axis_refusal: kind comes from _rules.joint_axes_refusal",
+        ),
+        (
+            "handler_assembly.py",
+            491,
             "raise component_refusal: kind comes from _rules.components_differ_refusal",
         ),
         (
             "handler_assembly.py",
-            488,
+            496,
             "raise geometry_refusal: kind comes from _rules.joint_geometry_refusal",
         ),
         (
             "handler_assembly.py",
-            686,
+            694,
             "raise refusal: kind comes from _rules.joint_axis_refusal",
         ),
         (
             "handler_assembly.py",
-            747,
+            755,
             "raise selector_refusal: kind comes from _rules.joint_selector_refusal",
         ),
         (
             "handler_assembly.py",
-            762,
+            763,
+            "raise axis_refusal: kind comes from _rules.joint_axes_refusal",
+        ),
+        (
+            "handler_assembly.py",
+            778,
             "raise component_refusal: kind comes from _rules.components_differ_refusal",
         ),
         (
             "handler_assembly.py",
-            773,
+            789,
             "raise geometry_refusal: kind comes from _rules.as_built_geometry_refusal",
         ),
         (
             "handler_assembly.py",
-            949,
+            965,
             "raise refusal: kind comes from _rules.rigid_group_size_refusal",
         ),
         (
             "handler_assembly.py",
-            1026,
+            1042,
             "raise refusal: kind comes from _rules.move_component_refusal",
         ),
         (
@@ -544,12 +554,12 @@ _UNJUDGEABLE: frozenset[tuple[str, int, str]] = frozenset(
         ),
         (
             "handler_features.py",
-            468,
+            467,
             "raise refusal: kind comes from _rules.direction_refusal",
         ),
         (
             "handler_features.py",
-            542,
+            541,
             "raise refusal: kind comes from _rules.revolve_axis_refusal",
         ),
         (
@@ -574,7 +584,7 @@ _UNJUDGEABLE: frozenset[tuple[str, int, str]] = frozenset(
         ),
         (
             "handler_features.py",
-            1431,
+            1418,
             "raise refusal: kind comes from _rules.boolean_operation_refusal",
         ),
         (
@@ -604,17 +614,22 @@ _UNJUDGEABLE: frozenset[tuple[str, int, str]] = frozenset(
         ),
         (
             "handler_scene.py",
-            991,
+            922,
+            "raise refusal: kind comes from _rules.design_type_refusal",
+        ),
+        (
+            "handler_scene.py",
+            983,
             "raise syntax_refusal: kind comes from _rules.script_syntax_refusal",
         ),
         (
             "handler_scene.py",
-            1037,
+            1029,
             "raise runtime_refusal: kind comes from _rules.script_runtime_refusal",
         ),
         (
             "handler_scene.py",
-            1038,
+            1030,
             "raise failure: local binding is not a Refusal call",
         ),
         (

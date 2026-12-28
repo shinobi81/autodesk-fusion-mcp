@@ -109,6 +109,7 @@ def test_the_world_axis_table_covers_the_joint_axes(handler_class):
     bare ``KeyError`` instead of the "Use one of ..." refusal.
     """
     assert set(handler_class._WORLD_AXES) == set(handler_class._JOINT_AXES)
+    assert set(handler_class._WORLD_AXES) == set(rules.JOINT_AXES)
 
 
 def test_direction_and_quadrant_enums_match_the_schema(handler_class):
@@ -122,8 +123,8 @@ def test_direction_and_quadrant_enums_match_the_schema(handler_class):
     props = _schema()["properties"]
 
     axes = set(handler_class._JOINT_AXES)
-    assert set(props["axis"]["enum"]) == axes
-    assert set(props["second_axis"]["enum"]) == axes
+    assert set(props["axis"]["enum"]) == axes == set(rules.JOINT_AXES)
+    assert set(props["second_axis"]["enum"]) == axes == set(rules.JOINT_AXES)
 
     quadrants = set(handler_class._JOINT_QUADRANTS)
     assert set(props["quadrant"]["enum"]) == quadrants == set(rules.JOINT_QUADRANTS)

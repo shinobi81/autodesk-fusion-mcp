@@ -918,6 +918,8 @@ class SceneCommands(_Contract):
     def set_design_type(self, design_type: str):
         """Switch design type. Use 'parametric' to recover from accidental
         direct-mode switches (equivalent to UI 'Capture Design History')."""
+        if refusal := _rules.design_type_refusal(design_type):
+            raise refusal
         design = self._design()
         current = design.designType
 
@@ -950,16 +952,6 @@ class SceneCommands(_Contract):
             design.designType = target
             adsk.doEvents()
             return {"changed": True, "design_type": "direct"}
-
-        # The gate refuses a value outside the enum first for MCP callers; a client
-        # on :9876 never passes it, and returning None would make execute_command
-        # report {"value": None, "ok": true}.  D12 keeps this as the direct-wire
-        # defence.
-        raise _hints.Refusal(
-            "INVALID_INPUT",
-            f"Invalid design_type '{design_type}'. Use 'parametric' or 'direct'.",
-            hints=("Pass design_type='parametric' or 'direct'.",),
-        )
 
     def execute_code(self, code: str, checkpoint: bool = False):
         # Before the design is read: a checkpoint that failed after the script ran would

@@ -463,9 +463,9 @@ class FeatureCommands(_Contract):
         # parameters alone: reading it by equality meant an unread value built on the
         # positive side and answered ``ok: true`` (measured on 2707.1.23).
         feature_operation = self._operation_type(operation)
-        root = self._root()
         if refusal := _rules.direction_refusal(direction):
             raise refusal
+        root = self._root()
         sketch = self._sketch(sketch_name)
         if sketch.profiles.count == 0:
             raise RuntimeError("No profiles in sketch")
@@ -525,7 +525,6 @@ class FeatureCommands(_Contract):
         """
         # The operation first: a mistyped one invalidates everything after it.
         feature_operation = self._operation_type(operation)
-        root = self._root()
         # The axis values are second because they too are judged from the parameters
         # alone: a bad axis and a missing sketch should report the axis, and mock
         # mode has no sketch to look up.
@@ -540,6 +539,7 @@ class FeatureCommands(_Contract):
             }
         ):
             raise refusal
+        root = self._root()
         sketch = self._sketch(sketch_name)
         if sketch.profiles.count == 0:
             raise RuntimeError("No profiles in sketch")
@@ -724,12 +724,12 @@ class FeatureCommands(_Contract):
         """
         # The operation first: a mistyped one invalidates everything after it.
         feature_operation = self._operation_type(operation)
-        root = self._root()
         if len(profile_sketch_names) < 2:
             raise RuntimeError(
                 "Invalid input: a loft needs at least two profiles — got "
                 f"{len(profile_sketch_names)}"
             )
+        root = self._root()
         target = self._resolve_target_body(target_body, operation)
         loft_feats = root.features.loftFeatures
         loft_input = loft_feats.createInput(feature_operation)
@@ -1414,6 +1414,8 @@ class FeatureCommands(_Contract):
         operation: str = "join",
         keep_tool: bool = False,
     ):
+        if refusal := _rules.boolean_operation_refusal(operation):
+            raise refusal
         root = self._root()
         target = self._body_by_name(target_body)
         tool = self._body_by_name(tool_body)
@@ -1427,8 +1429,6 @@ class FeatureCommands(_Contract):
             "cut": adsk.fusion.FeatureOperations.CutFeatureOperation,
             "intersect": adsk.fusion.FeatureOperations.IntersectFeatureOperation,
         }
-        if refusal := _rules.boolean_operation_refusal(operation):
-            raise refusal
         op = op_map[operation]
 
         inp = combine_feats.createInput(target, tool_coll)

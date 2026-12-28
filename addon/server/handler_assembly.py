@@ -465,6 +465,14 @@ class AssemblyCommands(_Contract):
             {"joint_type": joint_type, "quadrant": quadrant, "key_point": key_point}
         ):
             raise selector_refusal
+        if axis_refusal := _rules.joint_axes_refusal(
+            {
+                "joint_type": joint_type,
+                "axis": axis,
+                "second_axis": second_axis,
+            }
+        ):
+            raise axis_refusal
 
         root = self._root()
         joints = root.joints
@@ -684,7 +692,7 @@ class AssemblyCommands(_Contract):
         """
         if refusal := _rules.joint_axis_refusal(axis):
             raise refusal
-        key = axis.lower() if isinstance(axis, str) else axis
+        key = axis.lower()
         if frame is None:
             # Only reachable for a joint whose motion takes no direction at all
             # (rigid), which returns before this is called; a frame is mandatory
@@ -745,6 +753,14 @@ class AssemblyCommands(_Contract):
             {"joint_type": joint_type, "quadrant": quadrant, "key_point": key_point}
         ):
             raise selector_refusal
+        if axis_refusal := _rules.joint_axes_refusal(
+            {
+                "joint_type": joint_type,
+                "axis": axis,
+                "second_axis": second_axis,
+            }
+        ):
+            raise axis_refusal
 
         root = self._root()
 

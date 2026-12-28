@@ -370,6 +370,79 @@ def test_an_unknown_operation_is_refused_before_the_design_is_read(
     )
 
 
+def test_an_unknown_boolean_operation_is_refused_before_the_design_is_read(
+    bare_handler,
+):
+    with pytest.raises(addon_hints.Refusal) as raised:
+        bare_handler.boolean_operation(
+            target_body="NoSuch", tool_body="Tool", operation="frobnicate"
+        )
+
+    assert raised.value.error_kind == "INVALID_INPUT"
+    assert str(raised.value) == (
+        "Unknown boolean op 'frobnicate' — use join/cut/intersect"
+    )
+
+
+def test_boolean_operation_judges_its_operation_before_the_body_lookup(bound_handler):
+    handler = bound_handler(FakeDesign(features=0, bodies=[FakeBody("Tool")]))
+    params = {
+        "target_body": "NoSuch",
+        "tool_body": "Tool",
+        "operation": "frobnicate",
+    }
+
+    with pytest.raises(addon_hints.Refusal) as raised:
+        handler.boolean_operation(**params)
+
+    refused = mock.mock_command("boolean_operation", params)
+    assert refused["ok"] is False
+    assert refused["error_kind"] == "INVALID_INPUT"
+    assert refused["error_message"] == str(raised.value)
+
+
+@pytest.mark.parametrize(
+    ("method", "params"),
+    [
+        ("extrude", {"height": 1.0, "direction": "both"}),
+        ("revolve", {"angle": 90, "axis_direction_x": 0, "axis_direction_y": 0}),
+        ("loft", {"profile_sketch_names": ["S1"]}),
+        (
+            "add_joint",
+            {
+                "component_one": "A",
+                "component_two": "B",
+                "joint_type": "slider",
+                "face_one": 0,
+                "face_two": 0,
+                "axis": "w",
+            },
+        ),
+        (
+            "create_as_built_joint",
+            {
+                "component_one": "A",
+                "component_two": "B",
+                "joint_type": "slider",
+                "face_one": 0,
+                "face_two": 0,
+                "axis": "w",
+            },
+        ),
+    ],
+)
+def test_parameter_only_refusals_precede_the_design_read(bare_handler, method, params):
+    refused = mock.mock_command(method, params)
+    assert refused["ok"] is False
+    assert refused["error_kind"] == "INVALID_INPUT"
+
+    with pytest.raises(RuntimeError) as raised:
+        getattr(bare_handler, method)(**params)
+
+    assert addon_hints.classify(raised.value)[0] == "INVALID_INPUT"
+    assert str(raised.value) == refused["error_message"]
+
+
 @pytest.mark.parametrize("operation", ["cut", "join", "intersect"])
 def test_a_target_body_on_a_targeted_operation_is_refused_by_neither_side(operation):
     """No body is looked up here: mock mode has no design to look it up in."""
@@ -1249,13 +1322,20 @@ PARAMETER_REFUSALS = [
     ),
     (
         "boolean_operation",
-        {"target_body": "Surf1", "tool_body": "Cutter", "operation": "frobnicate"},
+        {"target_body": "NoSuch", "tool_body": "Cutter", "operation": "frobnicate"},
         "INVALID_INPUT",
         "Unknown boolean op 'frobnicate' — use join/cut/intersect",
         (
             "Fusion has no operation by that name; nothing was written.",
             "Features take new_body/join/cut/intersect, booleans join/cut/intersect.",
         ),
+    ),
+    (
+        "set_design_type",
+        {"design_type": "hybrid"},
+        "INVALID_INPUT",
+        "Invalid design_type 'hybrid'. Use 'parametric' or 'direct'.",
+        ("Pass design_type='parametric' or 'direct'.",),
     ),
 ]
 
@@ -1322,6 +1402,7 @@ PARAMETER_REFUSALS = [
         "sweep_unknown_operation",
         "loft_unknown_operation",
         "boolean_unknown_operation",
+        "set_design_type_unknown",
     ],
 )
 def test_the_validator_and_mock_agree(
@@ -1646,6 +1727,82 @@ def test_the_handler_and_mock_refuse_an_unknown_joint_axis_alike(
     assert refused["error_kind"] == raised.value.error_kind == "INVALID_INPUT"
     assert refused["error_message"] == str(raised.value)
     assert refused["hints"] == addon_hints.classify(raised.value)[1]
+
+
+@pytest.mark.parametrize(
+    ("method", "params"),
+    [
+        (
+            "add_joint",
+            {
+                "component_one": "A",
+                "component_two": "B",
+                "joint_type": "planar",
+                "body_one": "ABody",
+                "face_one": 0,
+                "body_two": "BBody",
+                "face_two": 0,
+                "axis": "x",
+                "second_axis": "w",
+            },
+        ),
+        (
+            "create_as_built_joint",
+            {
+                "component_one": "A",
+                "component_two": "B",
+                "joint_type": "planar",
+                "body_one": "ABody",
+                "face_one": 0,
+                "body_two": "BBody",
+                "face_two": 0,
+                "axis": "x",
+                "second_axis": "w",
+            },
+        ),
+        (
+            "add_joint",
+            {
+                "component_one": "A",
+                "component_two": "B",
+                "joint_type": "pin_slot",
+                "body_one": "ABody",
+                "face_one": 0,
+                "body_two": "BBody",
+                "face_two": 0,
+                "axis": "x",
+                "second_axis": "",
+            },
+        ),
+    ],
+)
+def test_a_second_axis_the_motion_does_not_read_is_accepted_on_both_sides(
+    bound_handler, method, params
+):
+    handler = bound_handler(_joint_axis_design())
+
+    result = getattr(handler, method)(**params)
+    assert result["joint_type"] == params["joint_type"]
+
+    refused = mock.mock_command(method, params)
+    assert refused["ok"] is True
+
+
+def test_a_usable_joint_axis_is_refused_by_neither_side():
+    for axis in rules.JOINT_AXES:
+        assert rules.joint_axis_refusal(axis) is None
+        assert (
+            rules.joint_axes_refusal(
+                {"joint_type": "ball", "axis": axis, "second_axis": axis}
+            )
+            is None
+        )
+    assert rules.joint_axes_refusal({"joint_type": "rigid", "axis": "w"}) is None
+
+
+def test_a_usable_design_type_is_refused_by_neither_side():
+    for design_type in rules.DESIGN_TYPES:
+        assert rules.design_type_refusal(design_type) is None
 
 
 @pytest.mark.parametrize(

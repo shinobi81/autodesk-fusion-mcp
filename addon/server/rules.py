@@ -71,6 +71,9 @@ BOOLEAN_OPERATIONS = ("join", "cut", "intersect")
 #: The world axes both joint tools accept for ``axis`` and ``second_axis``.
 JOINT_AXES = ("x", "y", "z")
 
+#: The design types ``set_design_type`` accepts.
+DESIGN_TYPES = ("parametric", "direct")
+
 #: The directions ``extrude`` and ``thicken_surface`` accept, in the order ``tools.py``
 #: advertises them.  ``test_schema_gate`` pins **both** schema enums to this one tuple
 #: and ``direction_refusal`` tests membership against it, so the gate and the refusal
@@ -808,13 +811,6 @@ def face_selector_refusal(params: Mapping[str, Any]) -> _hints.Refusal | None:
     return None
 
 
-#: The advice both operation refusals carry; one copy so they cannot drift.
-_OPERATION_HINTS = (
-    "Fusion has no operation by that name; nothing was written.",
-    "Features take new_body/join/cut/intersect, booleans join/cut/intersect.",
-)
-
-
 def operation_refusal(name: Any) -> _hints.Refusal | None:
     """The refusal an unknown feature ``operation`` earns, or None for the four.
 
@@ -829,7 +825,7 @@ def operation_refusal(name: Any) -> _hints.Refusal | None:
     return _hints.Refusal(
         "INVALID_INPUT",
         f"Unknown operation '{name}' — use new_body/join/cut/intersect",
-        hints=_OPERATION_HINTS,
+        hints=_hints.OPERATION_HINTS,
     )
 
 
@@ -840,7 +836,7 @@ def boolean_operation_refusal(name: Any) -> _hints.Refusal | None:
     return _hints.Refusal(
         "INVALID_INPUT",
         f"Unknown boolean op '{name}' — use join/cut/intersect",
-        hints=_OPERATION_HINTS,
+        hints=_hints.OPERATION_HINTS,
     )
 
 
@@ -857,6 +853,36 @@ def joint_axis_refusal(axis: Any) -> _hints.Refusal | None:
         "INVALID_INPUT",
         f"Unknown axis: {axis}. Use one of {sorted(JOINT_AXES)}",
         hints=("Pass x, y or z; the axis is resolved against the joint's own axes.",),
+    )
+
+
+def joint_axes_refusal(params: Mapping[str, Any]) -> _hints.Refusal | None:
+    """The axis refusals a joint call earns, judged from its parameters alone.
+
+    Only a motion that takes a direction reads ``axis`` (rigid reads neither), and
+    only ``pin_slot`` and ``ball`` read ``second_axis``; the handler uses
+    ``second_axis or self._perpendicular(axis)``, so a falsy second axis is absent.
+    """
+    joint_type = params.get("joint_type", "rigid")
+    if joint_type == "rigid":
+        return None
+    if refusal := joint_axis_refusal(params.get("axis", "x")):
+        return refusal
+    if joint_type in ("pin_slot", "ball"):
+        second = params.get("second_axis")
+        if second:
+            return joint_axis_refusal(second)
+    return None
+
+
+def design_type_refusal(design_type: Any) -> _hints.Refusal | None:
+    """The refusal a ``design_type`` outside the two earns, or None."""
+    if design_type in DESIGN_TYPES:
+        return None
+    return _hints.Refusal(
+        "INVALID_INPUT",
+        f"Invalid design_type '{design_type}'. Use 'parametric' or 'direct'.",
+        hints=("Pass design_type='parametric' or 'direct'.",),
     )
 
 
