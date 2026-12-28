@@ -259,11 +259,14 @@ def test_every_declared_enum_matches_the_set_the_add_in_refuses():
     ``Refusal`` instead.
     """
     from addon.server.rules import (
+        BOOLEAN_OPERATIONS,
         COMPONENT_ROTATION_AXES,
+        DESIGN_TYPES,
         DIRECTION_NAMES,
         EDGE_SELECTIONS,
         EXPORT_FORMATS,
         FACE_SELECTIONS,
+        OPERATION_NAMES,
     )
 
     answered = [
@@ -275,6 +278,10 @@ def test_every_declared_enum_matches_the_set_the_add_in_refuses():
         # row fails - not a caller.
         ("extrude", "direction", DIRECTION_NAMES),
         ("thicken_surface", "direction", DIRECTION_NAMES),
+        # The four feature tools share one _OPERATION dict; pinning extrude pins
+        # the enum's values to the rule's tuple.
+        ("extrude", "operation", OPERATION_NAMES),
+        ("boolean_operation", "operation", BOOLEAN_OPERATIONS),
         # The face selectors: shell keeps its two-value subset; draft_faces and
         # offset_faces share the four values _select_faces accepts.
         ("shell", "face_selection", ("top", "bottom")),
@@ -283,7 +290,7 @@ def test_every_declared_enum_matches_the_set_the_add_in_refuses():
         # The guards restored for a direct-wire caller: the add-in refuses these
         # too, so deleting the enum would reopen the hole rather than move it.
         ("draw_circles", "axis", ("x", "y")),
-        ("set_design_type", "design_type", ("parametric", "direct")),
+        ("set_design_type", "design_type", DESIGN_TYPES),
         ("move_component", "rotation_axis", COMPONENT_ROTATION_AXES),
     ]
     for tool, prop, refused in answered:

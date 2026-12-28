@@ -389,37 +389,47 @@ _UNJUDGEABLE: frozenset[tuple[str, int, str]] = frozenset(
         ),
         (
             "handler_assembly.py",
-            483,
+            475,
+            "raise axis_refusal: kind comes from _rules.joint_axes_refusal",
+        ),
+        (
+            "handler_assembly.py",
+            491,
             "raise component_refusal: kind comes from _rules.components_differ_refusal",
         ),
         (
             "handler_assembly.py",
-            488,
+            496,
             "raise geometry_refusal: kind comes from _rules.joint_geometry_refusal",
         ),
         (
             "handler_assembly.py",
-            755,
+            753,
             "raise selector_refusal: kind comes from _rules.joint_selector_refusal",
         ),
         (
             "handler_assembly.py",
-            770,
+            761,
+            "raise axis_refusal: kind comes from _rules.joint_axes_refusal",
+        ),
+        (
+            "handler_assembly.py",
+            776,
             "raise component_refusal: kind comes from _rules.components_differ_refusal",
         ),
         (
             "handler_assembly.py",
-            781,
+            787,
             "raise geometry_refusal: kind comes from _rules.as_built_geometry_refusal",
         ),
         (
             "handler_assembly.py",
-            957,
+            963,
             "raise refusal: kind comes from _rules.rigid_group_size_refusal",
         ),
         (
             "handler_assembly.py",
-            1034,
+            1040,
             "raise refusal: kind comes from _rules.move_component_refusal",
         ),
         (
@@ -524,6 +534,11 @@ _UNJUDGEABLE: frozenset[tuple[str, int, str]] = frozenset(
         ),
         (
             "handler_features.py",
+            58,
+            "raise refusal: kind comes from _rules.operation_refusal",
+        ),
+        (
+            "handler_features.py",
             101,
             "raise refusal: kind comes from _rules.edge_selector_refusal",
         ),
@@ -534,33 +549,43 @@ _UNJUDGEABLE: frozenset[tuple[str, int, str]] = frozenset(
         ),
         (
             "handler_features.py",
-            468,
+            467,
             "raise refusal: kind comes from _rules.direction_refusal",
         ),
         (
             "handler_features.py",
-            542,
+            541,
             "raise refusal: kind comes from _rules.revolve_axis_refusal",
         ),
         (
             "handler_features.py",
-            830,
+            730,
+            "raise refusal: kind comes from _rules.loft_profiles_refusal",
+        ),
+        (
+            "handler_features.py",
+            829,
             "raise thickness_refusal: kind comes from _rules.thickness_refusal",
         ),
         (
             "handler_features.py",
-            838,
+            837,
             "raise refusal: kind comes from _rules.face_selector_refusal",
         ),
         (
             "handler_features.py",
-            1065,
+            1064,
             "message is not a literal",
         ),
         (
             "handler_features.py",
-            1279,
+            1278,
             "raise refusal: kind comes from _rules.offset_distance_refusal",
+        ),
+        (
+            "handler_features.py",
+            1418,
+            "raise refusal: kind comes from _rules.boolean_operation_refusal",
         ),
         (
             "handler_primitives.py",
@@ -589,17 +614,22 @@ _UNJUDGEABLE: frozenset[tuple[str, int, str]] = frozenset(
         ),
         (
             "handler_scene.py",
-            991,
+            922,
+            "raise refusal: kind comes from _rules.design_type_refusal",
+        ),
+        (
+            "handler_scene.py",
+            983,
             "raise syntax_refusal: kind comes from _rules.script_syntax_refusal",
         ),
         (
             "handler_scene.py",
-            1037,
+            1029,
             "raise runtime_refusal: kind comes from _rules.script_runtime_refusal",
         ),
         (
             "handler_scene.py",
-            1038,
+            1030,
             "raise failure: local binding is not a Refusal call",
         ),
         (

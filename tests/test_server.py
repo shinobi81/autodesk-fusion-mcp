@@ -83,7 +83,7 @@ class TestSendRouting:
             {"width": 1, "height": 1, "sketch_name": None},
         )
         assert result.get("error_message") is None
-        assert result["sketch_name"] == "Sketch_mock_xy"
+        assert result["sketch"] == "Sketch_mock_xy"
 
     def test_an_explicit_null_undeclared_key_is_still_refused(self):
         """Dropping every ``None`` let a misspelt argument past the gate.

@@ -101,14 +101,18 @@ def test_motion_setter_arities_are_pinned(handler_class):
         assert setters[joint_type][1] == 1, (
             f"{joint_type} takes exactly one JointDirections argument"
         )
+    assert set(rules.JOINT_SECOND_AXIS_TYPES) == {
+        joint_type for joint_type, (_, directions) in setters.items() if directions == 2
+    }
 
 
 def test_the_world_axis_table_covers_the_joint_axes(handler_class):
-    """``_joint_direction`` indexes ``_WORLD_AXES`` with a key it checked against
-    ``_JOINT_AXES``, so a fourth axis added to one and not the other would raise a
-    bare ``KeyError`` instead of the "Use one of ..." refusal.
+    """``_joint_direction`` indexes ``_WORLD_AXES`` after ``rules.JOINT_AXES``
+    accepted the key, so a fourth axis added to one and not the others would raise
+    a bare ``KeyError`` instead of the "Use one of ..." refusal.
     """
     assert set(handler_class._WORLD_AXES) == set(handler_class._JOINT_AXES)
+    assert set(handler_class._WORLD_AXES) == set(rules.JOINT_AXES)
 
 
 def test_direction_and_quadrant_enums_match_the_schema(handler_class):
@@ -122,8 +126,8 @@ def test_direction_and_quadrant_enums_match_the_schema(handler_class):
     props = _schema()["properties"]
 
     axes = set(handler_class._JOINT_AXES)
-    assert set(props["axis"]["enum"]) == axes
-    assert set(props["second_axis"]["enum"]) == axes
+    assert set(props["axis"]["enum"]) == axes == set(rules.JOINT_AXES)
+    assert set(props["second_axis"]["enum"]) == axes == set(rules.JOINT_AXES)
 
     quadrants = set(handler_class._JOINT_QUADRANTS)
     assert set(props["quadrant"]["enum"]) == quadrants == set(rules.JOINT_QUADRANTS)

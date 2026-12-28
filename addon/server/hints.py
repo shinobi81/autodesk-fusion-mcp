@@ -12,6 +12,13 @@ at deploy time and cannot import from the MCP server package, so
 
 import re
 
+#: The advice both operation refusals carry; one tuple shared by ``_RULES`` and
+#: ``rules.py`` so the message table and the Refusal cannot disagree.
+OPERATION_HINTS = (
+    "Fusion has no operation by that name; nothing was written.",
+    "Features take new_body/join/cut/intersect, booleans join/cut/intersect.",
+)
+
 # Each entry: (regex applied to str(exc), error_kind, hints)
 # First match wins. Patterns use re.IGNORECASE.
 _RULES: list[tuple[str, str, list[str]]] = [
@@ -178,16 +185,15 @@ _RULES: list[tuple[str, str, list[str]]] = [
         ],
     ),
     (
-        # Every feature tool raises this itself for a mistyped ``operation``.
-        # Without a rule it classified as UNKNOWN with no hints, so a caller that
-        # wrote ``union`` was told nothing at all. Anchored on the quoted name so
-        # the CAM rule above keeps its own wording for ``operation_type``.
+        # The unknown-operation sentence feature tools and boolean_operation raise
+        # through a Refusal; this rule classifies the same text from a string or a
+        # traceback path. Without it that text was UNKNOWN with no hints, so a
+        # caller that wrote ``union`` was told nothing at all. Anchored on the
+        # quoted name so the CAM rule above keeps its own wording for
+        # ``operation_type``.
         r"unknown (?:boolean )?(?:operation|op)\s+'",
         "INVALID_INPUT",
-        [
-            "Fusion has no operation by that name; nothing was written.",
-            "Features take new_body/join/cut/intersect, booleans join/cut/intersect.",
-        ],
+        list(OPERATION_HINTS),
     ),
     (
         # Fusion's own refusal ("A loft needs at least two sections") classified

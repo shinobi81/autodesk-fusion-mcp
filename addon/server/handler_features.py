@@ -53,17 +53,17 @@ class FeatureCommands(_Contract):
 
     @staticmethod
     def _operation_type(name: str):
+        refusal = _rules.operation_refusal(name)
+        if refusal is not None:
+            raise refusal
         m = {
             "new_body": adsk.fusion.FeatureOperations.NewBodyFeatureOperation,
             "join": adsk.fusion.FeatureOperations.JoinFeatureOperation,
             "cut": adsk.fusion.FeatureOperations.CutFeatureOperation,
             "intersect": adsk.fusion.FeatureOperations.IntersectFeatureOperation,
         }
-        t = m.get(name)
-        if t is None:
-            raise RuntimeError(
-                f"Unknown operation '{name}' — use new_body/join/cut/intersect"
-            )
+        # The rule above judged the name, so the table holds it.
+        t = m[name]
         return t
 
     def _select_edges(
@@ -457,7 +457,6 @@ class FeatureCommands(_Contract):
         symmetric extent - twice the height, centred (measured: volume 18.0 for
         ``height: 1.0``, ``z`` -1.0 -> 1.0).
         """
-        root = self._root()
         # The operation first: a mistyped one invalidates everything after it,
         # and a caller sent looking for a body or a sketch would fix that and be
         # refused again.  The direction is second because it too is judged from the
@@ -466,6 +465,7 @@ class FeatureCommands(_Contract):
         feature_operation = self._operation_type(operation)
         if refusal := _rules.direction_refusal(direction):
             raise refusal
+        root = self._root()
         sketch = self._sketch(sketch_name)
         if sketch.profiles.count == 0:
             raise RuntimeError("No profiles in sketch")
@@ -523,7 +523,6 @@ class FeatureCommands(_Contract):
         ``target_body`` names the body a cut/join/intersect applies to; without
         it Fusion applies the operation to every body the profile reaches.
         """
-        root = self._root()
         # The operation first: a mistyped one invalidates everything after it.
         feature_operation = self._operation_type(operation)
         # The axis values are second because they too are judged from the parameters
@@ -540,6 +539,7 @@ class FeatureCommands(_Contract):
             }
         ):
             raise refusal
+        root = self._root()
         sketch = self._sketch(sketch_name)
         if sketch.profiles.count == 0:
             raise RuntimeError("No profiles in sketch")
@@ -681,9 +681,9 @@ class FeatureCommands(_Contract):
         ``target_body`` names the body a cut/join/intersect applies to; without
         it Fusion applies the operation to every body the sweep reaches.
         """
-        root = self._root()
         # The operation first: a mistyped one invalidates everything after it.
         feature_operation = self._operation_type(operation)
+        root = self._root()
         sketch = self._sketch(sketch_name)
         path_sketch = self._sketch_by_name(path_sketch_name)
 
@@ -722,14 +722,13 @@ class FeatureCommands(_Contract):
         ``target_body`` names the body a cut/join/intersect applies to; without
         it Fusion applies the operation to every body the loft reaches.
         """
-        root = self._root()
         # The operation first: a mistyped one invalidates everything after it.
         feature_operation = self._operation_type(operation)
-        if len(profile_sketch_names) < 2:
-            raise RuntimeError(
-                "Invalid input: a loft needs at least two profiles — got "
-                f"{len(profile_sketch_names)}"
-            )
+        if refusal := _rules.loft_profiles_refusal(
+            {"profile_sketch_names": profile_sketch_names}
+        ):
+            raise refusal
+        root = self._root()
         target = self._resolve_target_body(target_body, operation)
         loft_feats = root.features.loftFeatures
         loft_input = loft_feats.createInput(feature_operation)
@@ -1414,6 +1413,9 @@ class FeatureCommands(_Contract):
         operation: str = "join",
         keep_tool: bool = False,
     ):
+        # The operation first: a mistyped one invalidates everything after it.
+        if refusal := _rules.boolean_operation_refusal(operation):
+            raise refusal
         root = self._root()
         target = self._body_by_name(target_body)
         tool = self._body_by_name(tool_body)
@@ -1427,11 +1429,7 @@ class FeatureCommands(_Contract):
             "cut": adsk.fusion.FeatureOperations.CutFeatureOperation,
             "intersect": adsk.fusion.FeatureOperations.IntersectFeatureOperation,
         }
-        op = op_map.get(operation)
-        if op is None:
-            raise RuntimeError(
-                f"Unknown boolean op '{operation}' — use join/cut/intersect"
-            )
+        op = op_map[operation]
 
         inp = combine_feats.createInput(target, tool_coll)
         inp.operation = op

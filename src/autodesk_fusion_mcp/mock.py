@@ -27,6 +27,7 @@ from ._rules import (
     FACE_SELECTIONS,
     as_built_geometry_refusal,
     body_name_refusal,
+    boolean_operation_refusal,
     cam_geometry_refusal,
     cam_library_tool_refusal,
     cam_program_number_refusal,
@@ -42,6 +43,7 @@ from ._rules import (
     construction_plane_tangent_refusal,
     delete_index_refusal,
     delete_selector_refusal,
+    design_type_refusal,
     direction_refusal,
     document_untitled_refusal,
     edge_selector_refusal,
@@ -50,12 +52,15 @@ from ._rules import (
     face_selector_refusal,
     import_mesh_step_refusal,
     import_step_refusal,
+    joint_axes_refusal,
     joint_geometry_refusal,
     joint_selector_refusal,
     keep_cells_refusal,
+    loft_profiles_refusal,
     missing_argument_refusal,
     move_component_refusal,
     offset_distance_refusal,
+    operation_refusal,
     perpendicular_axis_refusal,
     point3d_refusal,
     revolve_axis_refusal,
@@ -246,7 +251,8 @@ def _get_scene_info(_p: dict) -> dict:
     # ``component``); ``design_type``, ``sketches_count``, ``features_count``,
     # ``timeline_count`` and ``camera`` are absent; and ``features`` and ``components``
     # are mock-only — real mode reports a count for the first and names the second
-    # through each body's ``component``.
+    # through each body's ``component``.  The whole summary is a recorded divergence
+    # (``MOCK_DIVERGENCES["scene_info_summary"]``).
     return {
         "design_name": "MockDesign",
         "bodies": ["Body1"],
@@ -373,7 +379,11 @@ def _get_bounding_box(p: dict) -> dict:
 
 def _create_sketch(p: dict) -> dict:
     plane = p.get("plane", "xy")
-    return {"sketch_name": f"Sketch_mock_{plane}", "plane": plane}
+    return {
+        "sketch_name": f"Sketch_mock_{plane}",
+        "plane": plane,
+        "z_offset": p.get("z_offset"),
+    }
 
 
 def _sketch_plane_fields(z_values: list) -> dict:
@@ -394,7 +404,7 @@ def _sketch_plane_fields(z_values: list) -> dict:
 def _draw_rectangle(p: dict) -> dict:
     x, y = p.get("origin_x", 0), p.get("origin_y", 0)
     return {
-        "sketch_name": p.get("sketch_name") or "Sketch_mock_xy",
+        "sketch": p.get("sketch_name") or "Sketch_mock_xy",
         "width": p.get("width", 1),
         "height": p.get("height", 1),
         "model_origin": [x, y, 0.0],
@@ -404,24 +414,26 @@ def _draw_rectangle(p: dict) -> dict:
 
 def _draw_circle(p: dict) -> dict:
     x, y = p.get("center_x", 0), p.get("center_y", 0)
+    z = p.get("center_z", 0)
     return {
-        "sketch_name": p.get("sketch_name") or "Sketch_mock_xy",
+        "sketch": p.get("sketch_name") or "Sketch_mock_xy",
         "radius": p.get("radius", 1),
+        "center": [x, y, z],
         "model_center": [x, y, 0.0],
-        **_sketch_plane_fields([p.get("center_z", 0)]),
+        **_sketch_plane_fields([z]),
     }
 
 
 def _draw_line(p: dict) -> dict:
-    start = [p.get("start_x", 0), p.get("start_y", 0)]
-    end = [p.get("end_x", 1), p.get("end_y", 1)]
+    start = [p.get("start_x", 0), p.get("start_y", 0), p.get("start_z", 0)]
+    end = [p.get("end_x", 1), p.get("end_y", 1), p.get("end_z", 0)]
     return {
-        "sketch_name": p.get("sketch_name") or "Sketch_mock_xy",
+        "sketch": p.get("sketch_name") or "Sketch_mock_xy",
         "start": start,
         "end": end,
-        "model_start": [*start, 0.0],
-        "model_end": [*end, 0.0],
-        **_sketch_plane_fields([p.get("start_z", 0), p.get("end_z", 0)]),
+        "model_start": [start[0], start[1], 0.0],
+        "model_end": [end[0], end[1], 0.0],
+        **_sketch_plane_fields([start[2], end[2]]),
     }
 
 
@@ -457,9 +469,11 @@ def _target_body_error(p: dict) -> dict | None:
 
 
 def _extrude(p: dict) -> dict:
-    # The direction first, the order the handler raises in: it refuses from the
-    # parameters alone before it looks the sketch up, and a direction read by equality
-    # used to build on the positive side and answer ok:true.
+    # The operation first, then the direction, the order the handler raises in: both
+    # are judged from the parameters alone before the sketch is looked up.
+    operation = p.get("operation", "new_body")
+    if refusal := operation_refusal(operation):
+        return _refusal_error(refusal)
     direction = p.get("direction", "positive")
     if refusal := direction_refusal(direction):
         return _refusal_error(refusal)
@@ -470,15 +484,18 @@ def _extrude(p: dict) -> dict:
         "feature_name": "Extrude1",
         "sketch": p.get("sketch_name") or "Sketch_mock_xy",
         "height": p.get("height", 1),
-        "operation": p.get("operation", "new_body"),
+        "operation": operation,
         "direction": direction,
         "target_body": p.get("target_body"),
     }
 
 
 def _revolve(p: dict) -> dict:
-    # The axis values are judged before the target body, as the handler judges
-    # them: both are parameter-only, and the axis is the earlier check there.
+    # The operation is judged first, then the axis values, as the handler judges them:
+    # all are parameter-only, and the operation is the earlier check there.
+    operation = p.get("operation", "new_body")
+    if refusal := operation_refusal(operation):
+        return _refusal_error(refusal)
     if refusal := revolve_axis_refusal(p):
         return _refusal_error(refusal)
     refused = _target_body_error(p)
@@ -502,7 +519,7 @@ def _revolve(p: dict) -> dict:
         "feature_name": "Revolve1",
         "sketch": p.get("sketch_name") or "Sketch_mock_xy",
         "angle": p.get("angle", 360),
-        "operation": p.get("operation", "new_body"),
+        "operation": operation,
         "target_body": p.get("target_body"),
         # The requested axis in model space. The add-in also snaps it to the
         # profile's sketch plane and adds axis_snapped_to_sketch_plane and note
@@ -686,6 +703,9 @@ def _export_stl(p: dict) -> dict:
 
 
 def _boolean_operation(p: dict) -> dict:
+    operation = p.get("operation", "join")
+    if refusal := boolean_operation_refusal(operation):
+        return _refusal_error(refusal)
     # Both names go straight into ``_body_by_name``, target first as the handler does.
     for field in ("target_body", "tool_body"):
         refused = _body_name_error(p, field)
@@ -693,7 +713,7 @@ def _boolean_operation(p: dict) -> dict:
             return refused
     return {
         "feature_name": "Combine1",
-        "operation": p.get("operation", "join"),
+        "operation": operation,
         "target": p.get("target_body", "Body1"),
         "tool": p.get("tool_body", "Body2"),
         # Echoed raw, like the add-in: coercing here would report ``True`` for a
@@ -703,10 +723,26 @@ def _boolean_operation(p: dict) -> dict:
 
 
 def _delete_all(_p: dict) -> dict:
-    # Mock's scene is one body; sweeping it leaves nothing, which is the one command
-    # whose real effect the synthetic "a body appeared" would invert.
+    # Mock's scene is one body and one sketch; sweeping it leaves nothing, which is
+    # the one command whose real effect the synthetic "a body appeared" would invert.
     return {
-        "deleted": True,
+        "deleted": {
+            "timeline": 0,
+            "joints": 0,
+            "occurrences": 0,
+            "construction": 0,
+            "bodies": 1,
+            "sketches": 1,
+        },
+        "remaining": {
+            "bodies": 0,
+            "sketches": 0,
+            "occurrences": 0,
+            "joints": 0,
+            "construction": 0,
+            "timeline": 0,
+        },
+        "errors": [],
         "deltas": {
             "body_count_before": 1,
             "body_count_after": 0,
@@ -792,6 +828,14 @@ def _get_design_type(_p: dict) -> dict:
 
 def _set_design_type(p: dict) -> dict:
     dt = p.get("design_type", "parametric")
+    if refusal := design_type_refusal(dt):
+        return _refusal_error(refusal)
+    if dt == "parametric":
+        return {
+            "changed": False,
+            "design_type": "parametric",
+            "message": "Already in parametric mode",
+        }
     return {"changed": True, "design_type": dt}
 
 
@@ -799,33 +843,33 @@ def _set_design_type(p: dict) -> dict:
 
 
 def _sweep(p: dict) -> dict:
+    operation = p.get("operation", "new_body")
+    if refusal := operation_refusal(operation):
+        return _refusal_error(refusal)
     refused = _target_body_error(p) or _curve_index_error(p, ("path_curve_index",))
     if refused is not None:
         return refused
     return {
         "feature_name": "Sweep1",
         "sketch": p.get("sketch_name") or "Sketch_mock_xy",
-        "operation": p.get("operation", "new_body"),
+        "operation": operation,
         "target_body": p.get("target_body"),
     }
 
 
 def _loft(p: dict) -> dict:
+    operation = p.get("operation", "new_body")
+    if refusal := operation_refusal(operation):
+        return _refusal_error(refusal)
+    if refusal := loft_profiles_refusal(p):
+        return _refusal_error(refusal)
+    names = p.get("profile_sketch_names")
     refused = _target_body_error(p)
     if refused is not None:
         return refused
-    names = p.get("profile_sketch_names")
-    # The schema requires two, but a raw socket caller is not the schema. A
-    # *missing* list is left alone: real mode rejects that in dispatch before the
-    # handler sees it, so refusing here would invent a failure real mode cannot
-    # produce (and would break the deltas guard for every empty-params mock).
-    if names is not None and len(names) < 2:
-        return _mock_error(
-            f"Invalid input: a loft needs at least two profiles — got {len(names)}"
-        )
     return {
         "feature_name": "Loft1",
-        "operation": p.get("operation", "new_body"),
+        "operation": operation,
         "profile_count": len(names or []),
         "target_body": p.get("target_body"),
     }
@@ -834,7 +878,7 @@ def _loft(p: dict) -> dict:
 def _create_polygon(p: dict) -> dict:
     x, y = p.get("center_x", 0), p.get("center_y", 0)
     return {
-        "sketch_name": p.get("sketch_name") or "Sketch_mock_xy",
+        "sketch": p.get("sketch_name") or "Sketch_mock_xy",
         "sides": p.get("sides", 6),
         "radius": p.get("radius", 1),
         "model_center": [x, y, 0.0],
@@ -856,8 +900,7 @@ def _draw_circles(p: dict) -> dict:
 
 def _draw_arc(p: dict) -> dict:
     return {
-        "sketch_name": p.get("sketch_name") or "Sketch_mock_xy",
-        "center": [p.get("center_x", 0), p.get("center_y", 0)],
+        "sketch": p.get("sketch_name") or "Sketch_mock_xy",
         "sweep_angle": p.get("sweep_angle", 90),
         "model_center": [p.get("center_x", 0), p.get("center_y", 0), 0.0],
         **_sketch_plane_fields([p.get("center_z", 0), p.get("start_z", 0)]),
@@ -908,27 +951,63 @@ def _circular_pattern(p: dict) -> dict:
 
 
 def _create_component(p: dict) -> dict:
-    return {
-        "component_name": p.get("name", "Component1"),
-        "parent": p.get("parent_name", "RootComponent"),
-    }
+    return {"created": True, "name": p.get("name", "Component1")}
+
+
+#: The motion class and direction keys each joint type exposes, matching the
+#: per-motion sets measured in ``handler_assembly`` and pinned by
+#: ``tests/test_addon_joint_frame.py`` and the all-types parity test in
+#: ``tests/test_mock.py``.  Mock has no geometry, so it fabricates the directions
+#: from the requested axis rather than resolving a joint frame.
+_MOCK_JOINT_MOTIONS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "rigid": ("RigidJointMotion", ()),
+    "revolute": ("RevoluteJointMotion", ("rotationAxis",)),
+    "slider": ("SliderJointMotion", ("slideDirection",)),
+    "cylindrical": ("CylindricalJointMotion", ("rotationAxis",)),
+    "pin_slot": ("PinSlotJointMotion", ("rotationAxis", "slideDirection")),
+    "planar": (
+        "PlanarJointMotion",
+        ("normalDirection", "primarySlideDirection", "secondarySlideDirection"),
+    ),
+    "ball": ("BallJointMotion", ("pitchDirection", "yawDirection", "rollDirection")),
+}
+_MOCK_WORLD_AXES = {
+    "x": [1.0, 0.0, 0.0],
+    "y": [0.0, 1.0, 0.0],
+    "z": [0.0, 0.0, 1.0],
+}
 
 
 def _add_joint(p: dict) -> dict:
-    # The order is the handler's: the selector refusal is raised before anything reads
-    # the design, so a call with two faults earns the same sentence on both sides.
+    # The order is the handler's: the selector and axis refusals are raised before
+    # anything reads the design, so a call with two faults earns the same sentence on
+    # both sides.
     refusal = (
         joint_selector_refusal(p)
+        or joint_axes_refusal(p)
         or components_differ_refusal(p)
         or joint_geometry_refusal(p)
     )
     if refusal is not None:
         return _refusal_error(refusal)
+    joint_type = p.get("joint_type", "rigid")
+    motion, direction_keys = _MOCK_JOINT_MOTIONS[joint_type]
+    axis = (
+        _MOCK_WORLD_AXES[p.get("axis", "x").lower()]
+        if direction_keys
+        else [1.0, 0.0, 0.0]
+    )
     return {
-        "component_one": p.get("component_one", "Comp1"),
-        "component_two": p.get("component_two", "Comp2"),
-        "joint_type": p.get("joint_type", "rigid"),
+        "created": True,
         "joint_name": "Joint_mock",
+        "joint_type": joint_type,
+        "motion": motion,
+        "snapped": False,
+        "moved_components": {},
+        "joint_origin": [0.0, 0.0, 0.0],
+        "primary_axis": [0.0, 0.0, 1.0],
+        "axis_world": None if joint_type == "rigid" else list(axis),
+        "directions": {key: list(axis) for key in direction_keys},
     }
 
 
@@ -1002,7 +1081,7 @@ def _export_step(p: dict) -> dict:
 
 def _export_f3d(p: dict) -> dict:
     path = p.get("file_path", "~/Desktop/MockDesign.f3d")
-    return {"file_path": path}
+    return {"exported": True, "file_path": path}
 
 
 def _export_view_sheet(p: dict) -> dict:
@@ -1114,12 +1193,23 @@ def _create_box_parametric(p: dict) -> dict:
 
 
 def _get_parameters(_p: dict) -> dict:
-    return {
-        "parameters": [
-            {"name": "width", "value": 10.0, "unit": "mm", "comment": ""},
-            {"name": "height", "value": 5.0, "unit": "mm", "comment": ""},
-        ],
-    }
+    parameters = [
+        {
+            "name": "width",
+            "value": 1.0,
+            "expression": "10.0 mm",
+            "unit": "mm",
+            "comment": "",
+        },
+        {
+            "name": "height",
+            "value": 0.5,
+            "expression": "5.0 mm",
+            "unit": "mm",
+            "comment": "",
+        },
+    ]
+    return {"parameters": parameters, "count": len(parameters)}
 
 
 def _create_parameter(p: dict) -> dict:
@@ -1139,7 +1229,6 @@ def _create_parameter(p: dict) -> dict:
         "value": value,
         "unit": unit,
         "expression": f"{value} {unit}" if unit else f"{value}",
-        "comment": p.get("comment", ""),
     }
 
 
@@ -1207,10 +1296,8 @@ def _add_constraint(p: dict) -> dict:
     if refused is not None:
         return refused
     return {
+        "sketch": p.get("sketch_name") or "Sketch1",
         "constraint_type": p.get("constraint_type", "coincident"),
-        "entity_one": p.get("entity_one", 0),
-        "entity_two": p.get("entity_two", 1),
-        "sketch_name": p.get("sketch_name", "Sketch1"),
     }
 
 
@@ -1307,10 +1394,9 @@ def _add_dimension(p: dict) -> dict:
     if refusal is not None:
         return refusal
     return {
+        "sketch": p.get("sketch_name") or "Sketch1",
         "dimension_type": p.get("dimension_type", "distance"),
         "value": p.get("value", 1.0),
-        "entity_one": p.get("entity_one", 0),
-        "sketch_name": p.get("sketch_name", "Sketch1"),
     }
 
 
@@ -1415,9 +1501,8 @@ def _create_construction_axis(p: dict) -> dict:
 def _draw_spline(p: dict) -> dict:
     points = p.get("points", [])
     return {
-        "sketch_name": p.get("sketch_name") or "Sketch_mock_xy",
+        "sketch": p.get("sketch_name") or "Sketch_mock_xy",
         "spline_type": p.get("spline_type", "fit_points"),
-        "point_count": len(points),
         "points_count": len(points),
         "model_points": [[pt[0], pt[1], 0.0] for pt in points],
         **_sketch_plane_fields([pt[2] for pt in points if len(pt) > 2 and pt[2]]),
@@ -1432,9 +1517,8 @@ def _offset_curve(p: dict) -> dict:
     if refused is not None:
         return refused
     return {
-        "sketch_name": p.get("sketch_name", "Sketch1"),
+        "sketch": p.get("sketch_name") or "Sketch1",
         "offset_distance": p.get("offset_distance", 0.5),
-        "new_curve_count": 4,
     }
 
 
@@ -1442,22 +1526,14 @@ def _trim_curve(p: dict) -> dict:
     refused = _curve_index_error(p, ("curve_index",))
     if refused is not None:
         return refused
-    return {
-        "sketch_name": p.get("sketch_name", "Sketch1"),
-        "curve_index": p.get("curve_index", 0),
-        "trimmed": True,
-    }
+    return {"sketch": p.get("sketch_name") or "Sketch1", "trimmed": True}
 
 
 def _extend_curve(p: dict) -> dict:
     refused = _curve_index_error(p, ("curve_index",))
     if refused is not None:
         return refused
-    return {
-        "sketch_name": p.get("sketch_name", "Sketch1"),
-        "curve_index": p.get("curve_index", 0),
-        "extended": True,
-    }
+    return {"sketch": p.get("sketch_name") or "Sketch1", "extended": True}
 
 
 # ── advanced features ─────────────────────────────────────────────────
@@ -1663,16 +1739,20 @@ def _create_as_built_joint(p: dict) -> dict:
     # Order matches the handler's, as above.
     refusal = (
         joint_selector_refusal(p)
+        or joint_axes_refusal(p)
         or components_differ_refusal(p)
         or as_built_geometry_refusal(p)
     )
     if refusal is not None:
         return _refusal_error(refusal)
+    joint_type = p.get("joint_type", "rigid")
+    motion = _MOCK_JOINT_MOTIONS[joint_type][0]
     return {
-        "component_one": p.get("component_one", "Comp1"),
-        "component_two": p.get("component_two", "Comp2"),
-        "joint_type": p.get("joint_type", "rigid"),
+        "created": True,
         "joint_name": "AsBuiltJoint_mock",
+        "joint_type": joint_type,
+        "motion": motion,
+        "kept_current_positions": True,
     }
 
 
@@ -1680,31 +1760,23 @@ def _create_rigid_group(p: dict) -> dict:
     refusal = rigid_group_size_refusal(p)
     if refusal is not None:
         return _refusal_error(refusal)
-    return {
-        "component_names": p.get("component_names", []),
-        "rigid_group_name": "RigidGroup_mock",
-    }
+    names = p.get("component_names") or []
+    return {"created": True, "component_count": len(names)}
 
 
 # ── inspection / analysis ────────────────────────────────────────────
 
 
-def _measure_distance(p: dict) -> dict:
+def _measure_distance(_p: dict) -> dict:
     return {
-        "entity_one": p.get("entity_one", "Body1"),
-        "entity_two": p.get("entity_two", "Body2"),
         "distance": 2.54,
         "point_one": [0, 0, 0],
         "point_two": [2.54, 0, 0],
     }
 
 
-def _measure_angle(p: dict) -> dict:
-    return {
-        "entity_one": p.get("entity_one", "Face1"),
-        "entity_two": p.get("entity_two", "Face2"),
-        "angle_degrees": 90.0,
-    }
+def _measure_angle(_p: dict) -> dict:
+    return {"angle_degrees": 90.0}
 
 
 def _get_physical_properties(p: dict) -> dict:
@@ -1728,18 +1800,15 @@ def _get_physical_properties(p: dict) -> dict:
 
 def _create_section_analysis(p: dict) -> dict:
     return {
+        "created": True,
+        "analysis_name": "SectionAnalysis_mock",
         "plane": p.get("plane", "yz"),
         "offset": p.get("offset", 0),
-        "analysis_name": "SectionAnalysis_mock",
     }
 
 
-def _check_interference(p: dict) -> dict:
-    return {
-        "component_names": p.get("component_names", []),
-        "interference_count": 0,
-        "interferences": [],
-    }
+def _check_interference(_p: dict) -> dict:
+    return {"interferences": [], "count": 0}
 
 
 def _compare_meshes(p: dict) -> dict:
@@ -1793,9 +1862,9 @@ def _set_appearance(p: dict) -> dict:
     if body_target and (refused := _body_name_error(p, "target_name")):
         return refused
     return {
-        "target_name": p.get("target_name", "Body1"),
-        "appearance_name": p.get("appearance_name", "Steel - Satin"),
         "applied": True,
+        "target": p.get("target_name", "Body1"),
+        "appearance": p.get("appearance_name", "Steel - Satin"),
     }
 
 

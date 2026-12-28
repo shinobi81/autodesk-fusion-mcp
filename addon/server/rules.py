@@ -58,6 +58,25 @@ STEP_EXTENSIONS = (".step", ".stp")
 #: them; ``tests/test_schema_gate.py`` pins the enum to this tuple.
 COMPONENT_ROTATION_AXES = ("x", "y", "z")
 
+#: The feature operations ``extrude``, ``revolve``, ``sweep`` and ``loft`` accept, in
+#: the order ``tools.py`` advertises them.  ``tests/test_schema_gate.py`` pins the
+#: shared ``_OPERATION`` enum to this tuple, and ``operation_refusal`` tests membership
+#: against it - one set, not two - because the enum is a JSON literal that cannot
+#: import this.
+OPERATION_NAMES = ("new_body", "join", "cut", "intersect")
+
+#: The operations ``boolean_operation`` accepts, in the order ``tools.py`` advertises.
+BOOLEAN_OPERATIONS = ("join", "cut", "intersect")
+
+#: The world axes both joint tools accept for ``axis`` and ``second_axis``.
+JOINT_AXES = ("x", "y", "z")
+
+#: The joint motions whose setter takes a second direction argument.
+JOINT_SECOND_AXIS_TYPES = ("pin_slot", "ball")
+
+#: The design types ``set_design_type`` accepts.
+DESIGN_TYPES = ("parametric", "direct")
+
 #: The directions ``extrude`` and ``thicken_surface`` accept, in the order ``tools.py``
 #: advertises them.  ``test_schema_gate`` pins **both** schema enums to this one tuple
 #: and ``direction_refusal`` tests membership against it, so the gate and the refusal
@@ -289,12 +308,6 @@ MOCK_DIVERGENCES: dict[str, str] = {
         "through rules.py, the file itself is only read in real mode (import_mesh's "
         "mock has behaved the same since #164)"
     ),
-    "operation_not_judged": (
-        "mock answers ok for an `operation` outside the four that extrude, revolve, "
-        "sweep and loft accept - the add-in's refusal there is a bare RuntimeError "
-        "from _operation_type, not a rules.py sentence, so mock has nothing shared to "
-        "answer with (#231)"
-    ),
     "execute_code_runs_nothing": (
         "mock never runs the script, so a script that would raise answers executed: "
         "true where the add-in answers SCRIPT_ERROR - it refuses the one class it can "
@@ -309,6 +322,18 @@ MOCK_DIVERGENCES: dict[str, str] = {
         "mock has no document to save, so it answers the untitled refusal for a call "
         "without a name and a fabricated folder for one with - real mode knows whether "
         "the document was already saved"
+    ),
+    "scene_info_summary": (
+        "mock answers a summary of its one-body scene rather than get_scene_info's "
+        "real rows: bodies and sketches are lists of names, features and components "
+        "are mock-only lists, and design_type, sketches_count, features_count, "
+        "timeline_count and camera are absent"
+    ),
+    "timeline_mock_note": (
+        "get_timeline, set_timeline_position and delete_feature answer a mock-only "
+        "note key because mock keeps no marker state, and delete_feature's cascade "
+        "branch omits the marker fields it does not simulate and answers note where "
+        "the add-in answers warning"
     ),
     "mock_object_info_shape": (
         "mock answers counts as faces/edges/vertices where the add-in answers "
@@ -328,7 +353,8 @@ MOCK_DIVERGENCES: dict[str, str] = {
         "bare name several components share answers ok where the add-in refuses it "
         "as BODY_AMBIGUOUS (that takes the live bodies to see); an index range or "
         "body_index (edge, face or body) needs the live body too, so mock answers "
-        "ok for a stale index"
+        "ok for a stale index; mock also has no design-type state, so a direct "
+        "set_design_type does not change what get_design_type answers"
     ),
     "revolve_axis_snap": (
         "mock echoes the requested axis; the add-in snaps it to the profile's "
@@ -788,6 +814,96 @@ def face_selector_refusal(params: Mapping[str, Any]) -> _hints.Refusal | None:
                 "numbers from list_faces",
             )
     return None
+
+
+def operation_refusal(name: Any) -> _hints.Refusal | None:
+    """The refusal an unknown feature ``operation`` earns, or None for the four.
+
+    ``extrude``, ``revolve``, ``sweep`` and ``loft`` all judge ``operation`` before
+    touching the design, and mock mode has nothing to judge it against, so one rule
+    carries the sentence both sides answer.  Membership against a tuple compares and
+    does not hash, so a non-string from a socket caller reaches this refusal instead
+    of raising ``TypeError``.
+    """
+    if name in OPERATION_NAMES:
+        return None
+    return _hints.Refusal(
+        "INVALID_INPUT",
+        f"Unknown operation '{name}' — use new_body/join/cut/intersect",
+        hints=_hints.OPERATION_HINTS,
+    )
+
+
+def boolean_operation_refusal(name: Any) -> _hints.Refusal | None:
+    """The refusal an unknown ``boolean_operation`` earns, or None for the three."""
+    if name in BOOLEAN_OPERATIONS:
+        return None
+    return _hints.Refusal(
+        "INVALID_INPUT",
+        f"Unknown boolean op '{name}' — use join/cut/intersect",
+        hints=_hints.OPERATION_HINTS,
+    )
+
+
+def joint_axis_refusal(axis: Any) -> _hints.Refusal | None:
+    """The refusal an unknown joint ``axis``/``second_axis`` earns, or None.
+
+    The handler lowercases a string axis, so ``X`` is accepted; a non-string from a
+    socket caller is refused rather than raising ``AttributeError``/``TypeError``.
+    """
+    key = axis.lower() if isinstance(axis, str) else axis
+    if key in JOINT_AXES:
+        return None
+    return _hints.Refusal(
+        "INVALID_INPUT",
+        f"Unknown axis: {axis}. Use one of {sorted(JOINT_AXES)}",
+        hints=("Pass x, y or z; the axis is resolved against the joint's own axes.",),
+    )
+
+
+def joint_axes_refusal(params: Mapping[str, Any]) -> _hints.Refusal | None:
+    """The axis refusals a joint call earns, judged from its parameters alone.
+
+    Only a motion that takes a direction reads ``axis`` (rigid reads neither), and
+    only ``pin_slot`` and ``ball`` read ``second_axis``; the handler uses
+    ``second_axis or self._perpendicular(axis)``, so a falsy second axis is absent.
+    """
+    joint_type = params.get("joint_type", "rigid")
+    if joint_type == "rigid":
+        return None
+    if refusal := joint_axis_refusal(params.get("axis", "x")):
+        return refusal
+    if joint_type in JOINT_SECOND_AXIS_TYPES:
+        second = params.get("second_axis")
+        if second:
+            return joint_axis_refusal(second)
+    return None
+
+
+def loft_profiles_refusal(params: Mapping[str, Any]) -> _hints.Refusal | None:
+    """The refusal a loft with fewer than two profile sketches earns, or None.
+
+    A missing list is left to the dispatch bind guard: real mode rejects it before
+    the handler sees it, and refusing here would invent a failure it cannot produce.
+    """
+    names = params.get("profile_sketch_names")
+    if names is None or len(names) >= 2:
+        return None
+    return _hints.Refusal(
+        "INVALID_INPUT",
+        f"Invalid input: a loft needs at least two profiles — got {len(names)}",
+    )
+
+
+def design_type_refusal(design_type: Any) -> _hints.Refusal | None:
+    """The refusal a ``design_type`` outside the two earns, or None."""
+    if design_type in DESIGN_TYPES:
+        return None
+    return _hints.Refusal(
+        "INVALID_INPUT",
+        f"Invalid design_type '{design_type}'. Use 'parametric' or 'direct'.",
+        hints=("Pass design_type='parametric' or 'direct'.",),
+    )
 
 
 def target_body_refusal(

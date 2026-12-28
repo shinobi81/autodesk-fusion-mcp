@@ -465,6 +465,14 @@ class AssemblyCommands(_Contract):
             {"joint_type": joint_type, "quadrant": quadrant, "key_point": key_point}
         ):
             raise selector_refusal
+        if axis_refusal := _rules.joint_axes_refusal(
+            {
+                "joint_type": joint_type,
+                "axis": axis,
+                "second_axis": second_axis,
+            }
+        ):
+            raise axis_refusal
 
         root = self._root()
         joints = root.joints
@@ -597,8 +605,8 @@ class AssemblyCommands(_Contract):
           (`Invalid parameter pitchDirection`), so the perpendicular axis is
           passed first regardless of which one the caller named as `axis`.
         """
-        # `frame` is the joint's own axes in world terms; without it the caller's
-        # axis is passed through literally (see _joint_direction).
+        # `frame` is the joint's own axes in world terms; a motion that takes a
+        # direction requires it, and the None branch below is an internal-error guard.
         setter_name, direction_count = self._JOINT_MOTION_SETTERS[joint_type]
         setter = getattr(inp, setter_name)
 
@@ -673,26 +681,16 @@ class AssemblyCommands(_Contract):
     def _joint_direction(self, axis: str, frame=None, avoid=None):
         """The ``JointDirections`` member whose joint axis best matches *axis*.
 
-        Returns ``(member, world_vector)``. Without a *frame* the caller's axis is
-        passed through literally, which is only correct when the joint's frame
-        happens to equal the model's.
+        Returns ``(member, world_vector)``. A *frame* is mandatory for any motion
+        that takes a direction; the None branch below is an internal-error guard
+        (only ``rigid`` returns before reaching it).
 
         No member can point along a world axis the frame does not contain, so the
         closest one is chosen and the sign it actually gives is reported: on the
         measured cylinder geometry world +X is only reachable as joint Z, which
         slides along -X.
         """
-        key = (axis or "").lower()
-        attr = self._JOINT_AXES.get(key)
-        if attr is None:
-            raise _hints.Refusal(
-                "INVALID_INPUT",
-                f"Unknown axis: {axis}. Use one of {sorted(self._JOINT_AXES)}",
-                hints=(
-                    "Pass x, y or z; the axis is resolved against the joint's own "
-                    "axes.",
-                ),
-            )
+        key = axis.lower()
         if frame is None:
             # Only reachable for a joint whose motion takes no direction at all
             # (rigid), which returns before this is called; a frame is mandatory
@@ -753,6 +751,14 @@ class AssemblyCommands(_Contract):
             {"joint_type": joint_type, "quadrant": quadrant, "key_point": key_point}
         ):
             raise selector_refusal
+        if axis_refusal := _rules.joint_axes_refusal(
+            {
+                "joint_type": joint_type,
+                "axis": axis,
+                "second_axis": second_axis,
+            }
+        ):
+            raise axis_refusal
 
         root = self._root()
 
