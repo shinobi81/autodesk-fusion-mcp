@@ -37,9 +37,8 @@ logging.basicConfig(
 log = logging.getLogger("autodesk_fusion_mcp.server")
 
 
-# The gate and its message live in the add-in's stdlib-only canonical module; these
-# names stay at module scope so existing callers and tests patch them here.
-_gate_message = _schema_gate.gate_message
+# The gate lives in the add-in's stdlib-only canonical module; the name stays at
+# module scope so existing callers and tests patch it here.
 _schema_refusal = _schema_gate.schema_refusal
 
 

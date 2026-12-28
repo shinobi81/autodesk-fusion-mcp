@@ -21,7 +21,15 @@ import jsonschema.validators
 import mcp.types as types
 import pytest
 
-from autodesk_fusion_mcp import _canonical, hints, mock, reporting, server, tools
+from autodesk_fusion_mcp import (
+    _canonical,
+    _schema_gate,
+    hints,
+    mock,
+    reporting,
+    server,
+    tools,
+)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = REPO_ROOT / "addon" / "AutodeskFusionMCP.manifest"
@@ -64,7 +72,7 @@ def _minimal_args(tool: dict) -> dict:
 def _legacy_refusal(command_type: str, params: dict) -> dict | None:
     """The pre-#301 ``jsonschema`` gate, kept here as the parity oracle.
 
-    It calls the same ``server._gate_message`` the new gate uses so the comparison
+    It calls the same ``_schema_gate.gate_message`` the new gate uses so the comparison
     isolates the validator itself: keyword detection, nesting and error ordering.
     """
     spec = tools.get_tool_by_name(command_type)
@@ -78,7 +86,7 @@ def _legacy_refusal(command_type: str, params: dict) -> dict | None:
         return {
             "ok": False,
             "error_kind": "INVALID_INPUT",
-            "error_message": server._gate_message(err),
+            "error_message": _schema_gate.gate_message(err),
             "hints": list(hints._KIND_HINTS["INVALID_INPUT"]),
             "traceback": "",
         }
@@ -231,7 +239,9 @@ class TestSchemaGateParity:
             instance="q",
             path=["axis"],
         )
-        assert server._gate_message(err) == "Unknown axis: 'q'. Expected one of: x, y"
+        assert (
+            _schema_gate.gate_message(err) == "Unknown axis: 'q'. Expected one of: x, y"
+        )
 
     def test_a_valid_call_passes_and_unknown_command_passes(self):
         assert (
