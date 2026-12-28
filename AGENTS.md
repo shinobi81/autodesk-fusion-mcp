@@ -118,7 +118,7 @@ documented exception: a tool with its own client-side bound (`health`) needs a m
   `{"type": "auth", "token": ...}` and every HTTP request must carry
   `Authorization: Bearer <token>` (compared with `hmac.compare_digest`), with anything
   else refused by an `UNAUTHORIZED` envelope/typed 401 before dispatch. The filename,
-  the two variables, the comparison and both refusals live once, in
+  the two variables, the comparison and the refusal factories live once, in
   `addon/server/token.py`, which `src/autodesk_fusion_mcp/_token.py` imports by path.
 - Errors are data (`ok: false`, `error_kind`, `hints`), never raised across the wire. A
   new failure mode gets a rule in `addon/server/hints.py` — the canonical table, which

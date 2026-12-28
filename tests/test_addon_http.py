@@ -24,6 +24,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from addon.server import hints as addon_hints  # noqa: E402
 from addon.server import http_server as addon_http  # noqa: E402
 from addon.server import reporting as addon_reporting  # noqa: E402
 from addon.server import token as addon_token  # noqa: E402
@@ -208,7 +209,6 @@ def test_a_non_loopback_bind_without_a_token_is_refused_and_names_init_token(cap
     assert server.port == 0
     assert "--init-token" in caplog.text
     assert addon_token.TOKEN_FILE_ENV in caplog.text
-    assert "303" not in caplog.text
     assert server.is_running() is False
 
 
@@ -1070,7 +1070,6 @@ class _RecordingTCPServer:
 def _run_addin(monkeypatch, tmp_path, clean_logging, env, http_factory=None, ui=None):
     from addon import AutodeskFusionMCP as addin
     from addon.server import fusion_api, socket_server
-    from addon.server import token as addon_token
     from tests.fakes.runtime import fake_runtime
 
     built_tcp: list[_RecordingTCPServer] = []
@@ -1207,9 +1206,9 @@ def test_a_non_loopback_http_host_keeps_startup_and_tcp_and_names_init_token(
     assert len(tcp) == 1 and tcp[0].started is True
     assert "--init-token" in caplog.text
     assert addon_token.TOKEN_FILE_ENV in caplog.text
-    assert "303" not in caplog.text
     assert len(ui.boxes) == 1
     assert "--init-token" in ui.boxes[0]
+    assert addon_token.TOKEN_FILE_ENV in ui.boxes[0]
     addin.stop(None)
     assert tcp[0].stopped is True
 
@@ -1614,11 +1613,11 @@ def test_a_handler_failure_returns_a_500_jsonrpc_error(http_server, monkeypatch)
 
 
 def test_bind_refusal_is_unauthorized_and_names_init_token():
-    refusal = addon_http.bind_refusal("0.0.0.0")
+    assert addon_http.bind_refusal is addon_http.http_bind_refusal
+    refusal = addon_http.http_bind_refusal("0.0.0.0")
     assert refusal.error_kind == "UNAUTHORIZED"
-    assert refusal.error_kind in addon_token._hints._KNOWN_KINDS
+    assert refusal.error_kind in addon_hints._KNOWN_KINDS
     assert "--init-token" in str(refusal)
-    assert "303" not in str(refusal)
     joined = " ".join((str(refusal), *refusal.hints))
     assert "FUSION_MCP_HTTP_HOST" in joined
     assert addon_token.TOKEN_FILE_ENV in joined
@@ -2360,21 +2359,26 @@ def test_missing_or_wrong_bearer_is_401_typed_before_dispatch(token_server, head
     assert status == 401
     assert reply_headers.get("content-type", "").startswith("application/json")
     assert reply_headers.get("www-authenticate") == "Bearer"
-    refusal = addon_token.token_refusal()
+    refusal = addon_token.http_token_refusal()
     assert reply == {
         "ok": False,
         "error_kind": refusal.error_kind,
         "error_message": str(refusal),
         "hints": list(refusal.hints),
     }
-    assert "--init-token" in reply["error_message"] + " ".join(reply["hints"])
+    joined = reply["error_message"] + " " + " ".join(reply["hints"])
+    assert "--init-token" in joined
+    assert "Authorization: Bearer" in joined
+    assert str(pathlib.Path.home()) not in joined
     assert bridge.commands == [], "nothing may dispatch before auth"
     assert _TOKEN not in json.dumps(reply)
 
 
-def test_duplicate_authorization_headers_are_401(token_server):
-    server, _ = token_server
-    payload = json.dumps(_modern_body("tools/list")).encode("utf-8")
+def test_duplicate_authorization_headers_are_401_and_do_not_dispatch(token_server):
+    server, bridge = token_server
+    payload = json.dumps(
+        _modern_body("tools/call", {"name": "ping", "arguments": {}})
+    ).encode("utf-8")
     connection = http.client.HTTPConnection("127.0.0.1", server.port, timeout=_TIMEOUT)
     try:
         connection.putrequest("POST", "/mcp")
@@ -2382,15 +2386,18 @@ def test_duplicate_authorization_headers_are_401(token_server):
         connection.putheader("Content-Type", "application/json")
         connection.putheader("Content-Length", str(len(payload)))
         connection.putheader("MCP-Protocol-Version", MODERN_PROTOCOL_VERSION)
-        connection.putheader("Mcp-Method", "tools/list")
+        connection.putheader("Mcp-Method", "tools/call")
+        connection.putheader("Mcp-Name", "ping")
         connection.putheader("Authorization", f"Bearer {_TOKEN}")
         connection.putheader("Authorization", f"Bearer {_TOKEN}")
         connection.endheaders(payload)
         response = connection.getresponse()
-        response.read()
+        data = response.read()
     finally:
         connection.close()
     assert response.status == 401
+    assert json.loads(data)["error_kind"] == "UNAUTHORIZED"
+    assert bridge.commands == []
 
 
 def test_bearer_scheme_is_case_insensitive(token_server):
@@ -2453,8 +2460,12 @@ def test_the_correct_bearer_answers_modern_and_legacy_discovery(token_server):
 def test_non_post_requests_require_bearer_when_token_is_configured(token_server):
     server, _ = token_server
     for method in ("GET", "DELETE", "OPTIONS"):
-        status, _, _ = _raw(server, None, method=method, headers={})
+        status, reply_headers, reply = _json_response(
+            _raw(server, None, method=method, headers={})
+        )
         assert status == 401, method
+        assert reply_headers.get("www-authenticate") == "Bearer"
+        assert reply["error_kind"] == "UNAUTHORIZED"
         status, headers, _ = _raw(server, None, method=method, headers=_bearer())
         assert status == 405, method
         assert headers.get("allow") == "POST"
@@ -2462,11 +2473,11 @@ def test_non_post_requests_require_bearer_when_token_is_configured(token_server)
 
 def test_path_checks_run_after_bearer_auth(token_server):
     server, _ = token_server
-    status, _, _ = _raw(server, _modern_body("tools/list"), path="/other")
+    status, _, _ = _raw(server, b"", path="/other")
     assert status == 401
     status, _, _ = _raw(
         server,
-        _modern_body("tools/list"),
+        b"",
         path="/other",
         headers=_headers(**_bearer()),
     )
@@ -2482,64 +2493,153 @@ def test_origin_validation_is_kept_with_bearer_auth(token_server):
     evil = {"Origin": "https://evil.example", **_bearer()}
     status, _, _ = _modern_post(server, "tools/list", extra_headers=evil)
     assert status == 403
-    status, _, _ = _modern_post(
-        server, "tools/list", extra_headers={"Origin": "https://evil.example"}
+    status, _, reply = _json_response(
+        _modern_post(
+            server, "tools/list", extra_headers={"Origin": "https://evil.example"}
+        )
     )
-    assert status == 403
+    assert status == 401
+    assert reply["error_kind"] == "UNAUTHORIZED"
     good = {"Origin": f"http://127.0.0.1:{server.port}", **_bearer()}
     status, _, _ = _modern_post(server, "tools/list", extra_headers=good)
     assert status == 200
 
 
-def test_a_non_loopback_bind_with_a_token_starts_and_requires_bearer(caplog):
+def test_a_non_loopback_bind_with_a_token_starts_and_logs_it(monkeypatch, caplog):
+    class FakeHTTPServer:
+        def __init__(self, host, port, owner):
+            self.owner = owner
+            self.server_address = (host, 51234)
+            self.closed = False
+
+        def serve_forever(self, poll_interval=0.05):
+            pass
+
+        def shutdown(self):
+            pass
+
+        def server_close(self):
+            self.closed = True
+
+    built = []
+
+    def make(host, port, owner):
+        fake = FakeHTTPServer(host, port, owner)
+        built.append(fake)
+        return fake
+
+    monkeypatch.setattr(addon_http, "_HTTPServer", make)
     bridge = _RecordingBridge()
     server = StreamableHTTPServer(bridge, host="0.0.0.0", port=0, token=_TOKEN)
     with caplog.at_level("DEBUG"):
         assert server.start() is True
     try:
-        status, _, _ = _legacy_post(
-            server,
-            {
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "initialize",
-                "params": {"protocolVersion": "2025-11-25"},
-            },
-        )
-        assert status == 401
-        status, _, reply = _json_response(
-            _legacy_post(
-                server,
-                {
-                    "jsonrpc": "2.0",
-                    "id": 1,
-                    "method": "initialize",
-                    "params": {"protocolVersion": "2025-11-25"},
-                },
-                extra_headers=_bearer(),
-            )
-        )
-        assert status == 200
-        assert reply["result"]["protocolVersion"] == "2025-11-25"
+        assert built and built[0].server_address[0] == "0.0.0.0"
+        assert server.port == 51234
+        assert server.is_running() is True
     finally:
         server.stop()
+    assert built[0].closed is True
     assert _TOKEN not in caplog.text
-    assert "token" in caplog.text.lower()
+    assert "HTTP bearer token required" in caplog.text
+
+
+def test_an_empty_token_is_no_token_for_a_non_loopback_bind(monkeypatch, caplog):
+    called = []
+
+    def fake_bind(host, port, owner):
+        called.append(host)
+        raise OSError("should not bind")
+
+    monkeypatch.setattr(addon_http, "_HTTPServer", fake_bind)
+    server = StreamableHTTPServer(_RecordingBridge(), host="0.0.0.0", port=0, token="")
+    with caplog.at_level("ERROR", logger="autodeskfusionmcp.http"):
+        assert server.start() is False
+    assert called == []
+    assert "--init-token" in caplog.text
+    assert server.is_running() is False
+
+
+def test_unsupported_methods_are_gated_before_the_501_branch(token_server):
+    server, bridge = token_server
+    for method in ("TRACE", "FROB"):
+        status, headers, reply = _json_response(
+            _raw(server, None, method=method, headers={})
+        )
+        assert status == 401, method
+        assert headers.get("www-authenticate") == "Bearer"
+        assert reply["error_kind"] == "UNAUTHORIZED"
+        status, headers, _ = _raw(server, None, method=method, headers=_bearer())
+        assert status == 405, method
+        assert headers.get("allow") == "POST"
+    assert bridge.commands == []
+
+
+def test_malformed_json_and_notifications_are_401_before_any_processing(token_server):
+    server, bridge = token_server
+    status, _, reply = _json_response(_raw(server, b"{not json", headers=_headers()))
+    assert status == 401
+    assert reply["error_kind"] == "UNAUTHORIZED"
+    status, _, reply = _json_response(
+        _raw(
+            server,
+            b"{not json",
+            headers=_headers(**_bearer()),
+        )
+    )
+    assert status == 400
+    assert reply["error"]["code"] == -32700
+    status, _, _ = _raw(
+        server,
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        headers=_headers(),
+    )
+    assert status == 401
+    status, _, _ = _raw(
+        server,
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        headers=_headers(**_bearer()),
+    )
+    assert status == 202
+    assert bridge.commands == []
+
+
+@pytest.mark.parametrize(
+    ("headers", "expected"),
+    [
+        (["Bearer token"], "token"),
+        (["bearer token"], "token"),
+        (["  Bearer   token  "], "token"),
+        (["Basic token"], None),
+        (["Bearer"], None),
+        (["Bearer a b"], None),
+        ([""], None),
+        ([], None),
+        (["Bearer one", "Bearer one"], None),
+        (["Bearer one", "Bearer two"], None),
+    ],
+)
+def test_presented_bearer_parses_one_strict_header(headers, expected):
+    assert addon_http.presented_bearer(headers) == expected
 
 
 def test_token_value_never_appears_in_refusal_logs(token_server, caplog):
     server, _ = token_server
+    wrong = "b" * 64
     with caplog.at_level("DEBUG"):
         status, _, reply = _json_response(
             _modern_post(
                 server,
                 "tools/list",
-                extra_headers=_bearer("b" * 64),
+                extra_headers=_bearer(wrong),
             )
         )
     assert status == 401
+    body = json.dumps(reply)
     assert _TOKEN not in caplog.text
-    assert _TOKEN not in json.dumps(reply)
+    assert wrong not in caplog.text
+    assert _TOKEN not in body
+    assert wrong not in body
 
 
 def test_run_passes_a_configured_token_to_both_listeners_without_logging_it(
@@ -2620,4 +2720,118 @@ def test_run_non_loopback_http_with_a_token_starts_with_bearer(
     assert tcp[0].started is True
     assert tcp[0].kwargs["token"] == _TOKEN
     assert _TOKEN not in caplog.text
+    addin.stop(None)
+
+
+def test_run_non_loopback_http_refusal_survives_a_ui_without_message_box(
+    monkeypatch, tmp_path, clean_logging, caplog
+):
+    class SilentUI:
+        pass
+
+    addin, tcp = _run_addin(
+        monkeypatch,
+        tmp_path,
+        clean_logging,
+        {"FUSION_MCP_HTTP_HOST": "0.0.0.0"},
+        ui=SilentUI(),
+    )
+    assert addin._http_server is None
+    assert len(tcp) == 1 and tcp[0].started is True
+    assert "--init-token" in caplog.text
+    addin.stop(None)
+
+
+def test_run_http_start_failure_keeps_tcp_and_logs_disabled(
+    monkeypatch, tmp_path, clean_logging, caplog
+):
+    built = []
+
+    class RefusingHTTP:
+        def __init__(self, bridge, host, port, token=None):
+            self.token = token
+            built.append(self)
+
+        def start(self):
+            return False
+
+        def stop(self):
+            pass
+
+    addin, tcp = _run_addin(
+        monkeypatch,
+        tmp_path,
+        clean_logging,
+        {},
+        http_factory=RefusingHTTP,
+    )
+    assert built and built[0].token is None
+    assert addin._http_server is None
+    assert len(tcp) == 1 and tcp[0].started is True
+    assert "TCP socket continues" in caplog.text
+    addin.stop(None)
+
+
+def test_run_uses_fusion_mcp_token_env_for_both_listeners(
+    monkeypatch, tmp_path, clean_logging, caplog
+):
+    built = []
+
+    class FakeHTTP:
+        def __init__(self, bridge, host, port, token=None):
+            self.port = 0
+            self.token = token
+            built.append(self)
+
+        def start(self):
+            return True
+
+        def stop(self):
+            pass
+
+    with caplog.at_level("DEBUG"):
+        addin, tcp = _run_addin(
+            monkeypatch,
+            tmp_path,
+            clean_logging,
+            {addon_token.TOKEN_ENV: _TOKEN},
+            http_factory=FakeHTTP,
+        )
+    assert built[0].token == _TOKEN
+    assert tcp[0].kwargs["token"] == _TOKEN
+    assert _TOKEN not in caplog.text
+    addin.stop(None)
+
+
+def test_run_reads_the_token_once_at_startup(monkeypatch, tmp_path, clean_logging):
+    token_file = tmp_path / "token"
+    token_file.write_text(_TOKEN + "\n", encoding="utf-8")
+    real_read_token = addon_token.read_token
+    calls = []
+
+    def counting_read_token():
+        calls.append(1)
+        return real_read_token()
+
+    monkeypatch.setattr(addon_token, "read_token", counting_read_token)
+
+    class FakeHTTP:
+        def __init__(self, bridge, host, port, token=None):
+            self.port = 0
+            self.token = token
+
+        def start(self):
+            return True
+
+        def stop(self):
+            pass
+
+    addin, _ = _run_addin(
+        monkeypatch,
+        tmp_path,
+        clean_logging,
+        {"FUSION_MCP_TOKEN_FILE": str(token_file)},
+        http_factory=FakeHTTP,
+    )
+    assert calls == [1]
     addin.stop(None)

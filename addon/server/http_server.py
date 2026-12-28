@@ -15,9 +15,10 @@ The endpoint serves both protocol eras on one path (``/mcp``):
   with no ``Mcp-Session-Id``, ``notifications/initialized`` -> 202, classic shapes.
 
 Authentication reuses the one token in ``token.py`` (#303).  When a token is
-configured (``FUSION_MCP_TOKEN`` or the token file), every HTTP request must present
-it as ``Authorization: Bearer <token>``; anything else gets a typed ``401`` refusal
-before dispatch, on loopback too, matching the TCP socket.  Loopback with no token is
+configured (``FUSION_MCP_TOKEN``, or the token file whose path is
+``FUSION_MCP_TOKEN_FILE``), every HTTP request must present it as
+``Authorization: Bearer <token>``; anything else gets a typed ``401`` refusal before
+dispatch, on loopback too, matching the TCP socket.  Loopback with no token is
 unchanged and needs no header.  A non-loopback ``FUSION_MCP_HTTP_HOST`` without a
 token logs a refusal naming ``--init-token`` and disables this listener without
 touching startup or the legacy TCP socket.
@@ -139,9 +140,10 @@ _B64_SENTINEL = re.compile(r"^=\?base64\?(?P<payload>.*)\?=$")
 _CANONICAL_DECIMAL = re.compile(r"^-?[0-9]+(\.[0-9]+)?$")
 
 
-def bind_refusal(host: str) -> _hints.Refusal:
-    """Why a non-loopback HTTP host without a token is refused."""
-    return _token.http_bind_refusal(host)
+#: The HTTP start-up refusal, named for the surface so it cannot be confused with the
+#: socket refusal in ``token.py``; ``bind_refusal`` remains an alias for old callers.
+http_bind_refusal = _token.http_bind_refusal
+bind_refusal = http_bind_refusal
 
 
 def presented_bearer(headers: list[str]) -> str | None:
@@ -262,7 +264,8 @@ class StreamableHTTPServer:
         #: The shared secret this listener requires, or None when the gate is off.
         #: Captured at construction like the socket server's, so a rotated token
         #: needs an add-in restart and a caller cannot silently outrun ``run()``.
-        self.token = token
+        #: A blank string is no token, matching ``http_bind_token``.
+        self.token = token.strip() if isinstance(token, str) and token.strip() else None
         self._bridge = event_bridge
         self._httpd: _HTTPServer | None = None
         self._thread: threading.Thread | None = None
@@ -278,7 +281,7 @@ class StreamableHTTPServer:
         if self._running:
             return False
         if self.token is None and not _token.is_loopback(self.host):
-            refusal = bind_refusal(self.host)
+            refusal = http_bind_refusal(self.host)
             log.error("%s", refusal)
             for hint in refusal.hints:
                 log.error("  %s", hint)
@@ -980,8 +983,8 @@ class StreamableHTTPServer:
 
     @staticmethod
     def auth_refusal() -> tuple[int, str, bytes, dict[str, str]]:
-        """The typed 401 refusal, built from the one sentence in ``token.py``."""
-        refusal = _token.token_refusal()
+        """The typed 401 refusal, built from the HTTP factory in ``token.py``."""
+        refusal = _token.http_token_refusal()
         payload = {
             "ok": False,
             "error_kind": refusal.error_kind,
@@ -1104,11 +1107,23 @@ class _MCPRequest(BaseHTTPRequestHandler):
         self._send(status, content_type, payload, extra)
         return False
 
+    def __getattr__(self, name: str):
+        """Route any unsupported ``do_*`` method through the normal request gate.
+
+        ``BaseHTTPRequestHandler`` answers an undefined method with 501 before any
+        ``do_*`` method runs, which would bypass both authentication and Origin
+        validation.  Returning ``_non_post`` keeps every method behind the same
+        gate and answers 405 (``Allow: POST``) once authenticated.
+        """
+        if name.startswith("do_"):
+            return self._non_post
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
     def do_POST(self) -> None:
         try:
-            if not self._check_origin():
-                return
             if not self._check_auth():
+                return
+            if not self._check_origin():
                 return
             path = urllib.parse.urlsplit(self.path).path
             if path != self.owner.path:
@@ -1169,9 +1184,9 @@ class _MCPRequest(BaseHTTPRequestHandler):
             self._send(status, content_type, payload, extra)
 
     def _non_post(self) -> None:
-        if not self._check_origin():
-            return
         if not self._check_auth():
+            return
+        if not self._check_origin():
             return
         path = urllib.parse.urlsplit(self.path).path
         if path != self.owner.path:

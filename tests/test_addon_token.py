@@ -3,7 +3,7 @@
 One shared secret for one trusted LAN (#253).  The module under test is canonical in
 the add-in (`addon/server/token.py`) and adopted by the package
 (`src/autodesk_fusion_mcp/_token.py`), so these tests are the contract for both ends:
-the filename, the two environment variables, the comparison and the two refusals.
+the filename, the two environment variables, the comparison and the refusal factories.
 
 The comparison is the security-relevant part, and the reasons it is a function rather
 than an ``==`` at the call site are all covered here: ``hmac.compare_digest`` raises on
@@ -255,6 +255,22 @@ def test_http_bind_token_can_be_judged_from_a_mapping(home):
     assert token.http_bind_token("127.0.0.1", {}) == (None, None)
 
 
+def test_bind_policy_resolves_both_surfaces_from_one_token(home):
+    assert token.bind_policy("127.0.0.1", None) == (None, None)
+    assert token.bind_policy("0.0.0.0", _HEX) == (_HEX, None)
+    assert token.bind_policy("127.0.0.1", _HEX) == (_HEX, None)
+    assert token.bind_policy("127.0.0.1", None, http=True) == (None, None)
+    assert token.bind_policy("0.0.0.0", _HEX, http=True) == (_HEX, None)
+
+    configured, refusal = token.bind_policy("0.0.0.0", None)
+    assert configured is None
+    assert str(refusal) == str(token.bind_refusal("0.0.0.0"))
+
+    configured, refusal = token.bind_policy("0.0.0.0", None, http=True)
+    assert configured is None
+    assert str(refusal) == str(token.http_bind_refusal("0.0.0.0"))
+
+
 def test_the_http_start_up_refusal_names_the_http_variable_and_way_out(
     home, monkeypatch, tmp_path
 ):
@@ -270,6 +286,8 @@ def test_the_http_start_up_refusal_names_the_http_variable_and_way_out(
     assert "FUSION_MCP_HTTP_HOST" in joined
     assert "--init-token" in joined
     assert "Bearer" in joined
+    assert "HTTP clients both read" not in joined
+    assert "configure the HTTP client" in joined
 
 
 # ---------------------------------------------------------------------------
@@ -345,6 +363,20 @@ def test_the_wire_refusal_takes_no_fault_to_distinguish():
     any implementation, including one that took a flag and ignored it here.
     """
     assert inspect.signature(token.token_refusal).parameters == {}
+
+
+def test_the_http_wire_refusal_names_bearer_and_does_not_leak_the_home_path(home):
+    refusal = token.http_token_refusal()
+    joined = " ".join((str(refusal), *refusal.hints))
+
+    assert refusal.error_kind == "UNAUTHORIZED"
+    assert "--init-token" in joined
+    assert "Authorization: Bearer" in joined
+    assert token.TOKEN_ENV in joined
+    assert token.TOKEN_FILE_ENV in joined
+    assert str(Path.home()) not in joined
+    assert "socket token" not in str(refusal)
+    assert inspect.signature(token.http_token_refusal).parameters == {}
 
 
 # ---------------------------------------------------------------------------

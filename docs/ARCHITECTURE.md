@@ -80,15 +80,19 @@ Rules applied to every version:
 - Notifications (including legacy `notifications/initialized`) return `202` with no
   body. JSON-RPC responses posted by a client are refused as invalid body.
 - **Authentication**: when a token is configured, `Authorization: Bearer <token>` is
-  required on every request (POST and non-POST) before any dispatch or path check,
-  including on loopback. The token is compared in constant time through
+  required on every request (POST, the non-POST methods, and unsupported methods, which
+  would otherwise reach `BaseHTTPRequestHandler`'s 501) before any path, Origin, body or
+  dispatch check, including on loopback. The token is compared in constant time through
   `token.py`; a missing, wrong, malformed or duplicated header gets `401` with
   `WWW-Authenticate: Bearer` and a typed `UNAUTHORIZED` JSON body (`ok`, `error_kind`,
-  `error_message`, `hints`). No token value is ever logged or echoed.
-- **Origin validation**: a request with an `Origin` header is allowed only for this
-  listener's endpoint (`http://127.0.0.1:<port>`, `http://localhost:<port>` or the
-  configured host); any other `Origin` gets `403`. A missing `Origin` (the normal CLI
-  case) is allowed.
+  `error_message`, `hints`) built from `http_token_refusal()`. No token value is ever
+  logged or echoed, and the 401 hints do not expose the local home path.
+- **Origin validation**: checked after authentication (so an unauthenticated request on
+  a token-armed listener gets `401` first). A request with an `Origin` header is allowed
+  only for this listener's endpoint (`http://127.0.0.1:<port>`,
+  `http://localhost:<port>` or the configured host); any other `Origin` gets `403`. A
+  missing `Origin` (the normal CLI case) is allowed. Browser clients binding a LAN host
+  should name that IP rather than `0.0.0.0` so the `Origin` matches.
 - **Version routing**: `MCP-Protocol-Version: 2026-07-28` selects the modern path; a
   handshake version or an absent header selects the legacy path. Any other value gets
   `400` with `UnsupportedProtocolVersionError` listing `["2026-07-28", "2025-11-25",
@@ -117,7 +121,7 @@ Rules applied to every version:
 | `src/autodesk_fusion_mcp/_canonical.py` | finds the add-in's `server/` directory and imports the canonical modules above through a private namespace package |
 | `addon/server/socket_server.py` | listener, per-client threads, framing, malformed-input handling, the token handshake |
 | `addon/server/http_server.py` | stateless Streamable HTTP MCP endpoint (dual-era JSON-RPC, bearer auth, Origin/Accept/header rules, bridge dispatch) |
-| `addon/server/token.py` | the shared token: filename, env names, constant-time comparison and both refusals (imported the same way) |
+| `addon/server/token.py` | the shared token: filename, env names, constant-time comparison and the refusal factories (imported the same way) |
 | `addon/server/event_bridge.py` | CustomEvent bridge and the work queue |
 | `addon/server/command_handler.py` | the composed `CommandHandler`: `HandlerBase` plus one class per domain, declaring no command itself |
 | `addon/server/handler_base.py` | dispatch (`__init__`, `execute_command`), the attribute tables, and every helper two domains call |

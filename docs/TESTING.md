@@ -189,11 +189,11 @@ is narrow, and the script's own output says so: editing a method *body* changes 
 and still prints ok, so reload whenever you have pulled, not only when the check
 complains.
 
-What it cannot cover: `event_bridge.py`, `socket_server.py` and `http_server.py` (and the
-entry module `AutodeskFusionMCP.py`) are not reloaded, and that line is printed only by
-a reload - restart the add-in for those. The socket token is the same kind of gap: the
-server captures it at construction, so a rotated token needs a restart too, and the
-script's line says so. The check also needs an
+What it cannot cover: `event_bridge.py`, `socket_server.py`, `http_server.py` and
+`token.py` (and the entry module `AutodeskFusionMCP.py`) are not reloaded, and that
+line is printed only by a reload - restart the add-in for those. Both listeners capture
+the token at construction, so a rotated token needs a restart too, and the script's
+line says so. The check also needs an
 **open document**, a precondition rather than a printed line: it rides on `execute_code`,
 which resolves the active design, so with none open it fails and says so instead of
 reporting.
