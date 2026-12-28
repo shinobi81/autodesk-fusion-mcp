@@ -1,7 +1,7 @@
 #Requires -RunAsAdministrator
 <#
 .SYNOPSIS
-    Bridges the Fusion MCP add-in from Windows localhost to the Docker/WSL2 container network.
+    Bridges the Fusion MCP add-in's Streamable HTTP endpoint from Windows localhost to the Docker/WSL2 container network.
 
 .DESCRIPTION
     The Fusion MCP add-in binds to 127.0.0.1 on Windows. Docker containers reach the Windows
@@ -17,18 +17,18 @@
     Run once. Both rules are persistent (survive reboots). Re-running is safe (idempotent).
 
 .PARAMETER Port
-    Port the Fusion MCP add-in is listening on. Default: 9876.
+    Port the Fusion MCP add-in's HTTP endpoint is listening on. Default: 9877.
 
 .PARAMETER Remove
     Remove the portproxy and firewall rules instead of adding them.
 
 .EXAMPLE
     .\fusion-mcp-bridge.ps1
-    .\fusion-mcp-bridge.ps1 -Port 9876
+    .\fusion-mcp-bridge.ps1 -Port 9877
     .\fusion-mcp-bridge.ps1 -Remove
 #>
 param(
-    [int]$Port = 9876,
+    [int]$Port = 9877,
     [switch]$Remove
 )
 

@@ -1,21 +1,23 @@
 #!/bin/bash
-# Wrapper for running autodesk-fusion-mcp from inside a Docker devcontainer.
+# LEGACY TCP wrapper for running autodesk-fusion-mcp from inside a Docker
+# devcontainer.  Deprecated in 0.23.0 and removed in 0.24.0 together with the TCP
+# socket and --mode socket.
 #
-# The autodesk-fusion-mcp Python process connects to localhost:9876 to reach
-# the Fusion add-in. From inside a Docker container, "localhost" is the
-# container itself — not the host running Fusion. This wrapper starts a Python
-# TCP relay that forwards localhost:9876 → host.docker.internal:9876, then
-# execs the MCP server, which connects to localhost:9876 unchanged.
+# The embedded Streamable HTTP endpoint needs no wrapper or relay process: point
+# the client directly at http://host.docker.internal:9877/mcp (see
+# devcontainer/README.md) after running fusion-mcp-bridge.ps1.
 #
-# Combined with a netsh portproxy + firewall rule on the Windows host
-# (see fusion-mcp-bridge.ps1), this lets MCP clients running in a devcontainer
-# reach the Fusion add-in transparently.
+# This script remains for a 0.23.x installation still using --mode socket: the
+# Python process connects to localhost:9876, so the wrapper starts a TCP relay
+# forwarding localhost:9876 → host.docker.internal:9876 and execs the sidecar.
 #
 # Configure your MCP client's stdio command to point at this script. Example:
 #   .vscode/mcp.json or .claude/settings.json:
 #     "command": "/absolute/path/to/devcontainer/fusion-mcp-wrapper.sh"
 
 set -e
+
+echo "DeprecationWarning: the devcontainer TCP wrapper is deprecated in 0.23.0 and will be removed in 0.24.0. Point your MCP client at http://host.docker.internal:9877/mcp instead." >&2
 
 # Start TCP relay: container localhost:9876 → host.docker.internal:9876
 python3 - <<'EOF' &

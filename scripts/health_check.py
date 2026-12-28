@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Poll Fusion's main thread and report; never pretend to fix it.
 
-``ping`` is answered by the add-in's socket thread before a command is queued, so a
+Uses the add-in's embedded Streamable HTTP endpoint (``FUSION_MCP_HTTP_HOST`` /
+``FUSION_MCP_HTTP_PORT``, default ``http://127.0.0.1:9877/mcp``); the legacy TCP socket
+and ``--mode socket`` are deprecated through 0.23.x and removed in 0.24.0.
+``ping`` is answered by the HTTP handler thread before a command is queued, so a
 Fusion blocked on a modal dialog still answers ``pong``.  ``health`` is a normal queued
 command: its reply proves the *main thread* executed something, and it carries the app
 version, the open document and how many commands are waiting behind the poll.
@@ -39,10 +42,11 @@ import json
 import sys
 import time
 
-from autodesk_fusion_mcp.connection import FusionConnection, FusionError
+from autodesk_fusion_mcp.errors import FusionError
+from autodesk_fusion_mcp.http_client import HttpConnection
 
 
-def poll(connection: FusionConnection, timeout: float) -> tuple[int, dict]:
+def poll(connection: HttpConnection, timeout: float) -> tuple[int, dict]:
     """One health call; returns (exit code, what to print)."""
     try:
         reply = connection.health(timeout=timeout)
@@ -55,13 +59,19 @@ def poll(connection: FusionConnection, timeout: float) -> tuple[int, dict]:
                 "error_kind": exc.error_kind,
                 "error": "the running add-in has no `health`: reload or restart it",
             }
-        return 1, {"answered": False, "error_kind": exc.error_kind, "error": str(exc)}
+        # A 401 is answered by the HTTP gate, not the main thread.
+        answered = exc.error_kind != "UNAUTHORIZED"
+        return 1, {
+            "answered": answered,
+            "ok": False,
+            "error_kind": exc.error_kind,
+            "error": str(exc),
+        }
     except ValueError as exc:
-        # A reply line that is not JSON (`_recv_json` lets the decoder's error out).
         return 1, {"answered": False, "error_kind": "BAD_REPLY", "error": str(exc)}
     except ConnectionError as exc:
-        # The socket timed out before the main thread answered, or it closed under us -
-        # a wedge, a thread busy enough to look like one, or a lost connection.
+        # The HTTP request timed out before the main thread answered, or the endpoint
+        # was unreachable - a wedge, a busy thread, or a lost connection.
         return 1, {"answered": False, "error_kind": "NO_ANSWER", "error": str(exc)}
     if reply.get("ok") is not True:
         # The add-in answered with a *failure* inside its envelope; `send_command`
@@ -85,8 +95,17 @@ def poll(connection: FusionConnection, timeout: float) -> tuple[int, dict]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Poll Fusion's main thread.")
-    parser.add_argument("--host", default=None, help="default: the package's")
-    parser.add_argument("--port", default=None, type=int, help="default: the package's")
+    parser.add_argument(
+        "--host",
+        default=None,
+        help="HTTP endpoint host (env FUSION_MCP_HTTP_HOST; default 127.0.0.1)",
+    )
+    parser.add_argument(
+        "--port",
+        default=None,
+        type=int,
+        help="HTTP endpoint port (env FUSION_MCP_HTTP_PORT; default 9877)",
+    )
     parser.add_argument(
         "--timeout",
         type=float,
@@ -113,7 +132,7 @@ def main(argv: list[str] | None = None) -> int:
 
     # The package's own defaults apply only when the key is absent: a `None` reaches
     # `s.connect((None, None))` and swallows the TypeError into "not connected".
-    connection = FusionConnection(
+    connection = HttpConnection(
         **{
             key: value
             for key, value in (("host", args.host), ("port", args.port))
@@ -123,16 +142,16 @@ def main(argv: list[str] | None = None) -> int:
     try:
         connected = connection.connect()
     except FusionError as refused:
-        # The add-in answered and refused (#253): the socket is up and the token is
-        # not, which is a different report from "nothing is listening" and carries the
-        # sentence and the hints that fix it.
+        # The endpoint answered and refused the request (#253/#303): it is up and the
+        # bearer token is wrong or missing, which is a different report from "nothing
+        # is listening" and carries the sentence and hints that fix it.
         print(f"{refused.error_kind}: {refused}", file=sys.stderr)
         for hint in refused.hints:
             print(f"  {hint}", file=sys.stderr)
         return 1
     if not connected:
         print(
-            f"no add-in listening on {connection.host}:{connection.port}",
+            f"no add-in answering at {connection.endpoint}",
             file=sys.stderr,
         )
         print("start Fusion and run the AutodeskFusionMCP add-in", file=sys.stderr)
@@ -166,8 +185,8 @@ def main(argv: list[str] | None = None) -> int:
                 )
             if not report["answered"] and report.get("error_kind") == "NO_ANSWER":
                 print(
-                    f"ping is answered by the socket thread, so it may still reply; "
-                    f"the main thread did not answer within {args.timeout}s.",
+                    "ping is answered by the HTTP handler thread, so it may still "
+                    f"reply; the main thread did not answer within {args.timeout}s.",
                     file=sys.stderr,
                 )
     finally:

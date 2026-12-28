@@ -539,3 +539,32 @@ class TestCliSurface:
         seen = capture_main(monkeypatch, [])
 
         assert seen == [("socket", "10.0.0.9", 9999)]
+
+    def test_socket_mode_warns_on_stderr_only_and_names_http_and_removal(
+        self, monkeypatch, capsys
+    ):
+        monkeypatch.delenv("FUSION_MCP_HTTP_HOST", raising=False)
+        monkeypatch.delenv("FUSION_MCP_HTTP_PORT", raising=False)
+
+        capture_main(monkeypatch, ["--mode", "socket"])
+        captured = capsys.readouterr()
+
+        assert "http://127.0.0.1:9877/mcp" in captured.err
+        assert "0.24.0" in captured.err
+        assert "deprecated" in captured.err.lower()
+        assert captured.out == "", "stdout is the MCP stdio channel"
+
+    def test_mock_mode_does_not_warn(self, monkeypatch, capsys):
+        capture_main(monkeypatch, ["--mode", "mock"])
+        captured = capsys.readouterr()
+
+        assert captured.err == ""
+        assert captured.out == ""
+
+    def test_the_warning_uses_configured_http_endpoint(self, monkeypatch, capsys):
+        monkeypatch.setenv("FUSION_MCP_HTTP_HOST", "10.0.0.5")
+        monkeypatch.setenv("FUSION_MCP_HTTP_PORT", "9999")
+
+        capture_main(monkeypatch, [])
+
+        assert "http://10.0.0.5:9999/mcp" in capsys.readouterr().err

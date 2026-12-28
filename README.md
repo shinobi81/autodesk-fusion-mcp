@@ -34,7 +34,9 @@ with failures returned as structured data instead of exceptions.
    named `AutodeskFusionMCP`; that is the folder Fusion loads, so let the Store install
    it rather than renaming an unpacked archive. Community Store checks for updates at
    Fusion startup and every 30 minutes and installs a new release's zip.
-4. Point your MCP client at this server as in Option B step 3.
+4. Point your MCP client at the add-in's embedded Streamable HTTP endpoint as in
+   [Your MCP client](#your-mcp-client): `http://127.0.0.1:9877/mcp` (no sidecar
+   process, terminal or Python at runtime).
 
 ### Option B: uvx (a pinned tag)
 
@@ -43,22 +45,28 @@ with failures returned as structured data instead of exceptions.
 uvx --from 'git+https://github.com/shinobi81/autodesk-fusion-mcp@v0.22.0' autodesk-fusion-mcp --install-addon
 
 # 2. In Fusion: Shift+S → Add-Ins → AutodeskFusionMCP → Run
-#    The TEXT COMMANDS window should show: [MCP] Server listening on 127.0.0.1:9876
+#    The TEXT COMMANDS window should show:
+#    [MCP] Streamable HTTP MCP endpoint on http://127.0.0.1:9877/mcp
 
-# 3. Point your MCP client at this server (stdio)
-claude mcp add autodesk-fusion-mcp -- uvx --from 'git+https://github.com/shinobi81/autodesk-fusion-mcp@v0.22.0' autodesk-fusion-mcp --mode socket
+# 3. Configure your MCP client with the add-in's URL (no runtime process to launch)
+#    http://127.0.0.1:9877/mcp
 ```
 
 `uvx` installs the add-in from the wheel of the tag you pin and does not update by
 itself: re-run step 1 from a newer tag to upgrade. Option A updates from Community
-Store instead.
+Store instead. After the one-time install the add-in is the only half: there is no
+sidecar process to launch at runtime, and the client entry is just the URL. The
+add-in serves the endpoint on `FUSION_MCP_HTTP_HOST` / `FUSION_MCP_HTTP_PORT` (default
+`127.0.0.1` / `9877`).
 
 Then call `health` — `{"ok": true, "app_version": "2706.1.17", …}` means the add-in is
 running, and it names the document and how many commands are queued. `ping` is the cheaper
 liveness check; `health` is the one to paste into a bug report.
 
-Requirements: Python 3.14+ ([uv](https://docs.astral.sh/uv/) installs it for you),
-Autodesk Fusion, and any MCP client (Claude Code, Codex, Cursor, VS Code, …).
+Requirements: Autodesk Fusion and any MCP client (Claude Code, Codex, Cursor, VS Code,
+…). Python 3.14+ and [uv](https://docs.astral.sh/uv/) are needed only for the one-time
+Option B add-in install from the wheel (or for development); Community Store and the
+runtime endpoint need neither.
 
 ## What it can do
 
@@ -96,12 +104,20 @@ rather than an error.
 ## How it works
 
 ```text
-MCP client ←(stdio MCP)→ this server ←(TCP 127.0.0.1:9876)→ Fusion add-in ←(CustomEvent)→ Fusion main thread
+MCP client ←(Streamable HTTP http://127.0.0.1:9877/mcp)→ Fusion add-in ←(CustomEvent)→ Fusion main thread
 ```
 
-Fusion's API is not thread-safe, so the add-in marshals every call onto the main thread
-through a CustomEvent work queue; socket threads block on a per-call event until the main
-thread finishes. That is why one operation per tool call is a rule, not a preference.
+The add-in hosts the MCP endpoint itself, so the default path has no sidecar, proxy or
+external process. Fusion's API is not thread-safe, so the add-in marshals every call
+onto the main thread through a CustomEvent work queue; listener threads block on a
+per-call event until the main thread finishes. That is why one operation per tool call
+is a rule, not a preference.
+
+The legacy TCP socket on `127.0.0.1:9876` and the stdio `--mode socket` sidecar
+(`MCP client ←stdio→ sidecar ←TCP 127.0.0.1:9876→ Fusion add-in`) remain through
+0.23.x as a deprecated compatibility path and are removed in 0.24.0. See
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and
+[docs/DEPRECATIONS.md](docs/DEPRECATIONS.md).
 
 ## Install
 
@@ -114,13 +130,13 @@ release's wheel into that folder instead; pass `--addin-dir PATH` to install it
 somewhere else. Start it with: **Shift+S → Add-Ins → AutodeskFusionMCP → Run**. Set it
 to run at startup so the port is there when your client connects.
 
-**Run step 1 from the tag you point your client at.** The add-in and the server are a
-pair: `--install-addon` copies the add-in out of that same wheel, so two different tags
-leave two halves that nothing checks against each other, and the symptom of a mismatch is
-a refusal that reads like a bug. Each release publishes the wheel, the sdist, the
-Community Store zip (`AutodeskFusionMCP-vX.Y.Z.zip`), an
+**Install the add-in from the tag you want.** The add-in now serves MCP itself and is
+the only half at runtime; the client side is the URL `http://127.0.0.1:9877/mcp`.
+`--install-addon` copies the add-in out of the release's wheel, so pin the tag you
+install; re-run it from a newer tag to upgrade. Each release publishes the wheel, the
+sdist, the Community Store zip (`AutodeskFusionMCP-vX.Y.Z.zip`), an
 [SBOM](https://github.com/shinobi81/autodesk-fusion-mcp/releases) and a sigstore
-build-provenance attestation for exactly this reason.
+build-provenance attestation.
 
 **Working on the add-in.** From a clone, `./scripts/install-addon.sh` symlinks `addon/`
 into Fusion's AddIns directory, so edits are picked up on the next add-in restart. A
@@ -138,18 +154,16 @@ Copy-Item -Recurse addon "$env:APPDATA\Autodesk\Autodesk Fusion\API\AddIns\Autod
 
 ### Your MCP client
 
-The server speaks stdio, so any client can launch it:
-
-```bash
-uvx --from 'git+https://github.com/shinobi81/autodesk-fusion-mcp@v0.22.0' \
-  autodesk-fusion-mcp --mode socket
-```
+The add-in hosts the Streamable HTTP endpoint itself, so the default client entry is
+just the URL `http://127.0.0.1:9877/mcp` — no stdio command, sidecar process or `uvx`
+at runtime. `FUSION_MCP_HTTP_HOST` / `FUSION_MCP_HTTP_PORT` on the add-in move the
+endpoint; when a shared token is configured, send `Authorization: Bearer <token>`.
 
 <details>
 <summary><strong>Claude Code</strong></summary>
 
 ```bash
-claude mcp add autodesk-fusion-mcp -- uvx --from 'git+https://github.com/shinobi81/autodesk-fusion-mcp@v0.22.0' autodesk-fusion-mcp --mode socket
+claude mcp add --transport http autodesk-fusion-mcp http://127.0.0.1:9877/mcp
 ```
 
 </details>
@@ -161,14 +175,7 @@ claude mcp add autodesk-fusion-mcp -- uvx --from 'git+https://github.com/shinobi
 {
   "mcpServers": {
     "autodesk-fusion-mcp": {
-      "command": "uvx",
-      "args": [
-        "--from",
-        "git+https://github.com/shinobi81/autodesk-fusion-mcp@v0.22.0",
-        "autodesk-fusion-mcp",
-        "--mode",
-        "socket"
-      ]
+      "url": "http://127.0.0.1:9877/mcp"
     }
   }
 }
@@ -183,15 +190,8 @@ claude mcp add autodesk-fusion-mcp -- uvx --from 'git+https://github.com/shinobi
 {
   "servers": {
     "autodesk-fusion-mcp": {
-      "type": "stdio",
-      "command": "uvx",
-      "args": [
-        "--from",
-        "git+https://github.com/shinobi81/autodesk-fusion-mcp@v0.22.0",
-        "autodesk-fusion-mcp",
-        "--mode",
-        "socket"
-      ]
+      "type": "http",
+      "url": "http://127.0.0.1:9877/mcp"
     }
   }
 }
@@ -199,17 +199,27 @@ claude mcp add autodesk-fusion-mcp -- uvx --from 'git+https://github.com/shinobi
 
 </details>
 
+A client still configured with the 0.22.x `uvx ... --mode socket` stdio command keeps
+working against 0.23.x (the CLI warns on stderr) and must move to the HTTP URL before
+0.24.0. See [docs/DEPRECATIONS.md](docs/DEPRECATIONS.md).
+
 ### Across machines (LAN)
 
-The add-in has two listeners, each with its own environment variables: the Streamable
-HTTP endpoint (`FUSION_MCP_HTTP_HOST` / `FUSION_MCP_HTTP_PORT`, default
-`127.0.0.1:9877/mcp`) and the legacy TCP socket (`FUSION_MCP_HOST` /
-`FUSION_MCP_PORT`, default `127.0.0.1:9876`). If Fusion and the MCP client are on
-different hosts, bind the listener you use on the **Fusion host** (for example
-`FUSION_MCP_HTTP_HOST=0.0.0.0` or `FUSION_MCP_HOST=0.0.0.0`, set before Fusion starts).
-Point a Streamable HTTP client at `http://192.168.1.42:9877/mcp`; the packaged
-`--mode socket` client uses `--host 192.168.1.42` (or `FUSION_MCP_HOST`), which are the
-TCP client's controls and do not configure the HTTP endpoint.
+The default listener is the embedded Streamable HTTP endpoint
+(`FUSION_MCP_HTTP_HOST` / `FUSION_MCP_HTTP_PORT`, default `127.0.0.1:9877/mcp`). If
+Fusion and the MCP client are on different hosts, bind it on the **Fusion host**
+before Fusion starts — for example `FUSION_MCP_HTTP_HOST=0.0.0.0` or the LAN IP — and
+point the client at `http://192.168.1.42:9877/mcp` with the shared token below. The
+token gates non-loopback HTTP since #303, so the LAN setup does not need the legacy
+TCP socket.
+
+The legacy TCP listener (`FUSION_MCP_HOST` / `FUSION_MCP_PORT`, default
+`127.0.0.1:9876`) remains through 0.23.x for a 0.22.x sidecar: bind
+`FUSION_MCP_HOST=0.0.0.0` on the Fusion host and give the packaged client
+`--host 192.168.1.42` (or `FUSION_MCP_HOST`). Those controls are the TCP client's and
+do not configure the HTTP endpoint. TCP and `--mode socket` are deprecated and removed
+in 0.24.0; migrate LAN clients to the HTTP URL before then
+([docs/DEPRECATIONS.md](docs/DEPRECATIONS.md)).
 
 **Any bind other than loopback requires the shared token.** Both listeners use the same
 file and environment variables — there is no second secret. Create it once, on either
@@ -222,35 +232,35 @@ autodesk-fusion-mcp --init-token        # ~/.autodesk-fusion-mcp-token, mode 060
 The mode is POSIX's: Windows has no mode bits, so there the file inherits its folder's
 ACL.
 
-The add-in and this package's TCP client read the same file, so a socket setup has
+The add-in and this package's HTTP client read the same file, so a packaged setup has
 nothing to configure per command. An arbitrary HTTP client does not read the file:
 configure it with the URL and `Authorization: Bearer <token>`, taking the value from
 the file (or `FUSION_MCP_TOKEN` on the add-in). A non-loopback TCP bind without a token
 refuses to start the add-in; a non-loopback `FUSION_MCP_HTTP_HOST` without one disables
 only the HTTP listener (logged and shown in a message box, naming `--init-token`) while
-add-in startup and TCP continue. When a token exists, the TCP socket waits for its
-first-frame handshake and the HTTP endpoint requires `Authorization: Bearer <token>` on
-every request before any dispatch; a missing or wrong token gets HTTP `401` and a typed
-`UNAUTHORIZED` refusal. HTTP also keeps `Origin` validation: a request bearing a
-foreign `Origin` gets `403` once authenticated, and a missing `Origin` (the normal CLI
-case) is allowed. Allowed origins are the configured host plus `127.0.0.1` and
-`localhost` at the listener port, so a browser client on a LAN bind needs
-`FUSION_MCP_HTTP_HOST` named to that LAN IP rather than `0.0.0.0` for an `Origin` to
-match. Two environment variables override the file: `FUSION_MCP_TOKEN_FILE` points
-somewhere else, and `FUSION_MCP_TOKEN` supplies the value itself (containers).
-`--init-token` refuses to replace an existing token without `--force`, and the add-in
-reads the token once at start-up, so **restart it** after rotating. Reloading the
-add-in is not enough: the socket server, HTTP server and token module are not in the
-reload set, and a rotated value would leave clients presenting a token the running
-server does not hold.
+add-in startup and TCP continue. When a token exists, the HTTP endpoint requires
+`Authorization: Bearer <token>` on every request before any dispatch (loopback
+included); a missing or wrong token gets HTTP `401` and a typed `UNAUTHORIZED` refusal.
+The legacy TCP socket waits for its first-frame handshake with the same token. HTTP
+also keeps `Origin` validation: a request bearing a foreign `Origin` gets `403` once
+authenticated, and a missing `Origin` (the normal CLI case) is allowed. Allowed origins
+are the configured host plus `127.0.0.1` and `localhost` at the listener port, so a
+browser client on a LAN bind needs `FUSION_MCP_HTTP_HOST` named to that LAN IP rather
+than `0.0.0.0` for an `Origin` to match. Two environment variables override the file:
+`FUSION_MCP_TOKEN_FILE` points somewhere else, and `FUSION_MCP_TOKEN` supplies the
+value itself (containers). `--init-token` refuses to replace an existing token without
+`--force`, and the add-in reads the token once at start-up, so **restart it** after
+rotating. Reloading the add-in is not enough: the socket server, HTTP server and token
+module are not in the reload set, and a rotated value would leave clients presenting a
+token the running server does not hold.
 
 Loopback **requires** no token: any loopback address (`127.0.0.0/8`, `::1`) and the name
 `localhost`. A token that exists is required even there, on both listeners, so deleting
 the file, unsetting `FUSION_MCP_TOKEN` (and `FUSION_MCP_TOKEN_FILE`) and restarting is
-how you switch back — and the TCP socket speaks the family its host names, so `::1`
-binds IPv6 and `127.0.0.1` IPv4. Neither listener logs or echoes the token value. Still
-a trusted-LAN design — one shared secret, no TLS — so never bind `0.0.0.0` on a host
-reachable from the internet.
+how you switch back — both listeners speak the address family a literal host names, so
+`::1` binds IPv6 and `127.0.0.1` IPv4. Neither listener logs or echoes the token value.
+Still a trusted-LAN design — one shared secret, no TLS — so never bind `0.0.0.0` on a
+host reachable from the internet.
 
 ### Uninstall
 
@@ -289,18 +299,21 @@ call is safe.
 - **Prompts:** `create-box`, `model-threaded-bolt`, `sheet-metal-enclosure`.
 - **Structured errors:** `ok: false` with a stable `error_kind` (e.g. `BODY_NOT_FOUND`,
   `PROFILE_NOT_CLOSED`, `NOT_ENTITLED`, `TIMEOUT`), `hints`, and a traceback.
-- **Mock mode:** `--mode mock` returns plausible data with no Fusion running.
+- **Mock mode:** `--mode mock` returns plausible data with no Fusion running as an
+  opt-in stdio development/rehearsal fixture; it stays after 0.24.0.
 
 ## Troubleshooting
 
 | Symptom | Cause and fix |
 | --- | --- |
-| `Not connected` / `Connection refused` | The add-in isn't running. Shift+S → Add-Ins → Run. |
+| Client cannot reach `http://127.0.0.1:9877/mcp` / `Connection refused` | The add-in isn't running, or its HTTP listener is disabled (for example a non-loopback `FUSION_MCP_HTTP_HOST` without a token). Shift+S → Add-Ins → Run and check `~/autodeskfusionmcp.log`. |
+| HTTP `401` / `UNAUTHORIZED` | A shared token exists, so every HTTP request needs `Authorization: Bearer <token>` on the `http://127.0.0.1:9877/mcp` endpoint (loopback included). Create it with `autodesk-fusion-mcp --init-token` or remove the token file and restart the add-in. |
+| `DeprecationWarning: --mode socket …` on stderr | Expected on a 0.22.x stdio client during 0.23.x. Move the client to the HTTP URL; `--mode socket` and TCP are removed in 0.24.0. |
 | Every call times out | Fusion's main thread is blocked — a modal dialog, or a long computation. |
 | `create_sketch` geometry is offset | You passed `z` to a draw tool; it is ignored. Use `create_sketch(z_offset=…)`. |
 | `NOT_ENTITLED` on `auto_constrain` | Fusion refuses that API for your account. Retrying will not help. |
-| `os error 32` during `uv sync` | A running MCP server holds `.venv/Scripts/autodesk-fusion-mcp.exe`. Stop it first. |
-| A client shows none of the tools at all | The client could not spawn the server, so there is no envelope to read. Since 0.16.0 the console script is `autodesk-fusion-mcp`: a `mcp.json` still naming `fusion360-mcp-server` fails silently. Point `command` at the new exe, or use `uvx autodesk-fusion-mcp`. <!-- keep: former name --> |
+| `os error 32` during `uv sync` | A running MCP stdio server holds `.venv/Scripts/autodesk-fusion-mcp.exe`. Stop it first. |
+| A client shows none of the tools at all | For the HTTP endpoint, check the client URL is `http://127.0.0.1:9877/mcp`. For the deprecated stdio sidecar, the client could not spawn the server. Since 0.16.0 the console script is `autodesk-fusion-mcp`: a `mcp.json` still naming `fusion360-mcp-server` fails silently. Point `command` at the new exe, or use the HTTP URL. <!-- keep: former name --> |
 | Direct push to `main` refused | Working as intended — this repo requires a reviewed PR. |
 
 ## Development

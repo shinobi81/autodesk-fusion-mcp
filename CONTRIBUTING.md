@@ -5,15 +5,18 @@ architecture and tool conventions live in [AGENTS.md](AGENTS.md).
 
 ## What this project is
 
-Two pieces that talk over TCP:
+Two pieces:
 
-1. **MCP server** (`src/autodesk_fusion_mcp/`) — speaks the Model Context Protocol over
-   stdio
-   and forwards commands to Fusion as JSON.
-2. **Fusion add-in** (`addon/`) — runs inside Fusion, executes commands on the main
+1. **Fusion add-in** (`addon/`) — runs inside Fusion, hosts the embedded Streamable
+   HTTP MCP endpoint (`http://127.0.0.1:9877/mcp`) and executes commands on the main
    thread through a CustomEvent bridge.
+2. **MCP server package** (`src/autodesk_fusion_mcp/`) — ships `--install-addon`,
+   `--init-token`, the `--mode mock` development fixture, the HTTP client used by dev
+   scripts, and the deprecated stdio socket sidecar kept through 0.23.x and removed in
+   0.24.0.
 
-A change usually touches both, plus a mock handler and tests.
+A change usually touches both, plus a mock handler and tests. See
+[docs/DEPRECATIONS.md](docs/DEPRECATIONS.md) for the 0.23.x migration window.
 
 ## Getting set up
 
@@ -30,8 +33,10 @@ uv run mypy src                # what CI runs; addon/ is excluded (adsk is unres
 Optional, for live testing against Fusion:
 
 1. Fusion → **Utilities → Add-Ins → Add** → point at `addon/AutodeskFusionMCP.manifest`
-2. Run it, then `uv run autodesk-fusion-mcp --mode socket`
-3. `ping` should answer `pong`
+2. Run it; the add-in serves the embedded endpoint at `http://127.0.0.1:9877/mcp`
+3. `uv run python scripts/health_check.py` should report `ok` (the deprecated
+   `uv run autodesk-fusion-mcp --mode socket` sidecar also still works in 0.23.x and
+   warns on stderr)
 
 **Windows note:** `uv run` rebuilds the package when `pyproject.toml` changes, and Windows
 will not let it replace `.venv/Scripts/autodesk-fusion-mcp.exe` while a running MCP server

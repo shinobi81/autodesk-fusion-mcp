@@ -3,25 +3,27 @@
 For contributors who need the shape of the system before touching it. Tool-level
 conventions live in [AGENTS.md](../AGENTS.md); the catalogue is [TOOLS.md](TOOLS.md).
 
-## Two processes, one thread boundary
+## Embedded Streamable HTTP, one thread boundary
+
+The default transport is the stdlib-only stateless MCP Streamable HTTP endpoint inside
+the add-in, on `http://127.0.0.1:9877/mcp` (`FUSION_MCP_HTTP_HOST` /
+`FUSION_MCP_HTTP_PORT`). There is no sidecar process in the default path: the MCP
+client talks HTTP directly to Fusion's add-in.
 
 ```text
-MCP client            this repo                      Fusion
-──────────            ─────────────────              ──────────
-stdio  ──────────▶  src/autodesk_fusion_mcp/server.py
-                        │  connection.py
-                        │  newline-delimited JSON over TCP 127.0.0.1:9876
-                        ▼
-                    addon/server/socket_server.py
-                        │  socket thread per client
-                        │  submit(command) → blocks on threading.Event
-                        ▼
-                    addon/server/event_bridge.py   ──CustomEvent──▶  Fusion main thread
-                                                     command_handler.py = base + mixins
+MCP client            Fusion
+──────────            ────────────────────────────────────────────────
+Streamable HTTP ──▶  addon/server/http_server.py
+http://127.0.0.1:9877/mcp
+                         │  handler thread per request
+                         │  submit(command) → blocks on threading.Event
+                         ▼
+                     addon/server/event_bridge.py   ──CustomEvent──▶  Fusion main thread
+                                                      command_handler.py = base + mixins
 ```
 
 Fusion's API is not thread-safe. Everything that touches it therefore runs on the main
-thread, dispatched by a CustomEvent that Fusion fires on its own event loop. A socket
+thread, dispatched by a CustomEvent that Fusion fires on its own event loop. A listener
 thread hand-builds a work item, raises the event, and waits on a per-item
 `threading.Event` until the main thread has filled in the result. That single constraint
 explains most of the system's design:
@@ -32,28 +34,49 @@ explains most of the system's design:
 - **mutations are never retried** — the client cannot know whether the cancelled item
   ran.
 - **a non-loopback bind requires a token** — both listeners expose those tools, so a
-  machine that binds past loopback has to prove it holds a secret. On the socket the
-  first frame of every connection is `{"type": "auth", "token": ...}`, answered by the
-  socket thread and never queued; anything else gets one `UNAUTHORIZED` envelope and a
-  close. On HTTP every request must present `Authorization: Bearer <token>` and a
-  missing or wrong one gets a typed `401` before dispatch. A loopback address or
-  `localhost` requires none, which is what keeps every existing single-machine install
-  unchanged; a token that exists is required there too.
+  machine that binds past loopback has to prove it holds a secret. On HTTP every
+  request must present `Authorization: Bearer <token>` and a missing or wrong one gets
+  a typed `401` before dispatch. On the legacy socket the first frame of every
+  connection is `{"type": "auth", "token": ...}`, answered by the socket thread and
+  never queued; anything else gets one `UNAUTHORIZED` envelope and a close. A loopback
+  address or `localhost` requires none, which keeps a single-machine install unchanged;
+  a token that exists is required there too.
 
-## Streamable HTTP in the add-in
+## Deprecated compatibility path: TCP socket and stdio sidecar (0.23.x)
 
-The add-in also hosts a stdlib-only stateless MCP Streamable HTTP endpoint on
-`http://127.0.0.1:9877/mcp` (`FUSION_MCP_HTTP_HOST` / `FUSION_MCP_HTTP_PORT`, separate
-from the TCP socket's variables). Every non-`ping` tool command except `report_issue`
-(served in-process) is dispatched through the same `EventBridge` queue; `ping` keeps
-the bridge's fast path, and list/discover/prompt metadata is answered on the HTTP
-handler thread. The endpoint uses the same shared token as the TCP socket (#303): when
-a token exists every request requires `Authorization: Bearer <token>`, loopback
-included, and a missing or wrong token gets `401` with a typed `UNAUTHORIZED` refusal
-before dispatch. A non-loopback `FUSION_MCP_HTTP_HOST` without a token logs a refusal
-naming `--init-token`, shows it in a message box, and disables the HTTP listener
-without affecting startup or the legacy TCP socket. Loopback with no token needs no
-header, unchanged.
+Through 0.23.x the add-in **also** starts the legacy TCP socket on `127.0.0.1:9876`
+(`FUSION_MCP_HOST` / `FUSION_MCP_PORT`, unchanged) and the package keeps the
+socket-backed stdio sidecar:
+
+```text
+MCP client ──stdio──▶ src/autodesk_fusion_mcp/server.py ──TCP 127.0.0.1:9876──▶ addon/server/socket_server.py
+```
+
+- `autodesk-fusion-mcp --mode socket` still works and keeps the #253 token behaviour
+  unchanged, but prints a deprecation warning on **stderr only** naming
+  `http://127.0.0.1:9877/mcp` and the **0.24.0** removal. stdout stays the MCP stdio
+  channel.
+- `FusionConnection` / `connection.py` serve only this compatibility path; the dev
+  scripts (`scripts/health_check.py`, `scripts/reload_addin.py`,
+  `scripts/check_fusion_api.py`) use `http_client.py` instead.
+- `--mode mock` is an opt-in stdio development/rehearsal fixture and stays after
+  0.24.0. `--install-addon` and `--init-token` also stay.
+- **0.24.0** removes TCP, `--mode socket`, the socket-backed stdio sidecar,
+  `FusionConnection` and `addon/server/socket_server.py`. Before then every client must
+  use the HTTP URL; see [DEPRECATIONS.md](DEPRECATIONS.md).
+
+## Streamable HTTP endpoint in the add-in
+
+The endpoint is the 0.23.0 default and the canonical MCP surface is shared with the
+legacy sidecar. Every non-`ping` tool command except `report_issue` (served in-process)
+is dispatched through the same `EventBridge` queue; `ping` keeps the bridge's fast path,
+and list/discover/prompt metadata is answered on the HTTP handler thread. The endpoint
+uses the same shared token as the TCP socket (#303): when a token exists every request
+requires `Authorization: Bearer <token>`, loopback included, and a missing or wrong
+token gets `401` with a typed `UNAUTHORIZED` refusal before dispatch. A non-loopback
+`FUSION_MCP_HTTP_HOST` without a token logs a refusal naming `--init-token`, shows it
+in a message box, and disables the HTTP listener without affecting startup or the
+legacy TCP socket. Loopback with no token needs no header, unchanged.
 
 The endpoint serves modern `2026-07-28` requests and legacy handshake clients on the
 same path:
@@ -109,8 +132,10 @@ Rules applied to every version:
 
 | Path | Role |
 | --- | --- |
-| `src/autodesk_fusion_mcp/server.py` | stdio transport: wires the canonical surface to the MCP SDK and the TCP connection |
-| `src/autodesk_fusion_mcp/connection.py` | TCP client, newline-delimited JSON, per-command timeouts |
+| `src/autodesk_fusion_mcp/server.py` | deprecated stdio sidecar: wires the canonical surface to the MCP SDK and the TCP connection; emits the stderr-only `--mode socket` warning |
+| `src/autodesk_fusion_mcp/connection.py` | deprecated TCP client, newline-delimited JSON, per-command timeouts; removed with TCP in 0.24.0 |
+| `src/autodesk_fusion_mcp/http_client.py` | client for the embedded HTTP endpoint used by the health/reload/audit scripts; bearer token and typed errors |
+| `src/autodesk_fusion_mcp/errors.py` | shared structured `FusionError` used by both transports |
 | `src/autodesk_fusion_mcp/tools.py` | package name for the add-in's canonical registry, plus its `mcp.types.Tool` conversion |
 | `src/autodesk_fusion_mcp/reporting.py` | package name for the add-in's canonical `report_issue` module |
 | `src/autodesk_fusion_mcp/_schema_gate.py` | package name for the add-in's stdlib JSON-Schema gate |
@@ -121,8 +146,8 @@ Rules applied to every version:
 | `src/autodesk_fusion_mcp/_token.py` | the shared token: filename, environment variables, comparison and refusals (imported the same way) |
 | `src/autodesk_fusion_mcp/mock.py` | `--mode mock` responses, so the envelope is testable without Fusion |
 | `src/autodesk_fusion_mcp/_canonical.py` | finds the add-in's `server/` directory and imports the canonical modules above through a private namespace package |
-| `addon/server/socket_server.py` | listener, per-client threads, framing, malformed-input handling, the token handshake |
-| `addon/server/http_server.py` | stateless Streamable HTTP MCP endpoint (dual-era JSON-RPC, bearer auth, Origin/Accept/header rules, bridge dispatch) |
+| `addon/server/socket_server.py` | deprecated TCP listener, per-client threads, framing, malformed-input handling, the token handshake; removed in 0.24.0 |
+| `addon/server/http_server.py` | the default transport: stateless Streamable HTTP MCP endpoint (dual-era JSON-RPC, bearer auth, Origin/Accept/header rules, bridge dispatch) |
 | `addon/server/token.py` | the shared token: filename, env names, constant-time comparison and the refusal factories (imported the same way) |
 | `addon/server/event_bridge.py` | CustomEvent bridge and the work queue |
 | `addon/server/command_handler.py` | the composed `CommandHandler`: `HandlerBase` plus one class per domain, declaring no command itself |

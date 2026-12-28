@@ -1,0 +1,330 @@
+"""The package's client for the add-in's embedded Streamable HTTP endpoint.
+
+Most cases run against the real ``StreamableHTTPServer`` on an ephemeral loopback
+port with a recording bridge, so the client and the endpoint negotiate the same wire
+format the scripts use.  Parser and refusal branches use small direct fixtures.
+"""
+
+from __future__ import annotations
+
+import pathlib
+import sys
+
+import pytest
+
+from autodesk_fusion_mcp import _token, http_client
+from autodesk_fusion_mcp.errors import FusionError
+from autodesk_fusion_mcp.http_client import (
+    HttpConnection,
+    _first_text,
+    _parse_error,
+    _parse_fields,
+)
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from addon.server import http_server as addon_http  # noqa: E402
+from addon.server.http_server import StreamableHTTPServer  # noqa: E402
+
+
+class RecordingBridge:
+    def __init__(self):
+        self.commands: list[dict] = []
+        self.timeouts: list[float] = []
+        self.reply: dict = {
+            "status": "success",
+            "result": {
+                "ok": True,
+                "app_version": "2707.1.38",
+                "active_document": "Plate",
+                "queue_depth": 2,
+            },
+        }
+
+    def submit(self, command: dict, timeout: float = 30.0) -> dict:
+        self.commands.append(command)
+        self.timeouts.append(timeout)
+        if command.get("type") == "ping":
+            return {
+                "status": "success",
+                "result": {"ok": True, "status": "pong"},
+            }
+        return self.reply
+
+
+@pytest.fixture
+def endpoint():
+    bridge = RecordingBridge()
+    server = StreamableHTTPServer(bridge, host="127.0.0.1", port=0)
+    assert server.start() is True
+    try:
+        yield server, bridge
+    finally:
+        server.stop()
+
+
+@pytest.fixture
+def clean_token(tmp_path, monkeypatch):
+    monkeypatch.delenv(_token.TOKEN_ENV, raising=False)
+    monkeypatch.setenv(_token.TOKEN_FILE_ENV, str(tmp_path / "absent"))
+
+
+def test_http_client_constants_match_the_addin_endpoint():
+    assert http_client.DEFAULT_HTTP_HOST == addon_http.DEFAULT_HTTP_HOST
+    assert http_client.DEFAULT_HTTP_PORT == addon_http.DEFAULT_HTTP_PORT
+    assert http_client.DEFAULT_HTTP_PATH == addon_http.DEFAULT_HTTP_PATH
+    assert http_client.HTTP_HOST_ENV == addon_http.HTTP_HOST_ENV
+    assert http_client.HTTP_PORT_ENV == addon_http.HTTP_PORT_ENV
+
+
+def test_environment_defaults_and_endpoint_format(monkeypatch, caplog):
+    monkeypatch.delenv(http_client.HTTP_HOST_ENV, raising=False)
+    monkeypatch.delenv(http_client.HTTP_PORT_ENV, raising=False)
+
+    assert http_client.default_host() == "127.0.0.1"
+    assert http_client.default_port() == 9877
+    assert http_client.format_endpoint() == "http://127.0.0.1:9877/mcp"
+
+    monkeypatch.setenv(http_client.HTTP_HOST_ENV, "::1")
+    monkeypatch.setenv(http_client.HTTP_PORT_ENV, "9999")
+    assert http_client.format_endpoint() == "http://[::1]:9999/mcp"
+    assert http_client.format_endpoint("10.0.0.5", 9878, "/mcp") == (
+        "http://10.0.0.5:9878/mcp"
+    )
+    assert HttpConnection(host="[::1]", port=1).host == "::1"
+
+
+def test_an_invalid_http_port_warns_and_falls_back(monkeypatch, caplog):
+    monkeypatch.setenv(http_client.HTTP_PORT_ENV, "not-a-port")
+
+    with caplog.at_level("WARNING", logger="autodesk_fusion_mcp.http_client"):
+        assert http_client.default_port() == 9877
+    assert "FUSION_MCP_HTTP_PORT" in caplog.text
+
+
+def test_parse_fields_handles_scalars_and_ignores_nested_sections():
+    text = "\n".join(
+        [
+            "**execute_code** OK",
+            "  executed: True",
+            '  result: {"reloaded": true}',
+            "  output: ",
+            "  count: -2",
+            "  absent: None",
+            "  ready: False",
+            "  hints:",
+            "    - ignored",
+            "  deltas:",
+            "    body_count: 1 → 2 (Δ+1)",
+            "  malformed",
+        ]
+    )
+
+    assert _parse_fields(text) == {
+        "executed": True,
+        "result": '{"reloaded": true}',
+        "output": "",
+        "count": -2,
+        "absent": None,
+        "ready": False,
+    }
+
+
+def test_parse_error_reads_header_message_hints_and_traceback():
+    text = "\n".join(
+        [
+            "**health** ERROR (BODY_NOT_FOUND)",
+            "  Body 'Nope' not found",
+            "  hints:",
+            "    - call get_scene_info",
+            "    - check the name",
+            "",
+            "traceback:",
+            "Traceback (most recent call last):",
+            "  boom",
+        ]
+    )
+
+    exc = _parse_error("health", text)
+
+    assert exc.error_kind == "BODY_NOT_FOUND"
+    assert str(exc) == "Body 'Nope' not found"
+    assert exc.hints == ["call get_scene_info", "check the name"]
+    assert exc.traceback.startswith("Traceback")
+    fallback = _parse_error("health", "plain failure")
+    assert fallback.error_kind == "UNKNOWN"
+    assert str(fallback) == "plain failure"
+
+
+def test_first_text_requires_a_text_block():
+    with pytest.raises(FusionError) as raised:
+        _first_text({"content": [{"type": "image", "data": "x"}]})
+    assert raised.value.error_kind == "INTERNAL_ERROR"
+
+
+def test_connect_ping_and_health_round_trip(endpoint, clean_token):
+    server, bridge = endpoint
+    conn = HttpConnection(host="127.0.0.1", port=server.port)
+
+    assert conn.connect() is True
+    assert conn.connected is True
+    assert conn.connect() is True, "a second connect reuses the logical connection"
+    assert conn.ping() is True
+    assert conn.endpoint == f"http://127.0.0.1:{server.port}/mcp"
+    assert bridge.commands[0]["type"] == "ping"
+
+    reply = conn.health(timeout=3.0)
+
+    assert reply == {
+        "ok": True,
+        "app_version": "2707.1.38",
+        "active_document": "Plate",
+        "queue_depth": 2,
+    }
+    assert bridge.commands[-1] == {"type": "health", "params": {}}
+    assert bridge.timeouts[-1] == 5.0, "health keeps the endpoint's short bound"
+    conn.disconnect()
+    assert conn.connected is False
+    assert conn.reconnect() is True
+
+
+def test_connect_returns_false_when_nothing_listens(clean_token):
+    server = StreamableHTTPServer(RecordingBridge(), host="127.0.0.1", port=0)
+    assert server.start() is True
+    port = server.port
+    server.stop()
+    conn = HttpConnection(host="127.0.0.1", port=port, timeout=0.5)
+
+    assert conn.connect() is False
+    assert conn.ping() is False
+    assert conn.connected is False
+
+
+def test_call_tool_fields_parses_execute_code_result(endpoint, clean_token):
+    server, bridge = endpoint
+    bridge.reply = {
+        "status": "success",
+        "result": {
+            "executed": True,
+            "result": '{"reloaded": true}',
+            "output": "",
+        },
+    }
+    conn = HttpConnection(host="127.0.0.1", port=server.port)
+
+    fields = conn.call_tool_fields("execute_code", {"code": "1"})
+
+    assert fields == {
+        "executed": True,
+        "result": '{"reloaded": true}',
+        "output": "",
+    }
+    assert bridge.commands[-1] == {
+        "type": "execute_code",
+        "params": {"code": "1"},
+    }
+
+
+def test_a_tool_error_becomes_a_typed_fusion_error(endpoint, clean_token):
+    server, bridge = endpoint
+    bridge.reply = {
+        "status": "success",
+        "result": {
+            "ok": False,
+            "error_kind": "BODY_NOT_FOUND",
+            "error_message": "Body 'Nope' not found",
+            "hints": ["call get_scene_info"],
+            "traceback": "Traceback (most recent call last):\n  boom",
+        },
+    }
+    conn = HttpConnection(host="127.0.0.1", port=server.port)
+
+    with pytest.raises(FusionError) as raised:
+        conn.call_tool_fields("get_object_info", {"name": "Nope"})
+
+    assert raised.value.error_kind == "BODY_NOT_FOUND"
+    assert str(raised.value) == "Body 'Nope' not found"
+    assert raised.value.hints == ["call get_scene_info"]
+    assert raised.value.traceback.startswith("Traceback")
+
+
+def test_bearer_token_is_sent_when_configured(endpoint, clean_token, monkeypatch):
+    server, _bridge = endpoint
+    token = "a" * 64
+    server.token = token
+    conn = HttpConnection(host="127.0.0.1", port=server.port)
+    with pytest.raises(FusionError) as refused:
+        conn.connect()
+    assert refused.value.error_kind == "UNAUTHORIZED"
+    assert refused.value.hints
+
+    monkeypatch.setenv(_token.TOKEN_ENV, token)
+    assert conn.connect() is True
+    assert conn.ping() is True
+
+
+def test_http_refusals_and_malformed_replies_are_errors(endpoint, clean_token):
+    server, _bridge = endpoint
+    conn = HttpConnection(host="127.0.0.1", port=server.port, path="/wrong")
+    with pytest.raises(FusionError) as not_found:
+        conn.connect()
+    assert not_found.value.error_kind == "UNKNOWN"
+    assert "HTTP 404" in str(not_found.value)
+
+    good_path = HttpConnection(host="127.0.0.1", port=server.port)
+    with pytest.raises(FusionError) as unknown_method:
+        good_path._request("no/such/method", {}, timeout=5.0)
+    assert "Method not found" in str(unknown_method.value)
+
+    with pytest.raises(FusionError) as non_json:
+        good_path._parse_response(200, b"not json")
+    assert "non-JSON" in str(non_json.value)
+    with pytest.raises(FusionError) as no_result:
+        good_path._parse_response(200, b'{"jsonrpc":"2.0","id":1}')
+    assert "without a result" in str(no_result.value)
+    with pytest.raises(FusionError) as server_error:
+        good_path._parse_response(500, b'{"error":{"code":-32603,"message":"boom"}}')
+    assert "boom" in str(server_error.value)
+    with pytest.raises(FusionError) as plain_error:
+        good_path._parse_response(503, b"")
+    assert "HTTP 503" in str(plain_error.value)
+
+
+def test_transport_exceptions_become_connection_errors(monkeypatch):
+    class BrokenConnection:
+        def __init__(self, *args, **kwargs):
+            self.closed = False
+
+        def request(self, *args, **kwargs):
+            raise TimeoutError("timed out")
+
+        def close(self):
+            self.closed = True
+
+    monkeypatch.setattr(http_client.http.client, "HTTPConnection", BrokenConnection)
+    conn = HttpConnection(host="127.0.0.1", port=9877)
+
+    with pytest.raises(ConnectionError, match="timed out"):
+        conn._request("ping", {}, timeout=0.1)
+
+
+def test_unreachable_health_still_maps_through_transport(monkeypatch):
+    """Health's timeout is a transport failure; the caller maps it to NO_ANSWER."""
+
+    class BrokenConnection:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def request(self, *args, **kwargs):
+            raise ConnectionRefusedError("refused")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(http_client.http.client, "HTTPConnection", BrokenConnection)
+    conn = HttpConnection(host="127.0.0.1", port=9877)
+
+    with pytest.raises(ConnectionError):
+        conn.health()

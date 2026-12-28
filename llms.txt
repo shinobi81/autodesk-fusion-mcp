@@ -3,6 +3,9 @@
 > MCP server that lets AI coding agents drive Autodesk Fusion: primitives,
 > sketching, features, assemblies, sheet metal, CAM, measurement and export —
 > 106 tools over the Model Context Protocol, with errors returned as structured data.
+> The Fusion add-in serves them on its embedded Streamable HTTP endpoint
+> `http://127.0.0.1:9877/mcp`; the `--mode socket` TCP sidecar is deprecated through
+> 0.23.x and removed in 0.24.0 (see docs/DEPRECATIONS.md).
 
 ## Start here
 
@@ -18,8 +21,11 @@
   dev setup, the PR rules (`main` needs a reviewed PR), and the release process.
 
 - [docs/ARCHITECTURE.md](https://github.com/shinobi81/autodesk-fusion-mcp/blob/main/docs/ARCHITECTURE.md):
-  the main-thread bridge, the error envelope, and the sketch/undo semantics that
-  surprise people.
+  the embedded HTTP endpoint, the main-thread bridge, the error envelope, and the
+  sketch/undo semantics that surprise people.
+- [docs/DEPRECATIONS.md](https://github.com/shinobi81/autodesk-fusion-mcp/blob/main/docs/DEPRECATIONS.md):
+  the 0.23.x HTTP default, the deprecated TCP socket and --mode socket, the 0.24.0
+  removal and the migration steps for tooling and LAN clients.
 - [SUPPORT.md](https://github.com/shinobi81/autodesk-fusion-mcp/blob/main/SUPPORT.md):
   where to ask what.
 
@@ -27,7 +33,7 @@
 
 - [SECURITY.md](https://github.com/shinobi81/autodesk-fusion-mcp/blob/main/SECURITY.md):
   private reporting, supported versions, and the deliberate local-trust model of the
-  add-in socket.
+  add-in's HTTP and legacy TCP endpoints.
 - [CHANGELOG.md](https://github.com/shinobi81/autodesk-fusion-mcp/blob/main/CHANGELOG.md):
   what changed in each tagged release.
 - [THIRD-PARTY-NOTICES.md](https://github.com/shinobi81/autodesk-fusion-mcp/blob/main/THIRD-PARTY-NOTICES.md):

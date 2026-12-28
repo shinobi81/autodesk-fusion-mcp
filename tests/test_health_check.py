@@ -15,7 +15,7 @@ import pathlib
 
 import pytest
 
-from autodesk_fusion_mcp.connection import FusionError
+from autodesk_fusion_mcp.errors import FusionError
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
@@ -59,14 +59,18 @@ class FakeConnection:
         self.kwargs = kwargs
         # The script's "nothing listening" message names them.
         self.host = kwargs.get("host", "127.0.0.1")
-        self.port = kwargs.get("port", 9876)
+        self.port = kwargs.get("port", 9877)
         self.disconnected = False
         if record is not None:
             record.append(kwargs)
 
+    @property
+    def endpoint(self) -> str:
+        return f"http://{self.host}:{self.port}/mcp"
+
     def connect(self) -> bool:
-        # A token refusal is raised out of connect (#253), not answered as False: the
-        # socket is up and the credential is what failed, which is a third report.
+        # A token refusal is raised out of connect (#253/#303), not answered as False:
+        # the endpoint is up and the credential is what failed, a third report.
         if self.connect_raises is not None:
             raise self.connect_raises
         return self.connects
@@ -88,7 +92,7 @@ def connection_factory(monkeypatch):
         calls: list[dict] = []
         monkeypatch.setattr(
             CHECK,
-            "FusionConnection",
+            "HttpConnection",
             lambda **kwargs: FakeConnection(record=calls, **options, **kwargs),
         )
         return calls
@@ -103,8 +107,7 @@ def test_a_good_reply_exits_zero(connection_factory):
 
 
 def test_an_add_in_side_failure_is_not_success(connection_factory, capsys):
-    """`send_command` raises only for transport errors, so an `ok: false` body is the
-    script's own to read - and reading it as success is a false green."""
+    """An add-in-side failure is not success, whichever transport shapes it."""
     connection_factory(
         reply={"ok": False, "error_kind": "INTERNAL_ERROR", "error_message": "boom"}
     )
@@ -138,7 +141,7 @@ def test_a_missing_command_says_to_reload(connection_factory, capsys):
 
 
 def test_a_token_refusal_is_exit_one_with_its_hints(connection_factory, capsys):
-    """A refusal is not "nothing listening": the socket answered, the token did not."""
+    """A refusal is not "nothing listening": the endpoint answered, not the token."""
     refusal = FusionError(
         "The Fusion add-in requires a socket token",
         error_kind="UNAUTHORIZED",
@@ -190,7 +193,7 @@ def test_watch_mode_reports_the_first_failure_not_the_last(monkeypatch):
                 raise reply
             return reply
 
-    monkeypatch.setattr(CHECK, "FusionConnection", lambda **_: _Flaky())
+    monkeypatch.setattr(CHECK, "HttpConnection", lambda **_: _Flaky())
 
     assert CHECK.main(["--interval", "0", "-n", "2"]) == 1
 
@@ -204,7 +207,7 @@ def test_the_timeout_flag_reaches_the_client(monkeypatch):
             seen.append(timeout)
             return GOOD
 
-    monkeypatch.setattr(CHECK, "FusionConnection", lambda **_: _Recording())
+    monkeypatch.setattr(CHECK, "HttpConnection", lambda **_: _Recording())
 
     assert CHECK.main(["--timeout", "3"]) == 0
     assert seen == [3.0], seen
@@ -245,8 +248,22 @@ def test_a_failed_command_is_reported_as_an_answer_not_a_wedge(
     assert report["ok"] is False
 
 
-def test_the_socket_is_released_after_the_poll(monkeypatch):
-    """A poll that leaves its socket open leaks one per supervisor run."""
+def test_a_typed_tool_error_still_counts_as_an_answer(connection_factory, capsys):
+    """HTTP tool errors arrive as FusionError; an add-in failure is still an answer."""
+    connection_factory(raises=FusionError("boom", "INTERNAL_ERROR"))
+
+    assert CHECK.main(["--json"]) == 1
+    report = json.loads(capsys.readouterr().out.strip())
+    assert report == {
+        "answered": True,
+        "ok": False,
+        "error_kind": "INTERNAL_ERROR",
+        "error": "boom",
+    }
+
+
+def test_the_connection_is_released_after_the_poll(monkeypatch):
+    """A poll that leaves its logical connection open leaks state per supervisor run."""
     made: list = []
 
     def factory(**kwargs):
@@ -254,7 +271,7 @@ def test_the_socket_is_released_after_the_poll(monkeypatch):
         made.append(connection)
         return connection
 
-    monkeypatch.setattr(CHECK, "FusionConnection", factory)
+    monkeypatch.setattr(CHECK, "HttpConnection", factory)
 
     assert CHECK.main([]) == 0
     assert made and all(c.disconnected for c in made)
