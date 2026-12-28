@@ -7,6 +7,55 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 Versions before 0.3.0 use the shared date 2026-11-01, the day this project was tagged
 and published; they are the fork history.
 
+## [0.22.0] - 2026-12-28
+
+A **minor**: #290 renames or drops the reply keys mock mode answers on 20 sketch,
+assembly, inspection, parameter, export and `delete_all` tools - the same class of
+change #281 took as 0.20.0's minor, so a client reading the old mock keys must
+update. #292 (`add_constraint` `coincident` moved off an `UNKNOWN` refusal) and #293
+(the view sheet's `isFitView` snapshot) would be a patch, and #284 (CI action pins)
+a `none`.
+
+### Changed
+
+- **Mock replies for the remaining tools answer the add-in's exact key set** (#282,
+  #290). `create_sketch` adds `z_offset`; `draw_rectangle` answers `sketch` and
+  carries `ignored_z`/`note` when a z was dropped; `add_constraint`, `add_dimension`,
+  `offset_curve`, `trim_curve` and `extend_curve` answer `sketch` and their own
+  fields; `draw_circle` adds `center`; `draw_line` answers 3-value `start`/`end`;
+  `draw_arc` drops `center`; `draw_spline` answers `points_count`; `create_polygon`
+  matches the handler's keys; `create_component` answers `created`/`name`;
+  `add_joint` and `create_as_built_joint` answer the full joint report;
+  `create_rigid_group` answers `created`/`component_count`; `measure_distance` and
+  `measure_angle` drop the echoed entities; `create_section_analysis` answers
+  `created`; `check_interference` answers `interferences`/`count`; `set_appearance`
+  answers `applied`/`target`/`appearance`; `get_parameters` adds `count` and
+  cm-valued rows; `create_parameter` drops `comment`; `export_f3d` answers
+  `exported`; `delete_all` answers `deleted`/`remaining`/`errors`. The reply-key
+  parity test now covers all of them.
+- **Parameter-only refusals are shared by handler and mock and judged before any
+  design read** (#231, #290). An unknown `operation` on `extrude`, `revolve`,
+  `sweep`, `loft` and `boolean_operation`, an invalid `design_type`, unknown joint
+  axes and a one-profile loft answer `INVALID_INPUT` from one rule in
+  `addon/server/rules.py` even with no active design - mock no longer answers
+  `ok: true` for an unknown operation, and the `operation_not_judged` divergence is
+  removed.
+
+### Fixed
+
+- **`add_constraint` `coincident` resolves `entity_one` as a sketch point** (#291,
+  #292). The handler passed two curves to `constraints.addCoincident`, which takes
+  a `SketchPoint` first, so a live call failed as `UNKNOWN` with a raw SWIG
+  `TypeError`. `coincident` now resolves `entity_one` against `sketch.sketchPoints`
+  like `midpoint` and passes the curve `entity_two` names; mock and the schema
+  judge point-first types with point wording, and the fake rejects a curve in the
+  point slot.
+- **`export_view_sheet` snapshots and restores the caller's `isFitView`** (#186,
+  #293). `_apply_view` sets `isFitView = True` per view while the camera snapshot
+  carried only `eye`, `target`, `up` and `cameraType`; the flag now joins the
+  snapshot and the restore. Measured transient on 2707.1.23 and 2707.1.38, so this
+  hardens the snapshot shape rather than a reproduced caller-visible leak.
+
 ## [0.21.0] - 2026-12-27
 
 A **minor**: #288 migrates the server to the MCP Python SDK v2 and moves answer
@@ -1804,6 +1853,7 @@ reporting a result it had only echoed back.
 - First tagged release: the MCP server, the Fusion add-in, 90+ tools, mock mode, and
   the structured error envelope (`ok`, `error_kind`, `hints`, `traceback`).
 
+[0.22.0]: https://github.com/shinobi81/autodesk-fusion-mcp/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/shinobi81/autodesk-fusion-mcp/compare/v0.20.1...v0.21.0
 [0.20.1]: https://github.com/shinobi81/autodesk-fusion-mcp/compare/v0.20.0...v0.20.1
 [0.20.0]: https://github.com/shinobi81/autodesk-fusion-mcp/compare/v0.19.0...v0.20.0
