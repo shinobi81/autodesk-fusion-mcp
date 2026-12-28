@@ -126,9 +126,9 @@ GET/DELETE).
 
 **Stateless HTTP fits the existing bridge naturally.** The add-in's EventBridge is
 already process-global: every non-`ping` command is one `WorkItem` queued to Fusion's
-main thread and every client blocks on its own `threading.Event`. The embedded HTTP handler thread
-can call `bridge.submit(...)` exactly as socket threads do today. Nothing needs a
-per-client session or a per-connection handshake.
+main thread and every client blocks on its own `threading.Event`. The embedded HTTP
+handler thread can call `bridge.submit(...)` exactly as socket threads do today.
+Nothing needs a per-client session or a per-connection handshake.
 
 - **No session state.** `2026-07-28` has no sessions at all; legacy clients get a
   stateless `initialize` result with no `Mcp-Session-Id`. Each later legacy request is
@@ -151,13 +151,13 @@ per-client session or a per-connection handshake.
   envelope stay. HTTP request threads wait on the same `WorkItem`; a mutation is never
   retried by the server. Cancellation stays wait-driven: the `WorkItem` is marked
   cancelled when its wait expires or when the bridge stops, and `drain_queue` skips a
-  cancelled item that has not started. With JSON responses there is no response stream to observe a client
-  disconnect while the handler is blocked in `submit`; a disconnect is noticed only
-  when the response write fails, after the command may have run (or may still be
-  queued). Once Fusion's main thread has started an operation it cannot be interrupted
-  safely, so it may complete; callers call `get_scene_info` before retrying. This is
-  the same "never retry mutations" contract as the socket; progress notifications are
-  not part of this endpoint.
+  cancelled item that has not started. With JSON responses there is no response
+  stream to observe a client disconnect while the handler is blocked in `submit`; a
+  disconnect is noticed only when the response write fails, after the command may have
+  run (or may still be queued). Once Fusion's main thread has started an operation it
+  cannot be interrupted safely, so it may complete; callers call `get_scene_info`
+  before retrying. This is the same "never retry mutations" contract as the socket;
+  progress notifications are not part of this endpoint.
 - **Missing document / errors.** The existing error envelope (`ok: false`,
   `error_kind`, `hints`, `traceback`) becomes the tool result's `isError` content;
   protocol-level faults (bad JSON, header mismatch, unsupported version, unknown
@@ -215,8 +215,8 @@ per-client session or a per-connection handshake.
   `reporting.py` and the journal into the add-in, reads the version from the add-in
   manifest, and keeps the repo override and `gh` token/link filing best-effort from
   Fusion's process (the user's `PATH`/credentials; a GUI launch may not see a shell
-  `PATH`, so the prefilled-link fallback stays part of the contract). The journal dies with Fusion, as it dies with
-  the sidecar today.
+  `PATH`, so the prefilled-link fallback stays part of the contract). The journal
+  dies with Fusion, as it dies with the sidecar today.
 - **`connection.py` and TCP-dependent dev tooling.** `FusionConnection` remains through
   0.23.x for the sidecar and for `scripts/health_check.py`, `scripts/reload_addin.py`
   and `scripts/check_fusion_api.py`; `scripts/install-addon.sh`'s `localhost:9876`
