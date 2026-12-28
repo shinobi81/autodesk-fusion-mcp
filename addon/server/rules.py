@@ -353,7 +353,8 @@ MOCK_DIVERGENCES: dict[str, str] = {
         "bare name several components share answers ok where the add-in refuses it "
         "as BODY_AMBIGUOUS (that takes the live bodies to see); an index range or "
         "body_index (edge, face or body) needs the live body too, so mock answers "
-        "ok for a stale index"
+        "ok for a stale index; mock also has no design-type state, so a direct "
+        "set_design_type does not change what get_design_type answers"
     ),
     "revolve_axis_snap": (
         "mock echoes the requested axis; the add-in snaps it to the profile's "

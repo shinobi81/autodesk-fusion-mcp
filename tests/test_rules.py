@@ -1790,30 +1790,36 @@ def test_a_second_axis_the_motion_ignores_or_treats_as_absent_is_accepted(
     assert refused["ok"] is True
 
 
-def test_a_usable_joint_axis_is_refused_by_neither_side():
+def test_a_usable_joint_axis_is_refused_by_neither_side(bound_handler):
     assert set(mock._MOCK_WORLD_AXES) == set(rules.JOINT_AXES)
+    handler = bound_handler(_joint_axis_design())
     for axis in rules.JOINT_AXES:
         assert rules.joint_axis_refusal(axis) is None
         params = {
-            "joint_type": "ball",
+            "joint_type": "slider",
             "axis": axis,
-            "second_axis": axis,
             "component_one": "A",
             "component_two": "B",
+            "body_one": "ABody",
             "face_one": 0,
+            "body_two": "BBody",
             "face_two": 0,
         }
         assert rules.joint_axes_refusal(params) is None
+        assert handler.add_joint(**params)["joint_type"] == "slider"
         assert mock.mock_command("add_joint", params)["ok"] is True
     rigid = {
         "joint_type": "rigid",
         "axis": "w",
         "component_one": "A",
         "component_two": "B",
+        "body_one": "ABody",
         "face_one": 0,
+        "body_two": "BBody",
         "face_two": 0,
     }
     assert rules.joint_axes_refusal(rigid) is None
+    assert handler.add_joint(**rigid)["joint_type"] == "rigid"
     assert mock.mock_command("add_joint", rigid)["ok"] is True
 
 
@@ -1873,8 +1879,9 @@ def test_two_faults_at_once_earn_the_same_refusal_on_both_sides(
 ):
     """Precedence is part of the contract, so it is pinned where the two orders live.
 
-    The handler raises the selector refusal first, before it reads a design; mock
-    mode's chain has to list the rules in that same order.
+    The handler raises the selector refusal first, then the joint axis refusal,
+    before it reads a design; mock mode's chain has to list the rules in that same
+    order.
     """
     with pytest.raises(addon_hints.Refusal) as raised:
         getattr(bare_handler, method)(**params)
