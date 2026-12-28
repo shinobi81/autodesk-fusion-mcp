@@ -1618,9 +1618,30 @@ def test_bind_refusal_is_unauthorized_and_names_init_token():
     assert refusal.error_kind == "UNAUTHORIZED"
     assert refusal.error_kind in addon_hints._KNOWN_KINDS
     assert "--init-token" in str(refusal)
+    assert "303" not in str(refusal)
     joined = " ".join((str(refusal), *refusal.hints))
     assert "FUSION_MCP_HTTP_HOST" in joined
     assert addon_token.TOKEN_FILE_ENV in joined
+
+
+def test_allowed_origins_include_the_configured_lan_host():
+    server = StreamableHTTPServer(_RecordingBridge(), host="192.168.1.42", port=9877)
+    origins = server.allowed_origins()
+    assert origins == {
+        "http://127.0.0.1:9877",
+        "http://localhost:9877",
+        "http://192.168.1.42:9877",
+    }
+    assert server.origin_allowed(["http://192.168.1.42:9877"]) is True
+    assert server.origin_allowed(["http://192.168.1.99:9877"]) is False
+
+
+def test_unsupported_attribute_lookup_raises_attribute_error():
+    request = object.__new__(addon_http._MCPRequest)
+    assert request.do_NOPE.__func__ is addon_http._MCPRequest._non_post
+    with pytest.raises(AttributeError) as raised:
+        getattr(request, "miss" + "ing")
+    assert "object has no attribute 'missing'" in str(raised.value)
 
 
 @pytest.mark.parametrize(

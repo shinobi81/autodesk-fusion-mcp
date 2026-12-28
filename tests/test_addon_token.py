@@ -97,10 +97,14 @@ def test_a_blank_file_reads_as_not_configured(home, content):
 
 
 def test_a_blank_variable_is_not_a_token(home, monkeypatch):
-    """``FUSION_MCP_TOKEN=""`` is a variable that was set to nothing, not a secret."""
+    """``FUSION_MCP_TOKEN=""`` falls through to the file, which may hold a secret."""
+    _write(home / token.TOKEN_FILENAME, _HEX)
     monkeypatch.setenv(token.TOKEN_ENV, "")
 
-    assert token.read_token() is None
+    assert token.read_token() == _HEX
+
+    monkeypatch.setenv(token.TOKEN_ENV, "   ")
+    assert token.read_token() == _HEX
 
 
 def test_a_missing_file_reads_as_not_configured(home):
@@ -120,7 +124,9 @@ def test_a_file_that_is_not_utf8_reads_as_not_configured(home, caplog):
     with caplog.at_level("WARNING", logger="autodeskfusionmcp.token"):
         assert token.read_token() is None
 
-    assert any("socket token file" in record.message for record in caplog.records)
+    assert any(
+        "Cannot read the token file" in record.message for record in caplog.records
+    )
 
 
 def test_an_unreadable_file_is_reported_and_reads_as_not_configured(home, caplog):
@@ -130,9 +136,9 @@ def test_an_unreadable_file_is_reported_and_reads_as_not_configured(home, caplog
     with caplog.at_level("WARNING", logger="autodeskfusionmcp.token"):
         assert token.read_token() is None
 
-    assert any("socket token file" in record.message for record in caplog.records), (
-        "a file that cannot be read must be logged, not silently ignored"
-    )
+    assert any(
+        "Cannot read the token file" in record.message for record in caplog.records
+    ), "a file that cannot be read must be logged, not silently ignored"
 
 
 # ---------------------------------------------------------------------------
@@ -262,13 +268,32 @@ def test_bind_policy_resolves_both_surfaces_from_one_token(home):
     assert token.bind_policy("127.0.0.1", None, http=True) == (None, None)
     assert token.bind_policy("0.0.0.0", _HEX, http=True) == (_HEX, None)
 
+    for blank in ("", "   "):
+        assert token.bind_policy("127.0.0.1", blank) == (None, None)
+        configured, refusal = token.bind_policy("0.0.0.0", blank)
+        assert configured is None
+        assert refusal is not None
+        assert refusal.error_kind == "UNAUTHORIZED"
+        assert refusal.hints == token.bind_refusal("0.0.0.0").hints
+        configured, refusal = token.bind_policy("0.0.0.0", blank, http=True)
+        assert configured is None
+        assert refusal is not None
+        assert refusal.error_kind == "UNAUTHORIZED"
+        assert refusal.hints == token.http_bind_refusal("0.0.0.0").hints
+
     configured, refusal = token.bind_policy("0.0.0.0", None)
     assert configured is None
+    assert refusal is not None
     assert str(refusal) == str(token.bind_refusal("0.0.0.0"))
+    assert refusal.error_kind == token.bind_refusal("0.0.0.0").error_kind
+    assert refusal.hints == token.bind_refusal("0.0.0.0").hints
 
     configured, refusal = token.bind_policy("0.0.0.0", None, http=True)
     assert configured is None
+    assert refusal is not None
     assert str(refusal) == str(token.http_bind_refusal("0.0.0.0"))
+    assert refusal.error_kind == "UNAUTHORIZED"
+    assert refusal.hints == token.http_bind_refusal("0.0.0.0").hints
 
 
 def test_the_http_start_up_refusal_names_the_http_variable_and_way_out(
@@ -282,7 +307,7 @@ def test_the_http_start_up_refusal_names_the_http_variable_and_way_out(
     assert refusal.error_kind == "UNAUTHORIZED"
     assert str(tmp_path / "t") in joined
     assert token.TOKEN_FILE_ENV in joined
-    assert token.TOKEN_ENV in joined
+    assert f"{token.TOKEN_ENV} overrides" in joined
     assert "FUSION_MCP_HTTP_HOST" in joined
     assert "--init-token" in joined
     assert "Bearer" in joined
@@ -352,7 +377,8 @@ def test_the_wire_refusal_names_the_file_the_variable_and_the_flag(home, monkeyp
     joined = " ".join((str(refusal), *refusal.hints))
     assert "--init-token" in joined
     assert token.TOKEN_FILE_ENV in joined
-    assert token.TOKEN_ENV in joined
+    assert f"{token.TOKEN_ENV} overrides" in joined
+    assert str(Path.home()) not in joined
 
 
 def test_the_wire_refusal_takes_no_fault_to_distinguish():
@@ -372,8 +398,8 @@ def test_the_http_wire_refusal_names_bearer_and_does_not_leak_the_home_path(home
     assert refusal.error_kind == "UNAUTHORIZED"
     assert "--init-token" in joined
     assert "Authorization: Bearer" in joined
-    assert token.TOKEN_ENV in joined
-    assert token.TOKEN_FILE_ENV in joined
+    assert f"{token.TOKEN_ENV} on the add-in supplies" in joined
+    assert f"{token.TOKEN_FILE_ENV} overrides" in joined
     assert str(Path.home()) not in joined
     assert "socket token" not in str(refusal)
     assert inspect.signature(token.http_token_refusal).parameters == {}
@@ -658,3 +684,4 @@ def test_run_refuses_a_public_bind_without_a_token(
     assert addin._server is None, "a construction would have left the sentinel here"
     assert len(ui.boxes) == 1, ui.boxes
     assert "--init-token" in ui.boxes[0]
+    assert token.TOKEN_FILE_ENV in ui.boxes[0]

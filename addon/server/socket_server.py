@@ -46,8 +46,8 @@ class AutodeskFusionMCPServer:
         #: Captured at construction: the add-in reads the file once at start-up, so a
         #: rotated token needs the add-in **restarted**.  ``scripts/reload_addin.py``
         #: cannot do it - it does not reload this module, and even a reload would leave
-        #: this string as it was.
-        self.token = token
+        #: this string as it was.  A blank string is no token, matching ``bind_policy``.
+        self.token = token.strip() if isinstance(token, str) and token.strip() else None
         self._bridge = event_bridge
         self._running = False
         self._socket = None

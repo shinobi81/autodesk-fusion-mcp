@@ -51,8 +51,9 @@ handler thread. The endpoint uses the same shared token as the TCP socket (#303)
 a token exists every request requires `Authorization: Bearer <token>`, loopback
 included, and a missing or wrong token gets `401` with a typed `UNAUTHORIZED` refusal
 before dispatch. A non-loopback `FUSION_MCP_HTTP_HOST` without a token logs a refusal
-naming `--init-token` and disables the HTTP listener without affecting startup or the
-legacy TCP socket. Loopback with no token needs no header, unchanged.
+naming `--init-token`, shows it in a message box, and disables the HTTP listener
+without affecting startup or the legacy TCP socket. Loopback with no token needs no
+header, unchanged.
 
 The endpoint serves modern `2026-07-28` requests and legacy handshake clients on the
 same path:
@@ -91,8 +92,9 @@ Rules applied to every version:
   a token-armed listener gets `401` first). A request with an `Origin` header is allowed
   only for this listener's endpoint (`http://127.0.0.1:<port>`,
   `http://localhost:<port>` or the configured host); any other `Origin` gets `403`. A
-  missing `Origin` (the normal CLI case) is allowed. Browser clients binding a LAN host
-  should name that IP rather than `0.0.0.0` so the `Origin` matches.
+  missing `Origin` (the normal CLI case) is allowed. A browser client on a LAN bind
+  needs `FUSION_MCP_HTTP_HOST` named to that LAN IP rather than `0.0.0.0` so the
+  `Origin` matches; the configured host plus `127.0.0.1` and `localhost` are allowed.
 - **Version routing**: `MCP-Protocol-Version: 2026-07-28` selects the modern path; a
   handshake version or an absent header selects the legacy path. Any other value gets
   `400` with `UnsupportedProtocolVersionError` listing `["2026-07-28", "2025-11-25",

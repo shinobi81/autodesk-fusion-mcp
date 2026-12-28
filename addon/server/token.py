@@ -97,7 +97,7 @@ def _read_token_file() -> str | None:
     except FileNotFoundError:
         return None
     except (OSError, UnicodeDecodeError) as exc:
-        log.warning("Cannot read the socket token file %s: %s", path, exc)
+        log.warning("Cannot read the token file %s: %s", path, exc)
         return None
     return text.strip() or None
 
@@ -157,7 +157,9 @@ def bind_policy(
     *token* is the already-resolved secret, so one startup read serves both listeners.
     *http* selects the HTTP refusal text; the policy and secret are the same.
     """
-    if token is not None:
+    if isinstance(token, str):
+        token = token.strip()
+    if token:
         return token, None
     if is_loopback(host):
         return None, None
@@ -212,7 +214,7 @@ def bind_refusal(host: str) -> _hints.Refusal:
     return _hints.Refusal(
         "UNAUTHORIZED",
         f"Refusing to listen on {host} without a socket token - run "
-        "`autodesk-fusion-mcp --init-token` first",
+        "`autodesk-fusion-mcp --init-token`, then restart the add-in",
         hints=(
             f"It is written to {token_path()} ({TOKEN_FILE_ENV} overrides the path).",
             f"The add-in and the MCP server both read that file; {TOKEN_ENV} overrides "
@@ -228,7 +230,7 @@ def http_bind_refusal(host: str) -> _hints.Refusal:
     return _hints.Refusal(
         "UNAUTHORIZED",
         f"Refusing to listen for Streamable HTTP on {host} without a token - run "
-        "`autodesk-fusion-mcp --init-token` first",
+        "`autodesk-fusion-mcp --init-token`, then restart the add-in",
         hints=(
             f"It is written to {token_path()} ({TOKEN_FILE_ENV} overrides the path).",
             f"The add-in reads that file; configure the HTTP client to send the value "
@@ -256,7 +258,8 @@ def http_token_refusal() -> _hints.Refusal:
             "Create it once with `autodesk-fusion-mcp --init-token`, then restart the "
             "add-in.",
             f"Send it on every request as `Authorization: Bearer <token>`; "
-            f"{TOKEN_ENV} or {TOKEN_FILE_ENV} on the add-in chooses the value.",
+            f"{TOKEN_ENV} on the add-in supplies the value and {TOKEN_FILE_ENV} "
+            "overrides the path.",
             "The token file lives in the add-in user's home directory unless "
             f"{TOKEN_FILE_ENV} points elsewhere.",
         ),
@@ -278,7 +281,8 @@ def token_refusal() -> _hints.Refusal:
         hints=(
             "Create it once with `autodesk-fusion-mcp --init-token`, then restart the "
             "add-in.",
-            f"Both ends read {token_path()}; {TOKEN_FILE_ENV} overrides the path.",
+            "The token file lives in the add-in user's home directory unless "
+            f"{TOKEN_FILE_ENV} points elsewhere.",
             f"{TOKEN_ENV} overrides the file with the value, for containers.",
         ),
     )

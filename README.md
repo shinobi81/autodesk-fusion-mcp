@@ -233,14 +233,16 @@ first-frame handshake and the HTTP endpoint requires `Authorization: Bearer <tok
 every request before any dispatch; a missing or wrong token gets HTTP `401` and a typed
 `UNAUTHORIZED` refusal. HTTP also keeps `Origin` validation: a request bearing a
 foreign `Origin` gets `403` once authenticated, and a missing `Origin` (the normal CLI
-case) is allowed. An `Origin` must match the configured host, so a browser client
-against a `0.0.0.0` bind should target the LAN IP bound explicitly instead. Two
-environment variables override the file: `FUSION_MCP_TOKEN_FILE` points somewhere else,
-and `FUSION_MCP_TOKEN` supplies the value itself (containers). `--init-token` refuses
-to replace an existing token without `--force`, and the add-in reads the token once at
-start-up, so **restart it** after rotating. Reloading the add-in is not enough: the
-socket server, HTTP server and token module are not in the reload set, and a rotated
-value would leave clients presenting a token the running server does not hold.
+case) is allowed. Allowed origins are the configured host plus `127.0.0.1` and
+`localhost` at the listener port, so a browser client on a LAN bind needs
+`FUSION_MCP_HTTP_HOST` named to that LAN IP rather than `0.0.0.0` for an `Origin` to
+match. Two environment variables override the file: `FUSION_MCP_TOKEN_FILE` points
+somewhere else, and `FUSION_MCP_TOKEN` supplies the value itself (containers).
+`--init-token` refuses to replace an existing token without `--force`, and the add-in
+reads the token once at start-up, so **restart it** after rotating. Reloading the
+add-in is not enough: the socket server, HTTP server and token module are not in the
+reload set, and a rotated value would leave clients presenting a token the running
+server does not hold.
 
 Loopback **requires** no token: any loopback address (`127.0.0.0/8`, `::1`) and the name
 `localhost`. A token that exists is required even there, on both listeners, so deleting

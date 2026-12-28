@@ -279,8 +279,9 @@ Eight of these say what the caller's next move is:
   library, the Data Panel), once.
 - `SCRIPT_ERROR` — fix the script `execute_code` was handed.
 - `INTERNAL_ERROR` — a bug in the add-in; report it.
-- `UNAUTHORIZED` — the socket requires the token and this connection did not present it:
-  run `autodesk-fusion-mcp --init-token` (once), then restart the add-in. Nothing was
+- `UNAUTHORIZED` — the add-in requires the token and this connection/request did not
+  present it (HTTP: `Authorization: Bearer <token>`): run
+  `autodesk-fusion-mcp --init-token` (once), then restart the add-in. Nothing was
   dispatched, so no design state changed.
 
 Six measured behaviours, worth reading instead of guessing:

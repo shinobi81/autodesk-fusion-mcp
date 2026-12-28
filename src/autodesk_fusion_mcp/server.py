@@ -504,7 +504,8 @@ def build_server(mode: str, host: str, port: int) -> Server:
     is_flag=True,
     help=(
         "Create the add-in shared token (mode 0600) and exit. Required for any bind "
-        "other than loopback; both ends read the same file."
+        "other than loopback; the add-in and this package's socket client read the "
+        "same file, and HTTP clients send it as Authorization: Bearer <token>."
     ),
 )
 @click.option(

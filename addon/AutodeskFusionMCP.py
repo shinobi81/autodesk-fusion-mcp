@@ -86,8 +86,9 @@ def run(context) -> None:
             port = 9876
 
         # Read once, here: both listeners share this token decision and no token file
-        # is read twice.  ``bind_policy`` judges each host before a socket exists, so a
-        # misconfigured start holds no port and builds no server - and a loopback bind
+        # is read twice.  ``bind_policy`` judges the TCP host before a socket exists, so
+        # a refused TCP start holds no port and builds no server; an HTTP refusal later
+        # leaves the already-started TCP listener running by design.  A loopback bind
         # with no token configured answers (None, None), which is every existing
         # single-machine install, unchanged.
         configured_token = _token.read_token()

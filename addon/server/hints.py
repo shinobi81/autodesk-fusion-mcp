@@ -781,8 +781,9 @@ _KIND_HINTS: dict[str, tuple[str, ...]] = {
     ),
     "UNAUTHORIZED": (
         "The add-in requires a token this caller did not present.",
-        "Create it with `autodesk-fusion-mcp --init-token`; the add-in reads the file, "
-        "and HTTP callers send it as Authorization: Bearer.",
+        "Create it with `autodesk-fusion-mcp --init-token`, then restart the add-in; "
+        "FUSION_MCP_TOKEN supplies the value and FUSION_MCP_TOKEN_FILE the path. HTTP "
+        "callers send it as Authorization: Bearer.",
     ),
 }
 

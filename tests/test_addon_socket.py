@@ -892,6 +892,17 @@ def test_a_public_bind_with_no_token_refuses_to_listen(caplog):
     assert server.is_running() is False
 
 
+def test_an_empty_token_is_no_token_for_a_public_bind(caplog):
+    for blank in ("", "   "):
+        server = AutodeskFusionMCPServer(
+            _RecordingBridge(), host="0.0.0.0", port=0, token=blank
+        )
+        assert server.token is None
+        with caplog.at_level("ERROR", logger="autodeskfusionmcp.socket"):
+            assert server.start() is False
+        assert server.is_running() is False
+
+
 def test_a_started_server_with_a_token_serves_an_authenticated_peer():
     server = _started(token=_HEX)
     try:

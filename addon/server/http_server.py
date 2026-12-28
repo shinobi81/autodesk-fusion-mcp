@@ -141,7 +141,7 @@ _CANONICAL_DECIMAL = re.compile(r"^-?[0-9]+(\.[0-9]+)?$")
 
 
 #: The HTTP start-up refusal, named for the surface so it cannot be confused with the
-#: socket refusal in ``token.py``; ``bind_refusal`` remains an alias for old callers.
+#: socket refusal in ``token.py``; ``bind_refusal`` is the #300 test alias.
 http_bind_refusal = _token.http_bind_refusal
 bind_refusal = http_bind_refusal
 
@@ -1117,7 +1117,10 @@ class _MCPRequest(BaseHTTPRequestHandler):
         """
         if name.startswith("do_"):
             return self._non_post
-        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+        raise AttributeError(
+            f"module {__name__!r}: {type(self).__name__!r} object has no attribute "
+            f"{name!r}"
+        )
 
     def do_POST(self) -> None:
         try:
