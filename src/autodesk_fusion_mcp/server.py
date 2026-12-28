@@ -1,8 +1,11 @@
 """
 Autodesk Fusion MCP Server — stdio transport.
 
-Bridges MCP clients ↔ Fusion add-in via TCP socket on 127.0.0.1.
-Supports ``--mode mock`` for testing without Fusion running.
+Bridges MCP clients ↔ Fusion add-in via the legacy TCP socket on 127.0.0.1.
+The default transport from 0.23.0 is the add-in's embedded Streamable HTTP endpoint
+(``http://127.0.0.1:9877/mcp``); ``--mode socket`` remains through 0.23.x as a
+deprecated compatibility path with a stderr warning and is removed in 0.24.0.
+Supports ``--mode mock`` as an opt-in development fixture without Fusion running.
 """
 
 import logging
@@ -22,12 +25,13 @@ from . import hints as _hints
 from .connection import (
     _DEFAULT_HOST,
     _DEFAULT_PORT,
-    FusionError,
     default_host,
     default_port,
     get_connection,
     reset_connection,
 )
+from .errors import FusionError
+from .http_client import format_endpoint
 from .mock import mock_command
 from .tools import get_tool_by_name, get_tool_list
 
@@ -40,6 +44,15 @@ log = logging.getLogger("autodesk_fusion_mcp.server")
 # The gate lives in the add-in's stdlib-only canonical module; the name stays at
 # module scope so existing callers and tests patch it here.
 _schema_refusal = _schema_gate.schema_refusal
+
+
+def socket_deprecation_warning() -> str:
+    """The stderr-only warning for the 0.23.x ``--mode socket`` compatibility path."""
+    return (
+        "DeprecationWarning: --mode socket and the TCP stdio sidecar are deprecated "
+        "in 0.23.0 and will be removed in 0.24.0. Point your MCP client at the "
+        f"add-in's Streamable HTTP endpoint {format_endpoint()} instead."
+    )
 
 
 def _deliver(
@@ -471,14 +484,17 @@ def build_server(mode: str, host: str, port: int) -> Server:
     "--mode",
     type=click.Choice(["socket", "mock"]),
     default="socket",
-    help="'socket' connects to Fusion, 'mock' returns test data",
+    help=(
+        "'socket' connects over the deprecated TCP socket (removed in 0.24.0), "
+        "'mock' returns test data"
+    ),
 )
 @click.option(
     "--host",
     type=str,
     default=default_host,
     help=(
-        "Host where the Fusion add-in listens (env: FUSION_MCP_HOST). "
+        "Deprecated TCP-socket host for --mode socket (env: FUSION_MCP_HOST). "
         "Use the Windows LAN IP when the MCP server runs on a different machine."
     ),
 )
@@ -486,7 +502,7 @@ def build_server(mode: str, host: str, port: int) -> Server:
     "--port",
     type=int,
     default=default_port,
-    help="TCP port the Fusion add-in listens on (env: FUSION_MCP_PORT)",
+    help=("Deprecated TCP-socket port for --mode socket (env: FUSION_MCP_PORT)"),
 )
 @click.option(
     "--install-addon",
@@ -547,6 +563,9 @@ def main(
         status, message = _token.write_token(force=force)
         click.echo(message)
         ctx.exit(status)
+    if mode == "socket":
+        # stderr only: stdout is the MCP stdio channel and must stay protocol-only.
+        click.echo(socket_deprecation_warning(), err=True)
     app = build_server(mode, host, port)
 
     # ── run ──────────────────────────────────────────────────────────

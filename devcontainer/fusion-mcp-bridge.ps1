@@ -1,7 +1,7 @@
 #Requires -RunAsAdministrator
 <#
 .SYNOPSIS
-    Bridges the Fusion MCP add-in from Windows localhost to the Docker/WSL2 container network.
+    Bridges the Fusion MCP add-in's Streamable HTTP endpoint from Windows localhost to the Docker/WSL2 container network.
 
 .DESCRIPTION
     The Fusion MCP add-in binds to 127.0.0.1 on Windows. Docker containers reach the Windows
@@ -17,18 +17,18 @@
     Run once. Both rules are persistent (survive reboots). Re-running is safe (idempotent).
 
 .PARAMETER Port
-    Port the Fusion MCP add-in is listening on. Default: 9876.
+    Port the Fusion MCP add-in's HTTP endpoint is listening on. Default: 9877.
 
 .PARAMETER Remove
     Remove the portproxy and firewall rules instead of adding them.
 
 .EXAMPLE
     .\fusion-mcp-bridge.ps1
-    .\fusion-mcp-bridge.ps1 -Port 9876
+    .\fusion-mcp-bridge.ps1 -Port 9877
     .\fusion-mcp-bridge.ps1 -Remove
 #>
 param(
-    [int]$Port = 9876,
+    [int]$Port = 9877,
     [switch]$Remove
 )
 
@@ -157,7 +157,8 @@ Write-Host "  2. Confirm the add-in port matches: $Port"
 Write-Host "     If it differs, re-run: .\fusion-mcp-bridge.ps1 -Port <actual-port>"
 Write-Host "  3. From inside the devcontainer, test connectivity:"
 Write-Host "     python3 -c ""import socket; s=socket.socket(); s.settimeout(3); s.connect(('host.docker.internal',$Port)); print('OK'); s.close()"""
-Write-Host "  4. Configure your MCP client to use devcontainer/fusion-mcp-wrapper.sh"
-Write-Host "     (see devcontainer/README.md for client config examples)"
+Write-Host "  4. Configure your MCP client with URL http://host.docker.internal:$Port/mcp"
+Write-Host "     (deprecated 0.23.x TCP wrapper: re-run with -Port 9876 and see README.md beside this script)"
 Write-Host ""
-Write-Host "To remove all rules: .\fusion-mcp-bridge.ps1 -Remove"
+Write-Host "To remove rules for this port: .\fusion-mcp-bridge.ps1 -Port $Port -Remove"
+Write-Host "  (old TCP rules: .\fusion-mcp-bridge.ps1 -Port 9876 -Remove)"

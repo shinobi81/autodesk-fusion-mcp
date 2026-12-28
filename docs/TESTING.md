@@ -6,14 +6,23 @@ pull request merges. Why the fakes exist and what they model is in
 
 ## Checking that Fusion is actually alive
 
-`scripts/health_check.py` polls the add-in's `health` command, which runs on the main
-thread: `ping` is answered by the socket thread before a command is queued, so a Fusion
-blocked on a modal dialog still says `pong`. The script's exit codes are its contract —
-`0` answered, `1` did not answer inside `--timeout` or answered with a failure, `2`
-nothing is listening (`argparse` uses 2 for a usage error too), `3` the add-in has
-no `health` command and needs reloading — and its
-docstring says what it cannot do: reload the add-in (itself a main-thread command), kill
-Fusion (that takes the unsaved document), or tell a busy thread from a dead one.
+`scripts/health_check.py` polls the add-in's `health` command through the embedded
+Streamable HTTP endpoint (`FUSION_MCP_HTTP_HOST` / `FUSION_MCP_HTTP_PORT`, default
+`http://127.0.0.1:9877/mcp`), which runs on the main thread: `ping` is answered by the
+HTTP handler thread before a command is queued, so a Fusion blocked on a modal dialog
+still says `pong`. The script's exit codes are its contract — `0` answered, `1` did not
+answer inside `--timeout` or answered with a failure, `2` nothing is listening
+(`argparse` uses 2 for a usage error too), `3` the add-in has no `health` command and
+needs reloading — and its docstring says what it cannot do: reload the add-in (itself a
+main-thread command), kill Fusion (that takes the unsaved document), or tell a busy
+thread from a dead one.
+
+The TCP-dependent scripts were migrated to the HTTP endpoint in 0.23.0:
+`scripts/reload_addin.py` sends `execute_code` over HTTP to locate the running add-in
+bridge and invoke `reload_handler` on the main thread, and `scripts/check_fusion_api.py`
+runs its `execute_code` audit over HTTP. `connection.py` / `FusionConnection` serve only
+the deprecated `--mode socket` sidecar and retire with TCP in 0.24.0; the tooling fate
+table is in [DEPRECATIONS.md](DEPRECATIONS.md).
 
 ## Running it
 
@@ -36,7 +45,8 @@ through `bash`: the install tests run `scripts/install-addon.sh`, and the releas
 tag-version guard test runs its extraction and refusal commands. POSIX always provides
 one, and the suite fails rather than skips without it — tests that run the shell would
 otherwise vanish from a green run — while Windows skips those tests with the reason when
-only the WSL stub is found. The socket tests bind `127.0.0.1` and close immediately.
+only the WSL stub is found. The socket and HTTP endpoint tests bind `127.0.0.1` and
+close immediately.
 
 ## The coverage floor
 
@@ -148,15 +158,18 @@ whose fault the failure is.
 `tests/test_addon_token.py` owns the module (path precedence, a blank or unreadable file,
 `hmac.compare_digest` against a wrong, wrong-length, non-string and non-ASCII input, the
 `0600` write, and `--init-token` through `CliRunner`), `tests/test_addon_socket.py` drives
-the socket gate through one `_handle_client` and a started listener,
+the deprecated socket gate through one `_handle_client` and a started listener,
 `tests/test_addon_http.py` drives the HTTP `Authorization: Bearer` gate (missing, wrong,
 wrong-length, duplicate, non-ASCII and wrong-scheme headers all 401 before dispatch,
 loopback parity, startup refusal and no token value in logs), and
-`tests/test_connection.py` drives the real add-in server from the client side - counting
-the handshake, so "once per connection, not once per command" is asserted rather than
-assumed. `tests/test_rules.py` carries the refusal row with a caveat the other rows do
-not need: `--mode mock` never opens a socket, so it cannot answer a transport refusal,
-and the row asserts the envelope is built from the canonical factory instead.
+`tests/test_http_client.py` drives the real HTTP endpoint from the package client side
+(bearer auth, typed tool errors, `health`/audit field parsing), while
+`tests/test_connection.py` drives the deprecated real add-in socket from the client side
+and counts the handshake, so "once per connection, not once per command" is asserted
+rather than assumed. `tests/test_rules.py` carries the refusal row with a caveat the
+other rows do not need: `--mode mock` never opens a socket, so it cannot answer a
+transport refusal, and the row asserts the envelope is built from the canonical factory
+instead.
 
 ## Checking the running add-in
 
@@ -172,31 +185,34 @@ uv run python scripts/reload_addin.py            # reload, then verify
 uv run python scripts/reload_addin.py --check    # verify only, change nothing
 ```
 
-It asks the add-in which file it loaded and prints that path before it sends anything,
-and goes no further unless the path is this checkout's `command_handler.py`: a copy in
-an AddIns folder is a failure, not a note. Unless you passed `--check` it then sends
-`reload_handler`, which re-executes the modules in `RELOAD_ORDER` - the sibling modules
-a handler module imports at module scope, the canonical MCP surface modules (`tools`,
-`schema_gate`, `mcp_surface`, `reporting`), then the command modules `COMMAND_MODULES`
-lists, `command_handler` last - and prints that list, then the line naming the modules
-it does not reload; `--check` re-executes nothing, so it prints neither. It
-then compares the running class's **method names**, read up its `__mro__`, with the
-methods the command modules declare. `COMMAND_MODULES` is the one list of command
-modules, and `tests/test_reload_addin.py` fails if the add-in's copy of the reload order
-drifts from the script's, or if a module that declares commands is in neither. Exit 1
-means the sets differ, or the loaded path was another tree's. What "ok" therefore means
-is narrow, and the script's own output says so: editing a method *body* changes no name
-and still prints ok, so reload whenever you have pulled, not only when the check
-complains.
+The script speaks to the embedded HTTP endpoint (`FUSION_MCP_HTTP_HOST` /
+`FUSION_MCP_HTTP_PORT`, default `http://127.0.0.1:9877/mcp`), not the deprecated TCP
+socket. It asks the add-in which file it loaded and prints that path before it sends
+anything, and goes no further unless the path is this checkout's
+`command_handler.py`: a copy in an AddIns folder is a failure, not a note. Unless you
+passed `--check` it then sends one `execute_code` call that finds the running add-in
+bridge and invokes `reload_handler`, which re-executes the modules in `RELOAD_ORDER` -
+the sibling modules a handler module imports at module scope, the canonical MCP surface
+modules (`tools`, `schema_gate`, `mcp_surface`, `reporting`), then the command modules
+`COMMAND_MODULES` lists, `command_handler` last - and prints that list, then the line
+naming the modules it does not reload; `--check` re-executes nothing, so it prints
+neither. It then compares the running class's **method names**, read up its `__mro__`,
+with the methods the command modules declare. `COMMAND_MODULES` is the one list of
+command modules, and `tests/test_reload_addin.py` fails if the add-in's copy of the
+reload order drifts from the script's, or if a module that declares commands is in
+neither. Exit 1 means the sets differ, or the loaded path was another tree's. What "ok"
+therefore means is narrow, and the script's own output says so: editing a method *body*
+changes no name and still prints ok, so reload whenever you have pulled, not only when
+the check complains.
 
 What it cannot cover: `event_bridge.py`, `socket_server.py`, `http_server.py` and
 `token.py` (and the entry module `AutodeskFusionMCP.py`) are not reloaded, and that
-line is printed only by a reload - restart the add-in for those. Both listeners capture
-the token at construction, so a rotated token needs a restart too, and the script's
-line says so. The check also needs an
-**open document**, a precondition rather than a printed line: it rides on `execute_code`,
-which resolves the active design, so with none open it fails and says so instead of
-reporting.
+line is printed only by a reload - restart the add-in for those. `socket_server.py` is
+the deprecated 0.23.x TCP listener and is removed in 0.24.0. Both listeners capture the
+token at construction, so a rotated token needs a restart too, and the script's line
+says so. The check also needs an **open document**, a precondition rather than a printed
+line: it rides on `execute_code`, which resolves the active design, so with none open it
+fails and says so instead of reporting.
 
 ## The policy
 
@@ -216,10 +232,12 @@ is what keeps it fixed.
 ## The fuzz targets
 
 Four targets live in `fuzz/`: `fuzz_hints_classify`, `fuzz_parameter_units`,
-`fuzz_hole_geometry` and `fuzz_socket_framing`. atheris is **Linux-only and CI-only** -
-it publishes no Windows wheel, and the `fuzz` dependency group in `pyproject.toml` carries
-a marker that keeps it empty everywhere else. Run them from the repository root, in module
-mode:
+`fuzz_hole_geometry` and `fuzz_socket_framing`. The socket-framing target and its
+regression tests retire with the TCP socket in 0.24.0
+([DEPRECATIONS.md](DEPRECATIONS.md)). atheris is **Linux-only and CI-only** - it
+publishes no Windows wheel, and the `fuzz` dependency group in `pyproject.toml`
+carries a marker that keeps it empty everywhere else. Run them from the repository
+root, in module mode:
 
 ```bash
 uv sync --locked --only-group fuzz --python 3.14

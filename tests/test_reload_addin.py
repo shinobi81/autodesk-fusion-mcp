@@ -1,6 +1,6 @@
 """The reload script's comparison: what the files declare vs what Fusion runs.
 
-The socket half is exercised by running the script (it needs a live add-in); the
+The HTTP half is exercised by running the script (it needs a live add-in); the
 comparison is the part that can be wrong in a way nobody notices, so it is tested
 here.  It went wrong once already: ``dir(cls)`` lists the class's attribute tables
 as well as its methods, so the first version reported every ``_VIEW_DIRS`` and
@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import ast
 import importlib.util
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -210,7 +211,7 @@ def test_a_module_without_a_command_class_is_refused(one_command_module):
 
 
 class FakeConnection:
-    """Stands in for ``FusionConnection``: records calls, replays one reply."""
+    """Stands in for ``HttpConnection``: records tool calls, replays parsed fields."""
 
     def __init__(
         self,
@@ -226,6 +227,12 @@ class FakeConnection:
         self.sent: list[str] = []
         self.params: dict = {}
         self.connected = False
+        self.host = "127.0.0.1"
+        self.port = 9877
+
+    @property
+    def endpoint(self) -> str:
+        return f"http://{self.host}:{self.port}/mcp"
 
     def connect(self) -> bool:
         if self.connect_raises is not None:
@@ -236,18 +243,21 @@ class FakeConnection:
     def disconnect(self) -> None:
         self.connected = False
 
-    def send_command(self, command: str, params=None) -> dict:
-        self.sent.append(command)
+    def call_tool_fields(self, name: str, params=None, *, timeout=None) -> dict:
+        self.sent.append(name)
         self.params = params or {}
         if self.raises is not None:
             raise self.raises
-        if command == "reload_handler":
-            return {"ok": True, "reloaded": True}
-        # execute_code's envelope, exactly as the add-in sends it
+        code = self.params.get("code", "")
+        result: dict
+        if "bridge.reload_handler()" in code:
+            result = {"reloaded": True}
+        else:
+            result = {"file": self.file, "methods": self.methods}
+        # execute_code's fields as the HTTP client parses them from the MCP text.
         return {
-            "ok": True,
             "executed": True,
-            "result": {"file": self.file, "methods": self.methods},
+            "result": json.dumps(result),
             "output": "",
         }
 
@@ -261,9 +271,9 @@ def _declared(module) -> set[str]:
 
 
 def _patched(monkeypatch, connection: FakeConnection):
-    """Point the script's ``FusionConnection`` at *connection*."""
+    """Point the script's ``HttpConnection`` at *connection*."""
     module = _script()
-    monkeypatch.setattr(module, "FusionConnection", lambda **kwargs: connection)
+    monkeypatch.setattr(module, "HttpConnection", lambda **kwargs: connection)
     return module
 
 
@@ -278,10 +288,10 @@ def test_loaded_class_unwraps_execute_codes_envelope(monkeypatch):
 
 
 def test_a_token_refusal_is_reported_rather_than_raised(monkeypatch, capsys):
-    """A socket that answers and refuses the token is not "not connected" (#253)."""
+    """An endpoint that answers and refuses the token is not "not connected" (#303)."""
     module = _script()
     refusal = module.FusionError(
-        "The Fusion add-in requires a socket token",
+        "The Fusion add-in requires a bearer token",
         error_kind="UNAUTHORIZED",
         hints=["run --init-token"],
     )
@@ -347,7 +357,7 @@ def test_the_loaded_path_is_asked_for_before_the_reload(monkeypatch):
     module = _patched(monkeypatch, connection)
 
     assert module.main([]) == 0
-    assert connection.sent == ["execute_code", "reload_handler", "execute_code"]
+    assert connection.sent == ["execute_code", "execute_code", "execute_code"]
 
 
 @pytest.mark.parametrize("argv", [[], ["--check"]], ids=["reload", "check"])
@@ -440,7 +450,7 @@ def test_the_command_line_survives_an_interpreter_that_strips_docstrings():
 
 def test_a_fused_addin_is_reported_not_raised(monkeypatch, capsys):
     """A TIMEOUT arrives as FusionError; the reader gets a line, not a traceback."""
-    from autodesk_fusion_mcp.connection import FusionError
+    from autodesk_fusion_mcp.errors import FusionError
 
     module = _patched(monkeypatch, FakeConnection([], raises=FusionError("timeout")))
 
@@ -496,7 +506,7 @@ def test_the_code_it_sends_reports_the_class_through_its_mro(
     module.loaded_class(connection)
     code = connection.params["code"]
 
-    reported = handler.execute_code(code)["result"]
+    reported = json.loads(handler.execute_code(code)["result"])
     assert reported["file"].endswith("command_handler.py")
     assert set(reported["methods"]) == _declared(module)
 
@@ -508,9 +518,30 @@ def test_the_code_it_sends_reports_the_class_through_its_mro(
         pass
 
     monkeypatch.setattr(handler_module, "CommandHandler", Mixed)
-    inherited = set(handler.execute_code(code)["result"]["methods"])
+    inherited = set(json.loads(handler.execute_code(code)["result"])["methods"])
 
     assert inherited == set(reported["methods"]) | {"inherited_probe"}
+
+
+def test_the_reload_code_finds_the_bridge_and_invokes_reload(
+    handler_module, bound_handler, monkeypatch
+):
+    """The HTTP reload path: execute_code finds the running bridge in sys.modules."""
+    calls: list[bool] = []
+
+    class FakeBridge:
+        def reload_handler(self):
+            calls.append(True)
+
+    module = type(sys)("fake_addin_entry")
+    module._bridge = FakeBridge()
+    monkeypatch.setitem(sys.modules, "fake_addin_entry", module)
+    handler = bound_handler(FakeDesign())
+
+    reply = handler.execute_code(_script().RELOAD_CODE)
+
+    assert json.loads(reply["result"]) == {"reloaded": True}
+    assert calls == [True]
 
 
 def test_the_declared_names_are_the_running_classs_callables(handler_module):

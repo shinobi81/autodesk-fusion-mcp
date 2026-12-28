@@ -5,31 +5,37 @@
 An MCP server (106 tools) connecting AI coding agents to Autodesk Fusion for CAD
 automation. Two pieces:
 
-1. **MCP server** (this repo) — speaks MCP over stdio, forwards commands over TCP
-2. **Fusion add-in** — runs inside Fusion, executes commands on the main thread
+1. **Fusion add-in** — runs inside Fusion and serves the embedded Streamable HTTP MCP
+   endpoint on `http://127.0.0.1:9877/mcp`; executes commands on the main thread
+2. **MCP server package** (this repo) — `--mode mock` dev fixture, plus the deprecated
+   socket-backed stdio sidecar kept through 0.23.x and removed in 0.24.0
 
 ```text
-MCP client ──stdio──> MCP Server ──TCP :9876──> Fusion Add-in ──CustomEvent──> Main Thread
-  (Claude Code,                  <──JSON──                  <──result──
+MCP client ──Streamable HTTP :9877/mcp──> Fusion Add-in ──CustomEvent──> Main Thread
+  (Claude Code,                            <──JSON──                 <──result──
    Codex, Cursor, …)
+
+Deprecated 0.23.x only:
+MCP client ──stdio──> MCP Server ──TCP :9876──> Fusion Add-in
 ```
 
 Fusion's API is not thread-safe, so the add-in dispatches every call to the main thread
-through a CustomEvent work queue: a socket thread submits a work item and blocks on a
+through a CustomEvent work queue: a listener thread submits a work item and blocks on a
 per-item `threading.Event` until the main thread completes it. Details:
-`docs/ARCHITECTURE.md`.
+`docs/ARCHITECTURE.md`; the 0.23.x -> 0.24.0 removal and tooling fate:
+`docs/DEPRECATIONS.md`.
 
 ## Commands
 
 ```bash
 uv sync --locked               # install deps into .venv; refuses a stale lock
 uv run python scripts/check_fusion_api.py  # every adsk name under addon/server,
-                               # checked against the running Fusion. Exit 1 for five
-                               # reasons: a name Fusion does not have, no connection,
-                               # the socket refusing its token, an audit that could
-                               # not run (the usual cause: no document open), or a
-                               # report it could not read - that last one prints
-                               # nothing at all
+                               # checked over the HTTP endpoint against the running
+                               # Fusion. Exit 1 for five reasons: a name Fusion does
+                               # not have, no connection, the endpoint refusing its
+                               # token, an audit that could not run (the usual cause:
+                               # no document open), or a report it could not read -
+                               # that last one prints nothing at all
 uv run pytest -q               # suite runs without Fusion
 uv run pytest -q --no-cov tests/test_tools.py   # subset: the coverage floor
                                                 # applies to the whole suite
@@ -93,9 +99,10 @@ backlog only shrinks: a row nobody can demonstrate is not a tool to merge.
    in step only because you wrote both
 
 The MCP server forwards tool calls 1:1 — there is no mapping layer to touch — with one
-documented exception: a tool with its own client-side bound (`health`) needs a method on
-`FusionConnection` and a branch in `server._send`, or an MCP caller gets the generic
-45 s and its retries.
+documented exception: a tool with its own client-side bound (`health`) needs its own
+short bound in each transport (the embedded HTTP endpoint's `_submit` uses 5 s, and the
+deprecated stdio sidecar has a `FusionConnection.health` method and a branch in
+`server._send`), or an MCP caller gets the generic 45 s and its retries.
 
 ## Conventions
 
@@ -106,7 +113,9 @@ documented exception: a tool with its own client-side bound (`health`) needs a m
   A bare name several components share is refused as `BODY_AMBIGUOUS` with every
   candidate, never answered for whichever came first.
 - **All lengths are centimetres** — Fusion's internal unit. Not millimetres.
-- Wire format is newline-delimited JSON over TCP; `ping` never touches the Fusion API.
+- Wire format is stateless Streamable HTTP JSON-RPC at `http://127.0.0.1:9877/mcp`
+  (default); legacy newline-delimited JSON over TCP `:9876` is deprecated through
+  0.23.x and removed in 0.24.0. `ping` never touches the Fusion API.
 - **A bind other than loopback requires the shared token**; a loopback address
   (`127.0.0.0/8`, `::1`) or `localhost` requires none unless a token is configured, in
   which case both ends must present it. One secret for the TCP socket and the

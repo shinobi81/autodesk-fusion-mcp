@@ -22,6 +22,13 @@ afterwards.  ``--check`` changes nothing and stops on the same mismatch.
     uv run python scripts/reload_addin.py            # reload, then verify
     uv run python scripts/reload_addin.py --check    # verify only, change nothing
 
+The script speaks to the add-in's embedded Streamable HTTP endpoint
+(``FUSION_MCP_HTTP_HOST`` / ``FUSION_MCP_HTTP_PORT``, default
+``http://127.0.0.1:9877/mcp``), not the deprecated TCP socket.  ``reload_handler`` is
+an internal main-thread command rather than an MCP tool, so the reload is sent as one
+``execute_code`` call that locates the running add-in's bridge and invokes
+``reload_handler`` on Fusion's main thread.
+
 ``reload_handler`` re-executes ``RELOAD_ORDER``: the sibling modules a handler module
 imports at module scope, the canonical MCP surface modules (``tools``, ``schema_gate``,
 ``mcp_surface``, ``reporting``), then ``COMMAND_MODULES``, that list being base first
@@ -35,10 +42,12 @@ from __future__ import annotations
 
 import argparse
 import ast
+import json
 import sys
 from pathlib import Path
 
-from autodesk_fusion_mcp.connection import FusionConnection, FusionError
+from autodesk_fusion_mcp.errors import FusionError
+from autodesk_fusion_mcp.http_client import HttpConnection
 
 SERVER = Path(__file__).resolve().parent.parent / "addon" / "server"
 HANDLER = SERVER / "command_handler.py"
@@ -81,6 +90,39 @@ RELOAD_ORDER: tuple[str, ...] = (
     "reporting",
     *COMMAND_MODULES,
 )
+
+#: Sent as one ``execute_code`` call: find the running add-in bridge in ``sys.modules``
+#: and ask it to reload on Fusion's main thread.  The reply is JSON so the HTTP text
+#: rendering carries a machine-readable result.
+RELOAD_CODE = """import json, sys
+bridge = None
+for module in list(sys.modules.values()):
+    candidate = getattr(module, "_bridge", None)
+    if candidate is not None and hasattr(candidate, "reload_handler"):
+        bridge = candidate
+        break
+if bridge is None:
+    raise RuntimeError("no add-in bridge with reload_handler is loaded")
+bridge.reload_handler()
+json.dumps({"reloaded": True})
+"""
+
+
+def _execute_json(connection: HttpConnection, code: str) -> dict:
+    """Run *code* over HTTP and decode the JSON string it returns."""
+    fields = connection.call_tool_fields("execute_code", {"code": code})
+    if not fields.get("executed"):
+        raise SystemExit(f"the add-in did not execute the script: {fields}")
+    raw = fields.get("result")
+    if isinstance(raw, dict):
+        return raw
+    try:
+        result = json.loads(raw) if isinstance(raw, str) else None
+    except json.JSONDecodeError:
+        result = None
+    if not isinstance(result, dict):
+        raise SystemExit(f"the add-in returned an unreadable result: {raw!r}")
+    return result
 
 
 def _is_command_class(name: str) -> bool:
@@ -139,20 +181,20 @@ def compare(declared: set[str], loaded: set[str]) -> tuple[set[str], set[str]]:
     return declared - loaded, loaded - declared
 
 
-def loaded_class(connection: FusionConnection) -> dict:
+def loaded_class(connection: HttpConnection) -> dict:
     """Ask the add-in which file it loaded and which methods its class has."""
     # ``cls.__mro__`` with ``vars``, not ``dir(cls)`` alone: a method inherited from a
     # base or a mixin has to count, and taking ``vars`` per class is what keeps the
     # class's attribute tables (_VIEW_DIRS, _MUTATION_COMMANDS, ...) out - ``dir()``
     # lists those, and the first version reported them as "extra".
     code = (
-        "import sys\n"
+        "import json, sys\n"
         "mods = [m for n, m in sys.modules.items()\n"
         '        if n.endswith("command_handler") and getattr(m, "__file__", None)]\n'
         "if not mods:\n"
         '    raise RuntimeError("no command_handler module is loaded")\n'
         "cls = mods[0].CommandHandler\n"
-        "{\n"
+        "json.dumps({\n"
         '    "file": mods[0].__file__,\n'
         '    "methods": sorted(\n'
         "        {\n"
@@ -162,15 +204,9 @@ def loaded_class(connection: FusionConnection) -> dict:
         '            if callable(getattr(cls, name)) and not name.startswith("__")\n'
         "        }\n"
         "    ),\n"
-        "}\n"
+        "})\n"
     )
-    reply = connection.send_command("execute_code", {"code": code})
-    if not reply.get("ok"):
-        raise SystemExit(
-            f"the add-in could not report its class: {reply.get('error_message')} "
-            "(execute_code needs an open document - it reads the active design)"
-        )
-    return reply["result"]
+    return _execute_json(connection, code)
 
 
 def is_this_checkout(path: str | None) -> bool:
@@ -196,11 +232,20 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="verify only: do not reload the handler modules",
     )
-    parser.add_argument("--host", default=None, help="add-in host")
-    parser.add_argument("--port", type=int, default=None, help="add-in port")
+    parser.add_argument(
+        "--host",
+        default=None,
+        help="HTTP endpoint host (env FUSION_MCP_HTTP_HOST; default 127.0.0.1)",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=None,
+        help="HTTP endpoint port (env FUSION_MCP_HTTP_PORT; default 9877)",
+    )
     args = parser.parse_args(argv)
 
-    connection = FusionConnection(
+    connection = HttpConnection(
         **{
             key: value
             for key, value in (("host", args.host), ("port", args.port))
@@ -210,15 +255,17 @@ def main(argv: list[str] | None = None) -> int:
     try:
         connected = connection.connect()
     except FusionError as refused:
-        # A token refusal (#253) arrives here rather than as "not connected": the socket
-        # answered, so the report names the kind and the hints instead of Fusion.
+        # A bearer-token refusal (#303) arrives here rather than as "not connected":
+        # the endpoint answered, so name the kind and hints instead of Fusion.
         print(f"{refused.error_kind}: {refused}", file=sys.stderr)
         for hint in refused.hints:
             print(f"  {hint}", file=sys.stderr)
         return 1
     if not connected:
         print(
-            "not connected: is the AutodeskFusionMCP add-in running?", file=sys.stderr
+            f"not connected: is the AutodeskFusionMCP add-in answering at "
+            f"{connection.endpoint}?",
+            file=sys.stderr,
         )
         return 1
 
@@ -240,15 +287,8 @@ def main(argv: list[str] | None = None) -> int:
             return 1
 
         if not args.check:
-            # ``reload_handler`` is absent from ``mock._MUTATION_MOCKS``, so
-            # ``send_command`` may retry it. That is safe here and only here: a reload
-            # is idempotent, which is exactly what the no-retry rule for mutations
-            # exists to protect.
-            #
-            # Flat reply, unlike execute_code's {"executed": ..., "result": ...}
-            # envelope: the bridge answers with {"ok": True, "reloaded": True}.
-            reply = connection.send_command("reload_handler")
-            if not reply.get("ok") or not reply.get("reloaded"):
+            reply = _execute_json(connection, RELOAD_CODE)
+            if not reply.get("reloaded"):
                 print(f"reload refused: {reply}", file=sys.stderr)
                 return 1
             print(f"reloaded: {', '.join(RELOAD_ORDER)}")
@@ -261,8 +301,8 @@ def main(argv: list[str] | None = None) -> int:
             loaded = loaded_class(connection)
     except (FusionError, ConnectionError) as exc:
         # A fused add-in raises rather than replying: a TIMEOUT or UNKNOWN_COMMAND
-        # arrives as FusionError, and a dropped socket as ConnectionError. Both are
-        # "could not check", not a traceback for the reader.
+        # arrives as FusionError, and a dropped HTTP request as ConnectionError. Both
+        # are "could not check", not a traceback for the reader.
         print(f"the add-in did not answer: {exc}", file=sys.stderr)
         return 1
     finally:

@@ -9,13 +9,15 @@ family shipped green tests over ``FlangeFeatures.createInput`` and
 ``PointInsidePointContainment``.  Each of those was a name this repo invented, and each
 was found by reading Fusion rather than by reading the tests.
 
-So ask Fusion.  This sends one ``execute_code`` command that walks every
-``adsk.<dotted.path>`` reference under ``addon/server`` and reports the ones the live
-module does not have, with the file and line each came from.  A missing name is a
-failure: the add-in would raise ``AttributeError`` the first time that command ran.
+So ask Fusion.  This sends one ``execute_code`` tool call through the add-in's
+embedded Streamable HTTP endpoint (``FUSION_MCP_HTTP_HOST`` / ``FUSION_MCP_HTTP_PORT``,
+default ``http://127.0.0.1:9877/mcp``) that walks every ``adsk.<dotted.path>``
+reference under ``addon/server`` and reports the ones the live module does not have,
+with the file and line each came from.  A missing name is a failure: the add-in would
+raise ``AttributeError`` the first time that command ran.
 
     uv run python scripts/check_fusion_api.py
-    uv run python scripts/check_fusion_api.py --host 127.0.0.1 --port 9876
+    uv run python scripts/check_fusion_api.py --host 127.0.0.1 --port 9877
 
 ``--check`` is accepted for symmetry with ``reload_addin.py``; there is nothing to
 change, so it is the only thing this script ever does.
@@ -33,7 +35,8 @@ import json
 import sys
 from pathlib import Path
 
-from autodesk_fusion_mcp.connection import FusionConnection, FusionError
+from autodesk_fusion_mcp.errors import FusionError
+from autodesk_fusion_mcp.http_client import HttpConnection
 
 SERVER = Path(__file__).resolve().parent.parent / "addon" / "server"
 
@@ -57,50 +60,58 @@ for path in sorted(root.glob("*.py")):
                     missing.append(f"{{path.name}}:{{lineno}} adsk.{{chain}}")
                     break
                 node = getattr(node, part)
-print(json.dumps({{"refs": refs, "missing": sorted(missing), "version": app.version}}))
+json.dumps({{"refs": refs, "missing": sorted(missing), "version": app.version}})
 """
 
 
 def _audit(host: str | None, port: int | None) -> tuple[int, dict | None]:
     """Send the audit to Fusion and return (exit code, its report)."""
     if host is not None and port is not None:
-        connection = FusionConnection(host=host, port=port)
+        connection = HttpConnection(host=host, port=port)
     elif host is not None:
-        connection = FusionConnection(host=host)
+        connection = HttpConnection(host=host)
     elif port is not None:
-        connection = FusionConnection(port=port)
+        connection = HttpConnection(port=port)
     else:
-        connection = FusionConnection()
+        connection = HttpConnection()
     try:
         connected = connection.connect()
     except FusionError as refused:
-        # The add-in refused the token (#253), which is not "not connected": naming the
-        # kind and the hints is what tells the operator which file to look at.
+        # The endpoint refused the bearer token (#303), which is not "not connected":
+        # naming the kind and hints tells the operator which file to look at.
         print(f"{refused.error_kind}: {refused}", file=sys.stderr)
         for hint in refused.hints:
             print(f"  {hint}", file=sys.stderr)
         return 1, None
     if not connected:
         print(
-            "not connected: is the AutodeskFusionMCP add-in running?", file=sys.stderr
+            f"not connected: is the AutodeskFusionMCP add-in answering at "
+            f"{connection.endpoint}?",
+            file=sys.stderr,
         )
         return 1, None
 
     try:
-        reply = connection.send_command(
+        reply = connection.call_tool_fields(
             "execute_code", {"code": AUDIT.format(server=str(SERVER))}
         )
+    except (FusionError, ConnectionError) as exc:
+        print(f"the audit did not run: {exc}", file=sys.stderr)
+        if isinstance(exc, FusionError):
+            for hint in exc.hints:
+                print(f"  {hint}", file=sys.stderr)
+        return 1, None
     finally:
         connection.disconnect()
 
-    if not reply.get("ok", True) or not reply.get("executed"):
+    if not reply.get("executed"):
         print(f"the audit did not run: {reply}", file=sys.stderr)
         return 1, None
 
     result = reply.get("result")
     if isinstance(result, str) and result.strip().startswith("{"):
-        # ``execute_code`` returns the script's last expression; the audit prints JSON
-        # and ends with a print, so its stdout is the answer when the value is empty.
+        # ``execute_code`` returns the script's last expression; the audit returns JSON
+        # as its value, which the HTTP endpoint renders as text before we parse it.
         try:
             result = json.loads(result)
         except json.JSONDecodeError:
@@ -114,8 +125,14 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Check every adsk name the add-in uses against the running Fusion"
     )
-    parser.add_argument("--host", help="the add-in's host (default: the package's)")
-    parser.add_argument("--port", type=int, help="the add-in's port (default: 9876)")
+    parser.add_argument(
+        "--host", help="HTTP endpoint host (default: FUSION_MCP_HTTP_HOST or loopback)"
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        help="HTTP endpoint port (default: FUSION_MCP_HTTP_PORT or 9877)",
+    )
     parser.add_argument(
         "--check",
         action="store_true",

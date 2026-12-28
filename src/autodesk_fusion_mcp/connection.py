@@ -1,6 +1,11 @@
 """
 TCP connection to the AutodeskFusionMCP add-in running inside Fusion.
 
+Deprecated compatibility path: the add-in's embedded Streamable HTTP endpoint
+(``http_client.py``) is the default transport from 0.23.0, and this TCP client,
+the socket and ``--mode socket`` are removed in 0.24.0.  Kept unchanged through
+0.23.x so a 0.22.x sidecar still works against a 0.23.0 add-in.
+
 The add-in listens on 127.0.0.1:9876 by default and speaks
 newline-delimited JSON. Override via env vars FUSION_MCP_HOST /
 FUSION_MCP_PORT for cross-machine setups (e.g. MCP server on a
@@ -21,6 +26,7 @@ from contextlib import suppress
 from typing import Any
 
 from . import _token
+from .errors import FusionError
 from .hints import classify as _classify
 from .mock import _MUTATION_MOCKS as _MUTATION_COMMANDS
 
@@ -69,27 +75,6 @@ _PING_TIMEOUT = 5.0
 _HEALTH_TIMEOUT = 5.0
 _MAX_RETRIES = 2
 _RETRY_DELAY = 1.0  # seconds between reconnect attempts
-
-
-class FusionError(RuntimeError):
-    """Structured error reported by the add-in (or a timed-out command).
-
-    ``traceback`` is the add-in's own, when the envelope carried one: it names the
-    add-in line that failed, which no client-side traceback can.  A socket timeout has
-    no envelope to take one from, so it keeps the empty default.
-    """
-
-    def __init__(
-        self,
-        message: str,
-        error_kind: str = "UNKNOWN",
-        hints: list[str] | None = None,
-        traceback: str = "",
-    ):
-        super().__init__(message)
-        self.error_kind = error_kind
-        self.hints = hints or []
-        self.traceback = traceback
 
 
 class FusionConnection:
