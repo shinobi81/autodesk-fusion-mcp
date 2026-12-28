@@ -632,7 +632,10 @@ class TestTemplateUrl:
         import re
         from pathlib import Path
 
-        text = Path(".github/ISSUE_TEMPLATE/bug_report.yml").read_text(encoding="utf-8")
+        root = Path(__file__).resolve().parents[1]
+        text = (root / ".github/ISSUE_TEMPLATE/bug_report.yml").read_text(
+            encoding="utf-8"
+        )
         ids = set(re.findall(r"^\s+id: ([\w-]+)$", text, re.MULTILINE))
 
         assert ids == set(reporting.TEMPLATE_FIELDS)
@@ -642,7 +645,9 @@ class TestTemplateUrl:
         import json
         from pathlib import Path
 
-        manifest = Path("addon/AutodeskFusionMCP.manifest")
+        manifest = Path(__file__).resolve().parents[1] / (
+            "addon/AutodeskFusionMCP.manifest"
+        )
         assert (
             reporting.package_version()
             == json.loads(manifest.read_text(encoding="utf-8"))["version"]

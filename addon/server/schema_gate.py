@@ -146,9 +146,7 @@ def _validate_maximum(value, instance, _schema, path):
 
 def _validate_min_items(value, instance, _schema, path):
     if isinstance(instance, list) and len(instance) < value:
-        return _error(
-            f"{instance!r} is too short", "minItems", value, instance, path
-        )
+        return _error(f"{instance!r} is too short", "minItems", value, instance, path)
     return None
 
 
@@ -342,8 +340,3 @@ def schema_refusal(command_type: str, params: dict) -> dict | None:
         "traceback": "",
     }
 
-
-# Old private names the package shim and tests used; one implementation.
-_validate = first_error
-_gate_message = gate_message
-_schema_refusal = schema_refusal

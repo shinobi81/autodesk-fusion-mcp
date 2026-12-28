@@ -24,6 +24,8 @@ dependencies = [
     # install resolves from these, not from uv.lock.
     "anyio>=4.14.2",
     "click>=8.5.1",
+    # Parity oracle in tests/test_canonical_surface.py; production paths use the
+    # add-in's stdlib schema_gate (#301).
     "jsonschema>=4.26.0",
     "mcp>=2.2.0,<3",
 ]

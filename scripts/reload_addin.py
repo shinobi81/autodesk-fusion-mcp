@@ -61,6 +61,8 @@ COMMAND_MODULES: tuple[str, ...] = (
 #: Every module ``reload_handler`` re-executes, in order.  The printed success line is
 #: this tuple, so a module added to the reload is named in one place.
 RELOAD_ORDER: tuple[str, ...] = (
+    # The canonical MCP surface modules (tools, schema_gate, mcp_surface, reporting)
+    # are not imported by the handler yet; add them here when the endpoint does.
     "hints",
     "rules",
     "hole_geometry",

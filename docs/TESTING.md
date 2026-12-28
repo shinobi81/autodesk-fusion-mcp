@@ -62,8 +62,9 @@ Both gates live in `addopts`/CI rather than in one file's scope, so a subset is 
 those, the three below are by design, named by symbol because line numbers drift on
 every edit and a stale one reads as a waiver for code that no longer exists:
 
-- `server.py`'s `_schema_refusal` guard for a schema that declares no `properties`:
-  every shipped tool declares them, so no call reaches it.
+- `addon/server/schema_gate.py`'s `schema_refusal` guard for a schema that declares no
+  `properties` (reached through `server._schema_refusal`): every shipped tool declares
+  them, so no call reaches it.
 - The two lines inside `arun()` (`async with stdio_server()` and the `app.run` it
   awaits); `anyio.run(arun)` itself runs in the tests.
 - `__main__.py`'s click entry point.

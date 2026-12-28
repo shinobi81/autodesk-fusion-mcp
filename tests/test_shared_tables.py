@@ -166,7 +166,7 @@ def test_the_shim_keeps_its_own_identity_so_a_reload_reexecutes_it():
 
 
 def test_the_type_gate_is_configured_for_the_canonical_tables():
-    """`mypy_path`'s entry and the four shims' ``TYPE_CHECKING`` imports.
+    """`mypy_path`'s entry and the eight shims' ``TYPE_CHECKING`` imports.
 
     That configuration is *sufficient* is the next test's job; this one pins what a
     future edit would have to keep in place for it to work at all.

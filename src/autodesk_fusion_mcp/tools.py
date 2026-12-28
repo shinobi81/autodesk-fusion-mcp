@@ -18,6 +18,9 @@ if TYPE_CHECKING:
     from addon.server import tools as _canonical_tools
     from addon.server.tools import *  # noqa: F403
 
+    # Ruff treats a star-import name as undefined on explicit use; this binding
+    # gives it a name in the checker.
+
     TOOLS = _canonical_tools.TOOLS
 
 adopt(globals(), "tools")

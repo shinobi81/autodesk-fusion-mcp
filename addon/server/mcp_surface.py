@@ -318,9 +318,7 @@ def _render_enclosure(args: dict) -> str:
     )
 
 
-def _prompt_definition(
-    name: str, description: str, *arguments: dict
-) -> dict:
+def _prompt_definition(name: str, description: str, *arguments: dict) -> dict:
     return {
         "name": name,
         "description": description,
