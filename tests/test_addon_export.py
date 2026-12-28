@@ -785,13 +785,12 @@ class TestNameCollision:
 
 def _no_design_handler(handler_module, viewport):
     """A handler whose real ``_design()`` raises: no document or design is open."""
-    handler = handler_module.CommandHandler.__new__(handler_module.CommandHandler)
+    handler = handler_module.CommandHandler()
     handler.app = SimpleNamespace(
         activeDocument=None,
         activeProduct=None,
         activeViewport=viewport,
     )
-    handler.ui = object()
     return handler
 
 
@@ -919,6 +918,8 @@ class TestRenderViewCapture:
         """``_design()`` raising is the no-document case: render, target the origin."""
         viewport = _Viewport()
         handler = _no_design_handler(handler_module, viewport)
+        with pytest.raises(RuntimeError):
+            handler._design()
 
         result = handler.render_view(view="front")
 

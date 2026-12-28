@@ -99,12 +99,12 @@ B-rep body (#185). `render_view`'s named views read that box when the root compo
 holds a body of its own and aim at the model centroid rather than the origin fallback;
 an occurrence-only design keeps the fallback, and a render with no design open (its
 `_design()` raises) still renders, aimed at the origin. `export_view_sheet`'s frame
-walks both the root bodies and the bodies of visible occurrences, so an occurrence-only
-design is framed from its component bodies. The fixture body's box and mass are the
-numbers a test reads; tests that need an unreadable measure subclass `FakeRoot` to
-raise. The fake does not apply occurrence placement transforms to the box: it unions
-each body's fixture box and never consults `occurrence.transform`, because the fake
-does not model placed body geometry.
+walks the root's visible bodies and the visible bodies of its direct occurrences, so a
+top-level occurrence-only design is framed from its component bodies. The fixture
+body's box and mass are the numbers a test reads; tests that need an unreadable
+measure subclass `FakeRoot` to raise. The fake does not apply occurrence placement
+transforms to the box: it unions each body's fixture box and never consults
+`occurrence.transform`, because the fake does not model placed body geometry.
 
 **A body name is not an identity, so the resolver gets its own fixtures.**
 `tests/test_addon_body_resolution.py` builds the state Fusion actually produces - several
