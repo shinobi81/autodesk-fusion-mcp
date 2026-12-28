@@ -31,9 +31,10 @@ uv run mypy src                          # what CI runs (src/ only; addon/ is ex
 Nothing in the suite needs Fusion, a network, or a display. Three suites shell out to
 git: `tests/test_packaging.py` runs `git ls-files` to read the tracked documents,
 `tests/test_artifact_check.py` runs `git ls-files addon`, and `tests/test_addon_zip.py`
-also initialises a temporary repository to build a zip. The install tests drive
-`scripts/install-addon.sh` through `bash`: POSIX always provides one, and the suite
-fails rather than skips without it — the install tests that run the script would
+also initialises a temporary repository to build a zip. Some tests drive shell commands
+through `bash`: the install tests run `scripts/install-addon.sh`, and the release
+tag-version guard test runs its extraction and refusal commands. POSIX always provides
+one, and the suite fails rather than skips without it — tests that run the shell would
 otherwise vanish from a green run — while Windows skips those tests with the reason when
 only the WSL stub is found. The socket tests bind `127.0.0.1` and close immediately.
 

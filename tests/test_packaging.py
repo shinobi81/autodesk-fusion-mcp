@@ -13,10 +13,10 @@ not the others, when a documented install snippet pins a release other than the 
 being cut or the quick start stops installing the add-in from it, when a document names
 a lint command CI does not run, when a page that states the type gate stops naming the
 command CI runs, when the release stops refusing a tag that does not name the tree's
-version, when the release stops checking that both artifacts
-carry the add-in or stops building, checking or attesting the Community Store zip, when
-the README drops the Community Store channel, when the build stops mapping the add-in
-into the package, maps an
+version, when the release stops checking that both artifacts carry the add-in or stops
+building, checking or attesting the Community Store zip, when the README drops the
+Community Store channel, when the build stops mapping the add-in into the package, maps
+an
 add-on package the tree does not hold or leaves a package it does hold out of the wheel,
 or is told to include package data, when `SECURITY.md` answers the supported-versions
 question with a series nobody is on, when a workflow or a documented command syncs from
@@ -1600,7 +1600,8 @@ TAG_VERSION_EXTRACT = (
     "pyproject.toml)"
 )
 TAG_VERSION_PRESENT = (
-    '[ -n "$version" ] || { echo "pyproject.toml has no version line"; exit 1; }'
+    '[ -n "$version" ] || { '
+    "echo 'pyproject.toml has no version = \"...\" line under [project]'; exit 1; }"
 )
 TAG_VERSION_COMPARE = '[ "v$version" = "$GITHUB_REF_NAME" ] || {'
 TAG_VERSION_REFUSAL = (
@@ -1683,6 +1684,25 @@ def _release_step_lines(name: str) -> list[str]:
     return _step_lines(_release_workflow().splitlines(), name, "- ")
 
 
+def _release_job_preamble() -> list[str]:
+    """The ``release`` job's header lines from its name to its ``steps:`` key."""
+    lines = _release_workflow().splitlines()
+    start = next(
+        (i for i, line in enumerate(lines) if line.strip() == "release:"), None
+    )
+    if start is None:
+        return []
+    end = next(
+        (
+            i
+            for i, line in enumerate(lines[start + 1 :], start + 1)
+            if line.strip() == "steps:"
+        ),
+        None,
+    )
+    return lines[start:end] if end is not None else []
+
+
 def _run_tag_guard(
     cwd: Path, ref: str | None = None, script: str | None = None
 ) -> subprocess.CompletedProcess:
@@ -1725,14 +1745,21 @@ def test_the_release_refuses_a_tag_that_does_not_name_the_tree_version(
     step = _release_step_lines(TAG_VERSION_STEP)
     assert step, "release.yml has no tag-version guard step"
     stripped = [line.strip() for line in step]
-    for line in guard_lines:
-        assert line in stripped, (
-            f"the tag-version guard step is missing {line!r} verbatim"
-        )
-    positions = [stripped.index(line) for line in guard_lines]
-    assert positions == sorted(positions), "guard lines are not in execution order"
+    assert "run: |" in stripped, "the guard step must be a run step"
+    run = stripped.index("run: |")
+    script = [line for line in stripped[run + 1 :] if line]
+    assert script == list(guard_lines), (
+        f"the guard step must execute exactly the guarded lines, got {script}"
+    )
+
+    preamble = _release_job_preamble()
+    assert preamble and preamble[0].strip() == "release:", (
+        "release.yml has no release job header"
+    )
     disarmed = [
-        line for line in stripped if line.startswith(("if:", "continue-on-error:"))
+        line.strip()
+        for line in preamble + step
+        if line.strip().startswith(("if:", "continue-on-error:"))
     ]
     assert disarmed == [], f"the tag-version guard must not be conditional: {disarmed}"
 
@@ -1780,7 +1807,9 @@ def test_the_release_refuses_a_tag_that_does_not_name_the_tree_version(
     (empty / "pyproject.toml").write_text('[project]\nname = "x"\n', encoding="utf-8")
     unreadable = _run_tag_guard(empty, ref=f"v{expected}")
     assert unreadable.returncode != 0
-    assert "pyproject.toml has no version line" in unreadable.stdout
+    assert 'pyproject.toml has no version = "..." line under [project]' in (
+        unreadable.stdout
+    )
 
     normalized = " ".join(contributing.split())
     assert "refuses a tag that does not name the tree's version" in normalized
