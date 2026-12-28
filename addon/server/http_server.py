@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import base64
 import inspect
+import ipaddress
 import json
 import re
 import socket
@@ -327,7 +328,15 @@ class StreamableHTTPServer:
         hosts = {"127.0.0.1", "localhost"}
         configured = (self.host or "").strip().lower()
         if configured:
-            hosts.add(f"[{configured}]" if ":" in configured else configured)
+            if ":" in configured:
+                try:
+                    canonical = ipaddress.ip_address(configured).compressed
+                except ValueError:
+                    canonical = configured
+                hosts.add(f"[{canonical}]")
+                hosts.add(f"[{configured}]")
+            else:
+                hosts.add(configured)
         return {f"http://{host}:{self.port}" for host in hosts}
 
     def origin_allowed(self, origins: list[str]) -> bool:
@@ -1077,8 +1086,16 @@ class _MCPRequest(BaseHTTPRequestHandler):
                     b"Chunked body framing is not supported",
                 )
                 return
+            raw_lengths = self.headers.get_all("Content-Length") or []
+            if len(raw_lengths) > 1:
+                self._send(
+                    400,
+                    "text/plain; charset=utf-8",
+                    b"Multiple Content-Length headers",
+                )
+                return
             try:
-                length = int(self.headers.get("Content-Length") or "0")
+                length = int(raw_lengths[0]) if raw_lengths else 0
             except ValueError:
                 length = -1
             if length > _MAX_BODY_BYTES:

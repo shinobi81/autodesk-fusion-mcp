@@ -2085,7 +2085,37 @@ def test_prompts_get_internal_error_is_a_jsonrpc_error(http_server, monkeypatch)
 def test_non_canonical_ipv6_configured_host_is_bracketed_in_origins():
     server = StreamableHTTPServer(_RecordingBridge(), host="0:0:0:0:0:0:0:1", port=9877)
     assert "http://[0:0:0:0:0:0:0:1]:9877" in server.allowed_origins()
+    assert "http://[::1]:9877" in server.allowed_origins()
+    assert server.origin_allowed(["http://[::1]:9877"]) is True
     assert "http://127.0.0.1:9877" in server.allowed_origins()
+
+
+def test_duplicate_content_length_is_refused(http_server):
+    import socket
+
+    server, _ = http_server
+    body = b"{}"
+    request = (
+        "POST /mcp HTTP/1.1\r\n"
+        "Host: 127.0.0.1\r\n"
+        "Accept: application/json\r\n"
+        "Content-Type: application/json\r\n"
+        f"Content-Length: {len(body)}\r\n"
+        f"Content-Length: {len(body)}\r\n"
+        "MCP-Protocol-Version: 2026-07-28\r\n"
+        "Mcp-Method: tools/list\r\n"
+        "Connection: close\r\n\r\n"
+    ).encode("utf-8") + body
+    with socket.create_connection(("127.0.0.1", server.port), timeout=_TIMEOUT) as conn:
+        conn.sendall(request)
+        response = b""
+        while True:
+            chunk = conn.recv(4096)
+            if not chunk:
+                break
+            response += chunk
+    assert b"400" in response.split(b"\r\n", 1)[0]
+    assert b"Multiple Content-Length headers" in response
 
 
 def test_chunked_request_framing_is_refused(http_server):
@@ -2119,7 +2149,7 @@ def test_a_stalled_request_body_times_out_with_408(http_server, monkeypatch):
     import socket
 
     server, _ = http_server
-    monkeypatch.setattr(addon_http, "_REQUEST_TIMEOUT", 0.1)
+    monkeypatch.setattr(addon_http, "_REQUEST_TIMEOUT", 0.5)
     headers = (
         "POST /mcp HTTP/1.1\r\n"
         "Host: 127.0.0.1\r\n"
@@ -2196,7 +2226,6 @@ def test_journal_snapshot_is_safe_against_concurrent_record(monkeypatch):
     from addon.server import reporting
 
     reporting.reset_journal()
-    reporting.record("seed", {})
 
     class SlowDeque(collections.deque):
         def __init__(self, *args):
@@ -2212,8 +2241,9 @@ def test_journal_snapshot_is_safe_against_concurrent_record(monkeypatch):
             self.release.wait(timeout=2)
             yield from inner
 
-    queue = SlowDeque(reporting._journal)
+    queue = SlowDeque()
     monkeypatch.setattr(reporting, "_journal", queue)
+    reporting.record("seed", {})
     errors: list[BaseException] = []
     snapshots: list[list[dict]] = []
 
@@ -2236,6 +2266,7 @@ def test_journal_snapshot_is_safe_against_concurrent_record(monkeypatch):
         writer = threading.Thread(target=append)
         writer.start()
         time.sleep(0.05)
+        assert writer.is_alive(), "the writer did not wait for the journal lock"
         queue.release.set()
         reader.join(timeout=2)
         writer.join(timeout=2)
