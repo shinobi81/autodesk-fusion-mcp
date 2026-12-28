@@ -453,7 +453,7 @@ what a selection returns.
 
 | Tool | Use cases | AutodeskFusion version | Description |
 | ---- | ---- | ---- | ---- |
-| `move_body` | ✅ moved a body and the root bbox followed, measured (#157) | 2706.1.17 | Translate a body by (x, y, z) |
+| `move_body` | ✅ moved a body and the root bbox followed, measured (#157)<br>✅ resolved `body_name="Base"` to `body: Body1` and answered `feature_name: Move1`, `translation: [0.1, 0, 0]`, bbox max x 2.001 → 2.101 (#298 — on 2707.1.23) | 2707.1.23 | Translate a body by (x, y, z) |
 | `rename_body` | ✅ renamed a body, reporting `old_name` and `new_name` (#157) | 2706.1.17 | Rename a body (searches root and all components) |
 | `boolean_operation` | ✅ joined `ParaBox` into `Body1` | 2706.1.17 | Join/cut/intersect two bodies; `keep_tool` keeps the tool |
 | `delete_all` | ✅ swept a sketch-only design and reported what it removed | 2706.1.17 | Clear the design |
@@ -462,7 +462,10 @@ what a selection returns.
 <details><summary>Record</summary>
 
 **`move_body`** — 2026-11-26, `2706.1.17`, #158: moved a body and the root bbox
-followed, measured (#157)
+followed, measured (#157). 2026-12-06, `2707.1.23`, #298:
+`move_body(body_name="Base", x=0.1)` answered `feature_name: Move1`, `body: Body1`,
+`translation: [0.1, 0, 0]`, and `deltas` `bbox_after` max x 2.101 (was 2.001) — the body
+`Base` holds really moved
 
 **`rename_body`** — 2026-11-26, `2706.1.17`, #158: renamed a body, reporting `old_name`
 and `new_name` (#157)
@@ -822,7 +825,7 @@ the same STL imported twice: 20 nodes, every deviation 0.0
 | Tool | Use cases | AutodeskFusion version | Description |
 | ---- | ---- | ---- | ---- |
 | `set_appearance` | ✅ applied `Steel - Satin` to a body | 2706.1.17 | Assign material appearance from library |
-| `set_color` | ✅ answered `ok` with identical deltas and no no-op warning | 2706.1.17 | **(2026+)** Assign a flat RGB color (+ opacity) to a body |
+| `set_color` | ✅ answered `ok` with identical deltas and no no-op warning<br>✅ resolved `Sopra` to `body: Body1` and answered `appearance: MCP_255_0_0_255` (#298 — on 2707.1.23) | 2707.1.23 | **(2026+)** Assign a flat RGB color (+ opacity) to a body |
 
 <details><summary>Record</summary>
 
@@ -830,7 +833,9 @@ the same STL imported twice: 20 nodes, every deviation 0.0
 `applied: true`
 
 **`set_color`** — 2026-11-26, `2706.1.17`, #158: answered `ok` with identical deltas and
-no no-op warning (#157)
+no no-op warning (#157). 2026-12-06, `2707.1.23`, #298:
+`set_color(body_name="Sopra", red=255, green=0, blue=0)` answered `body: Body1` and
+`appearance: MCP_255_0_0_255` — the resolved body, not the echoed argument
 
 </details>
 
@@ -865,8 +870,8 @@ parameter list
 | ---- | ---- | ---- | ---- |
 | `import_mesh` | ✅ imported `block.stl` twice as mesh bodies | 2706.1.17 | Import STL/OBJ/3MF as mesh body via `MeshBodies.add()`. Unit-aware (`mm`/`cm`/`m`/`in`/`ft`). Returns the mesh name and bounding box |
 | `import_step` | ✅ imported a 2×1×0.5 cm box from `import-step-probe.step` as component `(Unsaved) (1)` holding `Body1` (`body_count_delta` 1, `mass_g_delta` 7.850) | 2707.1.23 | Import a STEP file (`.step`/`.stp`) as a component occurrence inside the target component (root by default). Returns the created `component` and `occurrence`, `bodies`, `body_count` and `bounding_box` in cm; a `.step` path given to `import_mesh` is refused naming this tool |
-| `export_stl` | ✅ wrote a 10x10x10 cm body to `block.stl` | 2706.1.17 | Export body as STL (supports bodies inside components) |
-| `export_step` | ✅ wrote `one.step` (8,941 bytes) for a single-body component | 2706.1.17 | Export as STEP. Fusion's factory takes a **Component**, not a body (`3 : invlid argument geometry`), so this writes the component that owns the named body and the reply says `scope: component`, names it and counts `bodies_in_component`; a component holding more than one body carries a `note`. Use `export_stl` for one body |
+| `export_stl` | ✅ wrote a 10x10x10 cm body to `block.stl`<br>✅ exported `Sopra/Body1` and named the resolved `body: Body1` (#298 — on 2707.1.23) | 2707.1.23 | Export body as STL (supports bodies inside components) |
+| `export_step` | ✅ wrote `one.step` (8,941 bytes) for a single-body component<br>✅ exported `Probe/Block` with `body: Block`, `scope: component`, `component: Probe`, `bodies_in_component: 1`; a two-body `Probe` answered `bodies_in_component: 2` and the `note` (#298 — on 2707.1.38) | 2707.1.38 | Export as STEP. Fusion's factory takes a **Component**, not a body (`3 : invlid argument geometry`), so this writes the component that owns the named body and the reply says `scope: component`, names it and counts `bodies_in_component`; a component holding more than one body carries a `note`. Use `export_stl` for one body |
 | `export_f3d` | ✅ wrote the design to `design.f3d` | 2706.1.17 | Export design as Fusion archive |
 | `export_view_sheet` | ✅ wrote an HTML sheet and the `iso`+`front` PNGs<br>✅ wrote a two-view sheet and left the caller's camera unchanged — `eye`, `target`, `up`, `cameraType` and `isFitView` `False` before and after (#293 — on 2707.1.38) | 2707.1.38 | Export multi-view PNG sheet (iso/front/top/right) for visual inspection, plus a shareable HTML sheet |
 | `export` | ✅ `format: stl` exported a body | 2706.1.17 | Unified dispatcher — routes to `export_stl`/`export_step`/`export_f3d` based on explicit `format` or file-extension inference |
@@ -887,13 +892,21 @@ InternalValidationError : pResult` with import hints; a `.obj` path answered
 answered `INVALID_INPUT` pointing at `import_step`
 
 **`export_stl`** — 2026-11-28, `2706.1.17`, #164: wrote a 10x10x10 cm body to
-`block.stl`: `exported: true` with the path echoed
+`block.stl`: `exported: true` with the path echoed. 2026-12-06, `2707.1.23`, #298:
+`export_stl(body_name="Sopra/Body1", file_path="…/probe-sopra.stl")` answered
+`exported: true` and `body: Body1` — the resolved body, not the qualified argument
 
 **`export_step`** — 2026-11-28, `2706.1.17`, #165: wrote `one.step` (8,941 bytes) for a
 single-body component and said so — `scope: component`, `bodies_in_component: 1`; with a
 second body it wrote both (14,479 bytes) and carried the note. Fusion's
 `createSTEPExportOptions` takes a Component, so the unit is the component that owns the
-body, never the body
+body, never the body. 2026-12-28, `2707.1.38`, #298:
+`export_step(body_name="Probe/Block", file_path="…/issue215-probe-block.step")`
+answered `exported: true`, `body: Block`, `scope: component`, `component: Probe`,
+`bodies_in_component: 1` (8,922 bytes, header `ISO-10303-21;`); with a second body in
+`Probe` it answered `bodies_in_component: 2` and the note `Step exports a component,
+not a body: 2 bodies from 'Probe' were written. Isolate the body in its own component
+to export one.` (14,433 bytes)
 
 **`export_f3d`** — 2026-11-28, `2706.1.17`, #164: wrote the design to `design.f3d`:
 `exported: true`
