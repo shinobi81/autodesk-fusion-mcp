@@ -1600,6 +1600,48 @@ def test_the_release_checks_that_both_artifacts_ship_the_add_in():
     assert build < workflow.index(RELEASE_CHECK) < workflow.index("gh release create")
 
 
+ADD_ON_ZIP = "assets/AutodeskFusionMCP-${GITHUB_REF_NAME}.zip"
+"""The Community Store zip's path in the release job, named after the pushed tag."""
+
+
+def test_the_release_builds_checks_and_attaches_the_community_store_zip():
+    """Community Store installs from a release zip; without it there is no Store
+    install action, and a zip built from any set but the tracked add-in files would
+    ship a broken add-in.  The zip stays out of dist/, because pypi-publish uploads
+    every file there and refuses a non-distribution."""
+    workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
+    contributing = (REPO_ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
+
+    build = workflow.index("scripts/build_addon_zip.py")
+    check = workflow.index("scripts/check_artifacts_ship_addon.py", build)
+    publish = workflow.index("gh release create")
+    assert workflow.index(RELEASE_CHECK) < build
+    assert workflow.index("uv build") < build < check < publish
+    assert workflow.count(ADD_ON_ZIP) >= 2, (
+        "the zip path must be built/checked and attached to the release"
+    )
+    assert "dist/AutodeskFusionMCP" not in workflow
+    assert "scripts/build_addon_zip.py" in contributing
+    assert "AutodeskFusionMCP-vX.Y.Z.zip" in contributing
+    assert "Community Store" in contributing
+
+
+def test_the_readme_puts_community_store_above_the_pinned_uvx_install():
+    """Community Store is the no-terminal channel and updates itself; uvx installs a
+    pin.  A reader needs both, in that order, with the source to add."""
+    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    community = readme.index("### Option A: Community Store")
+    uvx = readme.index("### Option B: uvx")
+    quick_end = readme.index("## What it can do")
+
+    assert quick_end > uvx > community
+    quick = readme[community:quick_end]
+    assert "shinobi81" in quick
+    assert "https://github.com/shinobi81/autodesk-fusion-mcp" in quick
+    assert "AutodeskFusionMCP" in quick
+    assert "updates" in quick
+
+
 SECURITY_POLICY = REPO_ROOT / "SECURITY.md"
 CHANGELOG = REPO_ROOT / "CHANGELOG.md"
 WORKFLOWS = REPO_ROOT / ".github" / "workflows"

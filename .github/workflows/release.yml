@@ -37,6 +37,16 @@ jobs:
       - name: Check the artifacts ship the add-in
         run: uv run --no-project python scripts/check_artifacts_ship_addon.py dist
 
+      # Community Store installs the add-in from a zip attached to the release (#254).
+      # It is built from the same tracked add-on files the wheel carries and checked
+      # before publishing; it lives in assets/, not dist/, because pypi-publish
+      # uploads every file in dist/ and refuses a non-distribution.
+      - name: Build and check the add-in zip for Community Store
+        run: |
+          zip="assets/AutodeskFusionMCP-${GITHUB_REF_NAME}.zip"
+          uv run --no-project python scripts/build_addon_zip.py "$zip"
+          uv run --no-project python scripts/check_artifacts_ship_addon.py "$zip"
+
       # Scorecard's SBOM check looks for an SBOM among the release assets, so it
       # is generated from the exact dependency set the wheel resolves.
       # Release assets live in `assets/`, not in `dist/`: `pypi-publish` uploads every
@@ -81,6 +91,7 @@ jobs:
           cp "${BUNDLE_PATH:?bundle-path output was empty}" assets/provenance.sigstore.json
           gh release create "${GITHUB_REF_NAME}" \
             dist/*.whl dist/*.tar.gz assets/sbom.cdx.json assets/provenance.sigstore.json \
+            "assets/AutodeskFusionMCP-${GITHUB_REF_NAME}.zip" \
             --repo "${GITHUB_REPOSITORY}" \
             --title "${GITHUB_REF_NAME}" \
             --generate-notes \

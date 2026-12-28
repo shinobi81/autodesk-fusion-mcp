@@ -174,6 +174,15 @@ and this rule replaces them.
    output and has to hold both artifacts — one alone is a cannot-check failure, not a
    pass over the half that was built. Unpiped on purpose: a status read through a pipe
    is the pipe's, not the check's.
+
+   The Community Store zip is built from the same tracked add-on files and checked the
+   same way; `release.yml` builds and checks it before anything publishes:
+
+   ```bash
+   uv run --no-project python scripts/build_addon_zip.py assets/AutodeskFusionMCP-vX.Y.Z.zip
+   uv run --no-project python scripts/check_artifacts_ship_addon.py assets/AutodeskFusionMCP-vX.Y.Z.zip
+   ```
+
 6. Annotated tag on the merge commit: `git tag -a vX.Y.Z -m "…"`, then
    `git push origin vX.Y.Z`.
 
@@ -181,8 +190,13 @@ and this rule replaces them.
    on `v*`; its `Publish to PyPI` step uploads the wheel and sdist through Trusted
    Publishing (no token, no secret — the OIDC token from `id-token: write` proves the
    run is this repository, this workflow and the `pypi` environment), and the step after
-   it is `gh release create` with the wheel, the sdist, `sbom.cdx.json` and
-   `provenance.sigstore.json` — the four assets a tag is meant to carry.
+   it is `gh release create` with the wheel, the sdist, `sbom.cdx.json`,
+   `provenance.sigstore.json` and the Community Store zip
+   `AutodeskFusionMCP-vX.Y.Z.zip` — the five assets a tag is meant to carry. Without
+   the zip there is no package Community Store can install, so the palette shows the
+   add-in without an install action; the workflow builds and checks the zip before
+   publishing, so a zip that cannot be built or carries anything but the tracked
+   add-on files fails there.
 
    The PyPI publisher is configured once, in the PyPI UI, before the first tag that
    carries the step. A *pending* publisher creates the project on first upload:
@@ -219,7 +233,7 @@ and this rule replaces them.
    gh release view vX.Y.Z --json assets --jq '.assets[].name'
    ```
 
-   Four names, or `gh run list --workflow release.yml -L 1` green. Then confirm PyPI
+   Five names, or `gh run list --workflow release.yml -L 1` green. Then confirm PyPI
    serves the release being verified:
 
    ```bash

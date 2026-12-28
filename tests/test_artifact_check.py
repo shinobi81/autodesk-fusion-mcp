@@ -100,6 +100,15 @@ def _sdist(path: Path, entries: dict[str, bytes]) -> Path:
     return path
 
 
+def _addon_zip(
+    path: Path, entries: dict[str, bytes], folder: str = "AutodeskFusionMCP"
+) -> Path:
+    with zipfile.ZipFile(path, "w") as zf:
+        for name, data in entries.items():
+            zf.writestr(f"{folder}/{name}", data)
+    return path
+
+
 def test_a_wheel_is_read_under_its_package_prefix(tmp_path: Path):
     path = _wheel(tmp_path / "a.whl", TRACKED)
 
@@ -112,11 +121,136 @@ def test_an_sdist_is_read_under_its_distribution_directory(tmp_path: Path):
     assert CHECK.read_artifact(path) == TRACKED
 
 
+def test_a_zip_is_read_under_its_add_in_folder(tmp_path: Path):
+    path = _addon_zip(tmp_path / "addon.zip", TRACKED)
+
+    assert CHECK.read_artifact(path) == TRACKED
+
+
+def test_a_zip_with_a_missing_file_is_a_finding(tmp_path: Path, monkeypatch, capsys):
+    path = _addon_zip(
+        tmp_path / "addon.zip",
+        {k: v for k, v in TRACKED.items() if k != "server/hints.py"},
+    )
+    monkeypatch.setattr(CHECK, "tracked_add_on", lambda _root: TRACKED)
+
+    assert CHECK.main([str(path)]) == 1
+
+    stderr = capsys.readouterr().err
+    assert f"{path}: server/hints.py is missing from the artifact" in stderr
+
+
+def test_a_zip_with_an_extra_file_is_a_finding(tmp_path: Path, monkeypatch, capsys):
+    path = _addon_zip(tmp_path / "addon.zip", {**TRACKED, "server/stale.py": b""})
+    monkeypatch.setattr(CHECK, "tracked_add_on", lambda _root: TRACKED)
+
+    assert CHECK.main([str(path)]) == 1
+
+    stderr = capsys.readouterr().err
+    assert f"{path}: server/stale.py is extra" in stderr
+
+
+def test_a_zip_with_a_byte_difference_is_a_finding(tmp_path: Path, monkeypatch, capsys):
+    path = _addon_zip(tmp_path / "addon.zip", {**TRACKED, "server/hints.py": b"X"})
+    monkeypatch.setattr(CHECK, "tracked_add_on", lambda _root: TRACKED)
+
+    assert CHECK.main([str(path)]) == 1
+
+    stderr = capsys.readouterr().err
+    assert f"{path}: server/hints.py differs from the tracked file" in stderr
+
+
+def test_a_zip_folder_not_named_after_its_manifest_is_refused(tmp_path: Path, capsys):
+    path = _addon_zip(tmp_path / "addon.zip", TRACKED, folder="WrongName")
+
+    with pytest.raises(SystemExit) as refused:
+        CHECK.read_artifact(path)
+
+    assert refused.value.code == 2
+    stderr = capsys.readouterr().err
+    assert "WrongName" in stderr
+    assert len(stderr.strip().splitlines()) == 1, stderr
+
+
+def test_a_zip_with_files_outside_the_add_in_folder_is_refused(tmp_path: Path, capsys):
+    path = _addon_zip(tmp_path / "addon.zip", TRACKED)
+    with zipfile.ZipFile(path, "a") as archive:
+        archive.writestr("README.md", b"stray")
+
+    with pytest.raises(SystemExit) as refused:
+        CHECK.read_artifact(path)
+
+    assert refused.value.code == 2
+    stderr = capsys.readouterr().err
+    assert "README.md" in stderr
+    assert len(stderr.strip().splitlines()) == 1, stderr
+
+
+def test_a_zip_with_a_traversal_entry_is_refused(tmp_path: Path, capsys):
+    path = _addon_zip(tmp_path / "addon.zip", TRACKED)
+    with zipfile.ZipFile(path, "a") as archive:
+        archive.writestr("AutodeskFusionMCP/../escape.py", b"")
+
+    with pytest.raises(SystemExit) as refused:
+        CHECK.read_artifact(path)
+
+    assert refused.value.code == 2
+    stderr = capsys.readouterr().err
+    assert "escape.py" in stderr
+    assert len(stderr.strip().splitlines()) == 1, stderr
+
+
+def test_a_zip_with_a_repeated_entry_is_refused(tmp_path: Path, capsys):
+    path = _addon_zip(tmp_path / "addon.zip", TRACKED)
+    with (
+        pytest.warns(UserWarning, match="Duplicate name"),
+        zipfile.ZipFile(path, "a") as archive,
+    ):
+        archive.writestr("AutodeskFusionMCP/server/hints.py", b"X = 1\n")
+
+    with pytest.raises(SystemExit) as refused:
+        CHECK.read_artifact(path)
+
+    assert refused.value.code == 2
+    stderr = capsys.readouterr().err
+    assert "server/hints.py" in stderr
+    assert len(stderr.strip().splitlines()) == 1, stderr
+
+
+def test_a_zip_with_two_top_level_folders_is_refused(tmp_path: Path, capsys):
+    path = _addon_zip(tmp_path / "addon.zip", TRACKED)
+    with zipfile.ZipFile(path, "a") as archive:
+        archive.writestr("Extra/file.py", b"")
+
+    with pytest.raises(SystemExit) as refused:
+        CHECK.read_artifact(path)
+
+    assert refused.value.code == 2
+    stderr = capsys.readouterr().err
+    assert "Extra" in stderr
+    assert len(stderr.strip().splitlines()) == 1, stderr
+
+
+def test_a_zip_is_checked_alone_and_its_match_is_printed(tmp_path: Path, capsys):
+    tracked = CHECK.tracked_add_on(REPO_ROOT)
+    path = _addon_zip(tmp_path / "AutodeskFusionMCP-v0.22.0.zip", tracked)
+
+    assert CHECK.main([str(path)]) == 0
+
+    matched = f"{len(tracked)} add-on files match addon/"
+    assert capsys.readouterr().out.splitlines() == [f"{path}: {matched}"]
+
+
 def test_an_unreadable_artifact_is_refused_not_guessed(tmp_path: Path):
     with pytest.raises(SystemExit) as exc:
         CHECK.read_artifact(tmp_path / "notes.txt")
 
     assert exc.value.code == 2
+
+
+def test_the_usage_names_the_zip_as_an_artifact(capsys):
+    assert CHECK.main([]) == 2
+    assert ".zip" in capsys.readouterr().err
 
 
 def test_a_missing_artifact_is_cannot_check_not_a_finding(tmp_path: Path):

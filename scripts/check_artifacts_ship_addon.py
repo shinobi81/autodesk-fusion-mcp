@@ -9,13 +9,16 @@ missing, extra and byte-different are each findings, and so is a tracked file th
 installer's whitelist skips - a file that ships and is never installed reads as
 shipped, which is the silent half of the same bug.
 
-Both artifacts are checked because both are published, and the sdist rebuilds the same
-mapping into a wheel.
+The wheel and the sdist are checked because both are published, and the sdist rebuilds
+the same mapping into a wheel.  A release also carries the Community Store zip, whose
+add-in files sit under one top-level folder named after the manifest stem; this reads
+the zip the same way and compares it with the same tracked set.
 
 A directory argument stands for one build output (the documented local command points
 at `dist`, because PowerShell and cmd do not expand `dist/*.whl`); it must hold both
-artifacts, since checking the half that is present would pass a release whose other
-half was never built.  A file argument is a maintainer naming one artifact to read.
+distributions, since checking the half that is present would pass a release whose other
+half was never built.  A file argument is a maintainer naming one artifact to read,
+which is how the zip outside `dist/` is checked.
 
 Stdlib only, and 3.12-compatible syntax: the release job runs it on the runner's own
 Python, which is not this package's floor.
@@ -49,6 +52,7 @@ PACKAGE_PREFIX = "autodesk_fusion_mcp/addon/"
 
 _WHEEL_SUFFIX = ".whl"
 _SDIST_SUFFIX = ".tar.gz"
+_ZIP_SUFFIX = ".zip"
 
 # What a build output carries.  A directory argument is expanded over these rather than
 # over "whatever it holds", so notes or an SBOM beside the artifacts are not read.
@@ -159,10 +163,60 @@ def read_artifact(path: Path) -> dict[str, bytes]:
                 }
         if path.name.endswith(_SDIST_SUFFIX):
             return _read_sdist(path)
+        if path.name.endswith(_ZIP_SUFFIX):
+            return _read_addon_zip(path)
     except (OSError, zipfile.BadZipFile, tarfile.ReadError) as error:
         # `tarfile` names every compression it tried, one per line, so collapse it.
         _refuse(f"{path}: cannot be read as an artifact: {_one_line(str(error))}")
-    _refuse(f"{path}: neither a .whl nor a .tar.gz, so there is no add-in copy to read")
+    _refuse(
+        f"{path}: neither a .whl, a .tar.gz nor a .zip, so there is no add-in copy "
+        "to read"
+    )
+
+
+def _read_addon_zip(path: Path) -> dict[str, bytes]:
+    """The add-in files under the single add-in folder in a Community Store zip.
+
+    Community Store requires one top-level folder named after the manifest stem, with
+    the manifest and its same-stem entry module at that folder's root.  Entries outside
+    that folder, a second top-level folder, or a folder whose name is not the manifest
+    stem would be refused by the Store or land outside the add-in, so each is a refusal
+    here rather than a file silently ignored.
+    """
+    with zipfile.ZipFile(path) as archive:
+        entries = [name for name in archive.namelist() if not name.endswith("/")]
+        files = {name: archive.read(name) for name in entries}
+    if len(set(entries)) != len(entries):
+        repeated = sorted({name for name in entries if entries.count(name) > 1})[0]
+        _refuse(f"{path}: repeats entry {repeated}")
+    for name in files:
+        parts = name.split("/")
+        if name.startswith("/") or "\\" in name or ".." in parts or "" in parts:
+            _refuse(f"{path}: unsafe entry {name!r}")
+    root_entries = sorted(name for name in files if "/" not in name)
+    if root_entries:
+        _refuse(f"{path}: {root_entries[0]} is outside the add-in folder")
+    folders = sorted({name.split("/", 1)[0] for name in files})
+    if len(folders) != 1:
+        listed = ", ".join(folders) or "none"
+        _refuse(f"{path}: must hold one add-in folder; found {listed}")
+    (folder,) = folders
+    prefix = f"{folder}/"
+    relative = {name.removeprefix(prefix): data for name, data in files.items()}
+    manifests = sorted(
+        name
+        for name in relative
+        if "/" not in name and name.endswith(".manifest") and not name.startswith(".")
+    )
+    if len(manifests) != 1:
+        listed = ", ".join(manifests) or "none"
+        _refuse(f"{path}: {folder}/ must hold one manifest; found {listed}")
+    stem = PurePosixPath(manifests[0]).stem
+    if stem != folder:
+        _refuse(
+            f"{path}: add-in folder {folder} does not name its manifest {manifests[0]}"
+        )
+    return relative
 
 
 def _read_sdist(path: Path) -> dict[str, bytes]:
@@ -222,7 +276,8 @@ def main(argv: list[str] | None = None) -> int:
     arguments = sys.argv[1:] if argv is None else argv
     if not arguments:
         print(
-            f"usage: {Path(__file__).name} <artifact.whl|artifact.tar.gz|dir> ...",
+            f"usage: {Path(__file__).name} "
+            "<artifact.whl|artifact.tar.gz|artifact.zip|dir> ...",
             file=sys.stderr,
         )
         return 2
