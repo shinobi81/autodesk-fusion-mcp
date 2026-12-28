@@ -42,7 +42,7 @@ with failures returned as structured data instead of exceptions.
 
 ```bash
 # 1. Copy the add-in into Fusion's AddIns folder — from the release, no clone
-uvx --from 'git+https://github.com/shinobi81/autodesk-fusion-mcp@v0.22.0' autodesk-fusion-mcp --install-addon
+uvx --from 'git+https://github.com/shinobi81/autodesk-fusion-mcp@v0.23.0' autodesk-fusion-mcp --install-addon
 
 # 2. In Fusion: Shift+S → Add-Ins → AutodeskFusionMCP → Run
 #    The TEXT COMMANDS window should show:
