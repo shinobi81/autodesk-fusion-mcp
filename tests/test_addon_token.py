@@ -210,6 +210,68 @@ def test_the_start_up_refusal_names_the_path_the_variable_and_the_way_out(
     assert "FUSION_MCP_HOST" in joined
 
 
+@pytest.mark.parametrize("host", ["127.0.0.1", "127.0.0.2", "localhost", "::1"])
+def test_http_loopback_without_a_token_needs_none(home, host):
+    assert token.http_bind_token(host) == (None, None)
+
+
+def test_http_loopback_with_a_token_requires_it(home):
+    _write(home / token.TOKEN_FILENAME, _HEX)
+
+    assert token.http_bind_token("127.0.0.1") == (_HEX, None)
+
+
+@pytest.mark.parametrize("host", ["0.0.0.0", "192.168.1.42"])
+def test_http_non_loopback_with_a_token_starts_and_requires_it(home, host):
+    _write(home / token.TOKEN_FILENAME, _HEX)
+
+    assert token.http_bind_token(host) == (_HEX, None)
+
+
+@pytest.mark.parametrize("host", ["0.0.0.0", "192.168.1.42", "fusion-box"])
+def test_http_non_loopback_without_a_token_is_refused(home, host):
+    configured, refusal = token.http_bind_token(host)
+
+    assert configured is None
+    assert refusal is not None
+    assert refusal.error_kind == "UNAUTHORIZED"
+    assert host in str(refusal)
+    assert "--init-token" in str(refusal)
+    joined = " ".join((str(refusal), *refusal.hints))
+    assert "FUSION_MCP_HTTP_HOST" in joined
+    assert "Bearer" in joined
+
+
+def test_http_bind_token_can_be_judged_from_a_mapping(home):
+    assert token.http_bind_token("0.0.0.0", {token.TOKEN_ENV: _HEX}) == (
+        _HEX,
+        None,
+    )
+
+    configured, refusal = token.http_bind_token("0.0.0.0", {})
+    assert configured is None
+    assert refusal is not None
+    assert str(refusal) == str(token.http_bind_refusal("0.0.0.0"))
+    assert token.http_bind_token("127.0.0.1", {}) == (None, None)
+
+
+def test_the_http_start_up_refusal_names_the_http_variable_and_way_out(
+    home, monkeypatch, tmp_path
+):
+    monkeypatch.setenv(token.TOKEN_FILE_ENV, str(tmp_path / "t"))
+
+    refusal = token.http_bind_refusal("0.0.0.0")
+    joined = " ".join((str(refusal), *refusal.hints))
+
+    assert refusal.error_kind == "UNAUTHORIZED"
+    assert str(tmp_path / "t") in joined
+    assert token.TOKEN_FILE_ENV in joined
+    assert token.TOKEN_ENV in joined
+    assert "FUSION_MCP_HTTP_HOST" in joined
+    assert "--init-token" in joined
+    assert "Bearer" in joined
+
+
 # ---------------------------------------------------------------------------
 # The comparison
 # ---------------------------------------------------------------------------

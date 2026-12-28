@@ -503,7 +503,7 @@ def build_server(mode: str, host: str, port: int) -> Server:
     "--init-token",
     is_flag=True,
     help=(
-        "Create the add-in socket token (mode 0600) and exit. Required for any bind "
+        "Create the add-in shared token (mode 0600) and exit. Required for any bind "
         "other than loopback; both ends read the same file."
     ),
 )

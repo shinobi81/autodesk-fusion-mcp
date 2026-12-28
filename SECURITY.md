@@ -26,13 +26,16 @@ user's design or machine are prioritised.
 
 ## Design notes that are not vulnerabilities
 
-- **Loopback is trusted by design; any other bind requires the socket token.** On
+- **Loopback is trusted by design; any other bind requires the shared token.** On
   `127.0.0.1` any local process can call any tool, including `execute_code`, which runs
   arbitrary Python inside Fusion — a deliberate local-trust model, documented in
-  `AGENTS.md`. A bind other than loopback (`FUSION_MCP_HOST=0.0.0.0` or a LAN address)
-  refuses to start without a token created by `autodesk-fusion-mcp --init-token`, and
-  then every connection must present it before a command is dispatched. It is one shared
-  secret: no TLS, no per-client identity, no rate limiting. A socket found reachable
+  `AGENTS.md`. A bind other than loopback (`FUSION_MCP_HOST=0.0.0.0`,
+  `FUSION_MCP_HTTP_HOST=0.0.0.0` or a LAN address) needs a token created by
+  `autodesk-fusion-mcp --init-token`: the TCP socket refuses to start without one, and
+  the HTTP listener disables itself without one. With one, every TCP connection must
+  present the handshake and every HTTP request must present
+  `Authorization: Bearer <token>` before a command is dispatched. It is one shared
+  secret: no TLS, no per-client identity, no rate limiting. A listener found reachable
   from another machine *without* a token is the vulnerability — report that deployment,
   not the design.
 - **`export_*` and `import_mesh` accept arbitrary paths**, so a caller can write

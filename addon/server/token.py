@@ -1,10 +1,13 @@
-"""The one shared secret in front of the add-in socket, and the file it lives in.
+"""The one shared secret in front of the add-in's listeners, and the file it lives in.
 
-The socket accepts any client that can reach it, which is harmless while it binds
-loopback and is an unauthenticated write path into the user's design as soon as
-``FUSION_MCP_HOST`` names anything else (#253).  So a non-loopback bind requires a
-token: the add-in refuses to start without one, refuses every connection whose first
-frame is not it, and the MCP server presents it once per connection.
+The TCP socket and the Streamable HTTP endpoint accept any client that can reach them,
+which is harmless while they bind loopback and is an unauthenticated write path into
+the user's design as soon as a host names anything else (#253, #303).  So a
+non-loopback bind requires a token: the add-in refuses to start a TCP bind without one
+and disables an HTTP bind without one, the socket refuses every connection whose first
+frame is not it, the HTTP endpoint refuses every request without
+``Authorization: Bearer <token>``, and the MCP server presents the socket token once
+per connection.
 
 This file is canonical — the addon is installed into Fusion's AddIns folder at deploy
 time and cannot import from the MCP server package, so
@@ -129,6 +132,14 @@ def is_loopback(host: str) -> bool:
         return False
 
 
+def _configured_token(environ: Mapping[str, str] | None) -> str | None:
+    """The token from *environ* when given, else from the environment and file."""
+    if environ is not None:
+        value = environ.get(TOKEN_ENV)
+        return value.strip() if value and value.strip() else None
+    return read_token()
+
+
 def bind_token(
     host: str, environ: Mapping[str, str] | None = None
 ) -> tuple[str | None, _hints.Refusal | None]:
@@ -144,16 +155,30 @@ def bind_token(
     *environ* is a seam for the start-up tests; production reads the process environment
     through :func:`read_token`.
     """
-    if environ is not None:
-        value = environ.get(TOKEN_ENV)
-        token = value.strip() if value and value.strip() else None
-    else:
-        token = read_token()
+    token = _configured_token(environ)
     if token is not None:
         return token, None
     if is_loopback(host):
         return None, None
     return None, bind_refusal(host)
+
+
+def http_bind_token(
+    host: str, environ: Mapping[str, str] | None = None
+) -> tuple[str | None, _hints.Refusal | None]:
+    """The token a Streamable HTTP bind requires, or the refusal it earns.
+
+    The policy is the socket's (:func:`bind_token`), and so is the secret: loopback
+    with no token is unchanged, any bind with a token requires it, and a non-loopback
+    bind with no token is refused.  Only the refusal text differs, because the
+    operator's way out is the HTTP endpoint's own variable.
+    """
+    token = _configured_token(environ)
+    if token is not None:
+        return token, None
+    if is_loopback(host):
+        return None, None
+    return None, http_bind_refusal(host)
 
 
 def presented_ok(presented: object, expected: str) -> bool:
@@ -189,6 +214,24 @@ def bind_refusal(host: str) -> _hints.Refusal:
             "it with the value.",
             "Or leave FUSION_MCP_HOST unset to serve loopback only, which needs no "
             "token.",
+        ),
+    )
+
+
+def http_bind_refusal(host: str) -> _hints.Refusal:
+    """The start-up refusal a non-loopback HTTP bind without a token earns."""
+    return _hints.Refusal(
+        "UNAUTHORIZED",
+        f"Refusing to listen for Streamable HTTP on {host} without a token - run "
+        "`autodesk-fusion-mcp --init-token` first",
+        hints=(
+            f"It is written to {token_path()} ({TOKEN_FILE_ENV} overrides the path).",
+            f"The add-in and HTTP clients both read that file; {TOKEN_ENV} overrides "
+            "it with the value. Send it as `Authorization: Bearer <token>` on every "
+            "HTTP request.",
+            "Or leave FUSION_MCP_HTTP_HOST unset to serve loopback only, which needs "
+            "no token.",
+            "The legacy TCP socket keeps its own FUSION_MCP_HOST bind and token check.",
         ),
     )
 

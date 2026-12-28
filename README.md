@@ -201,13 +201,18 @@ claude mcp add autodesk-fusion-mcp -- uvx --from 'git+https://github.com/shinobi
 
 ### Across machines (LAN)
 
-If Fusion and the MCP client are on different hosts, bind the add-in to all interfaces on
-the **Fusion host** (`FUSION_MCP_HOST=0.0.0.0`, set before Fusion starts) and point the
-client at that host's LAN IP (`--host 192.168.1.42`, or `FUSION_MCP_HOST` in the client
-config).
+The add-in has two listeners, each with its own environment variables: the Streamable
+HTTP endpoint (`FUSION_MCP_HTTP_HOST` / `FUSION_MCP_HTTP_PORT`, default
+`127.0.0.1:9877/mcp`) and the legacy TCP socket (`FUSION_MCP_HOST` /
+`FUSION_MCP_PORT`, default `127.0.0.1:9876`). If Fusion and the MCP client are on
+different hosts, bind the listener you use on the **Fusion host** (for example
+`FUSION_MCP_HTTP_HOST=0.0.0.0` or `FUSION_MCP_HOST=0.0.0.0`, set before Fusion starts)
+and point the client at that host's LAN IP (`--host 192.168.1.42` or the TCP socket's
+`FUSION_MCP_HOST`).
 
-**Any bind other than loopback requires a socket token.** Create it once, on either host,
-then copy the file (or the value) to the other one:
+**Any bind other than loopback requires the shared token.** Both listeners use the same
+file and environment variables — there is no second secret. Create it once, on either
+host, then copy the file (or the value) to the other one:
 
 ```bash
 autodesk-fusion-mcp --init-token        # ~/.autodesk-fusion-mcp-token, mode 0600
@@ -216,21 +221,27 @@ autodesk-fusion-mcp --init-token        # ~/.autodesk-fusion-mcp-token, mode 060
 The mode is POSIX's: Windows has no mode bits, so there the file inherits its folder's
 ACL.
 
-Both ends read the same file, so there is nothing to configure per command: the add-in
-refuses to start on a non-loopback host without a token, and waits for the connection to
-present it before dispatching anything. Two environment variables override the file:
-`FUSION_MCP_TOKEN_FILE` points somewhere else, and `FUSION_MCP_TOKEN` supplies the value
-itself (containers). `--init-token` refuses to replace an existing token without
-`--force`, and the add-in reads the file once at start-up, so **restart it** after
-rotating. Reloading the add-in is not enough: the socket server is not in the reload set,
-and a rotated value would leave clients presenting a token the running server does not
-hold.
+Both ends read the same file, so there is nothing to configure per command. A
+non-loopback TCP bind without a token refuses to start the add-in; a non-loopback
+`FUSION_MCP_HTTP_HOST` without one disables only the HTTP listener (logged and shown in
+a message box, naming `--init-token`) while add-in startup and TCP continue. When a
+token exists, the TCP socket waits for its first-frame handshake and the HTTP endpoint
+requires `Authorization: Bearer <token>` on every request, before any dispatch; a
+missing or wrong token gets HTTP `401` and a typed `UNAUTHORIZED` refusal. HTTP also
+keeps `Origin` validation: a foreign `Origin` gets `403`. Two environment variables
+override the file: `FUSION_MCP_TOKEN_FILE` points somewhere else, and
+`FUSION_MCP_TOKEN` supplies the value itself (containers). `--init-token` refuses to
+replace an existing token without `--force`, and the add-in reads the file once at
+start-up, so **restart it** after rotating. Reloading the add-in is not enough: the
+socket and HTTP servers are not in the reload set, and a rotated value would leave
+clients presenting a token the running server does not hold.
 
 Loopback **requires** no token: any loopback address (`127.0.0.0/8`, `::1`) and the name
-`localhost`. A token that exists is required even there, though, so deleting the file is
-how you switch back — and the socket speaks the family its host names, so `::1` binds
-IPv6 and `127.0.0.1` IPv4. Still a trusted-LAN design — one shared secret, no TLS — so
-never bind `0.0.0.0` on a host reachable from the internet.
+`localhost`. A token that exists is required even there, on both listeners, so deleting
+the file is how you switch back — and the TCP socket speaks the family its host names,
+so `::1` binds IPv6 and `127.0.0.1` IPv4. Neither listener logs or echoes the token
+value. Still a trusted-LAN design — one shared secret, no TLS — so never bind `0.0.0.0`
+on a host reachable from the internet.
 
 ### Uninstall
 

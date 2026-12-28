@@ -5,14 +5,18 @@ Registers a CustomEvent so all Fusion API calls run on the main thread.
 A TCP socket server (daemon thread) accepts JSON commands and dispatches
 them through an EventBridge.  A stdlib-only Streamable HTTP MCP endpoint
 serves MCP clients on 127.0.0.1:9877/mcp (FUSION_MCP_HTTP_HOST /
-FUSION_MCP_HTTP_PORT override; loopback only in phase 1).
+FUSION_MCP_HTTP_PORT override).
 
 Host/port override via env vars FUSION_MCP_HOST and FUSION_MCP_PORT.
 Set FUSION_MCP_HOST=0.0.0.0 to expose the add-in on all interfaces for
 cross-machine setups (MCP server on a different host).  Any host other than
-loopback requires a socket token: the add-in refuses to start without one, and
-every connection must present it before a command is dispatched (#253).  Create
-it with `autodesk-fusion-mcp --init-token`; the file is
+loopback requires a token: the add-in refuses to start without one, and
+every connection must present it before a command is dispatched (#253).  The
+Streamable HTTP endpoint uses the same token: when one exists every request
+must present `Authorization: Bearer <token>` (loopback included), a
+non-loopback FUSION_MCP_HTTP_HOST without one disables only that listener,
+and loopback with no token needs nothing (#303).  Create the token with
+`autodesk-fusion-mcp --init-token`; the file is
 `~/.autodesk-fusion-mcp-token` unless FUSION_MCP_TOKEN_FILE says otherwise.
 """
 
@@ -105,24 +109,39 @@ def run(context) -> None:
                 DEFAULT_HTTP_PORT,
             )
             http_port = DEFAULT_HTTP_PORT
-        try:
-            _candidate = StreamableHTTPServer(_bridge, host=http_host, port=http_port)
-            if _candidate.start():
-                _http_server = _candidate
-            else:
-                _http_server = None
-                _log.warning(
-                    "Streamable HTTP MCP endpoint disabled; TCP socket continues on "
-                    "%s:%s",
-                    host,
-                    port,
+        http_token, http_refusal = _token.http_bind_token(http_host)
+        if http_refusal is not None:
+            _log.error("Streamable HTTP MCP endpoint disabled: %s", http_refusal)
+            for hint in http_refusal.hints:
+                _log.error("  %s", hint)
+            message_box = getattr(_ui, "messageBox", None)
+            if callable(message_box):
+                message_box(
+                    "AutodeskFusionMCP Streamable HTTP endpoint disabled:\n\n"
+                    f"{http_refusal}"
                 )
-        except Exception:
             _http_server = None
-            _log.error(
-                "Streamable HTTP MCP endpoint failed to start:\n%s",
-                traceback.format_exc(),
-            )
+        else:
+            try:
+                _candidate = StreamableHTTPServer(
+                    _bridge, host=http_host, port=http_port, token=http_token
+                )
+                if _candidate.start():
+                    _http_server = _candidate
+                else:
+                    _http_server = None
+                    _log.warning(
+                        "Streamable HTTP MCP endpoint disabled; TCP socket continues "
+                        "on %s:%s",
+                        host,
+                        port,
+                    )
+            except Exception:
+                _http_server = None
+                _log.error(
+                    "Streamable HTTP MCP endpoint failed to start:\n%s",
+                    traceback.format_exc(),
+                )
 
         _log.info(
             "AutodeskFusionMCP loaded - server on %s:%s  (log: %s)",
@@ -137,6 +156,10 @@ def run(context) -> None:
                 display_host,
                 _http_server.port,
             )
+            if http_token is not None:
+                _log.info("HTTP bearer token required on every request")
+            else:
+                _log.info("Loopback HTTP bind - no bearer token required")
         if socket_token is not None:
             _log.info("Socket token required on every connection")
         else:

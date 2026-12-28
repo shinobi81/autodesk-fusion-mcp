@@ -107,16 +107,18 @@ documented exception: a tool with its own client-side bound (`health`) needs a m
   candidate, never answered for whichever came first.
 - **All lengths are centimetres** — Fusion's internal unit. Not millimetres.
 - Wire format is newline-delimited JSON over TCP; `ping` never touches the Fusion API.
-- **A bind other than loopback requires the socket token**; a loopback address
+- **A bind other than loopback requires the shared token**; a loopback address
   (`127.0.0.0/8`, `::1`) or `localhost` requires none unless a token is configured, in
-  which case both ends must present it. One secret, both ends:
-  `autodesk-fusion-mcp --init-token` writes 64 hex characters to
-  `~/.autodesk-fusion-mcp-token` (mode `0o600`) with `FUSION_MCP_TOKEN_FILE` overriding
-  the path and `FUSION_MCP_TOKEN` the value. The
-  add-in refuses to start on any other host without one, the first frame of every
-  connection must be `{"type": "auth", "token": ...}` (compared with
-  `hmac.compare_digest`), and anything else is one `UNAUTHORIZED` envelope followed by a
-  close. The filename, the two variables, the comparison and both refusals live once, in
+  which case both ends must present it. One secret for the TCP socket and the
+  Streamable HTTP endpoint, both ends: `autodesk-fusion-mcp --init-token` writes 64 hex
+  characters to `~/.autodesk-fusion-mcp-token` (mode `0o600`) with
+  `FUSION_MCP_TOKEN_FILE` overriding the path and `FUSION_MCP_TOKEN` the value. The
+  add-in refuses to start a non-loopback TCP bind without one, and disables a
+  non-loopback HTTP listener without one; the first socket frame must be
+  `{"type": "auth", "token": ...}` and every HTTP request must carry
+  `Authorization: Bearer <token>` (compared with `hmac.compare_digest`), with anything
+  else refused by an `UNAUTHORIZED` envelope/typed 401 before dispatch. The filename,
+  the two variables, the comparison and both refusals live once, in
   `addon/server/token.py`, which `src/autodesk_fusion_mcp/_token.py` imports by path.
 - Errors are data (`ok: false`, `error_kind`, `hints`), never raised across the wire. A
   new failure mode gets a rule in `addon/server/hints.py` — the canonical table, which
