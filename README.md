@@ -231,10 +231,11 @@ no transaction counter (both measured on 2707.1.23).
 **Bounded on purpose.**
 
 - **One operation per tool call.** Fusion's API is not thread-safe, and each tool call
-  is one work item on the CustomEvent queue that executes on the main thread. A script
-  runs synchronously on that thread, blocking everything queued behind it, so batching
-  several operations into one script risks a crash and a 30-second bridge timeout;
-  three similar features are three calls to the dedicated tools.
+  that reaches Fusion is one work item on the CustomEvent queue that executes on the
+  main thread. A script runs synchronously on that thread, blocking everything queued
+  behind it, so batching several operations into one script risks a crash and a
+  30-second bridge timeout; three similar features are three calls to the dedicated
+  tools.
 - **Keep it under ~15 lines.** Prefer the dedicated tools; `execute_code` is for what
   they do not cover.
 - **`checkpoint=True`** saves the document first where it can and reports
