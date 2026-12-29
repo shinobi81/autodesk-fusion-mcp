@@ -7,6 +7,104 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 Versions before 0.3.0 use the shared date 2026-11-01, the day this project was tagged
 and published; they are the fork history.
 
+## [0.23.0] - 2026-12-29
+
+A **minor**: #307 makes the add-in serve MCP itself over a stateless Streamable HTTP
+endpoint - a new caller-facing capability beside the unchanged TCP one (the minor
+row's "a tool added" case); #309 requires `Authorization: Bearer <token>` on it
+whenever the shared token exists (loopback included), and #310 opens a one-minor
+deprecation window for the TCP socket and `--mode socket` while moving the repo's
+`scripts/` from TCP to HTTP. #306 (the MCP surface made canonical in the add-in) has
+no contract break and would be a patch, while #295 and #296 (release-workflow
+tooling), #297, #299 and #305 (tests), and #298, #304 and #308 (docs) would be
+`none`.
+
+### Added
+
+- **The add-in serves MCP over a stateless Streamable HTTP endpoint** (#300, #307).
+  It answers `POST /mcp` on `FUSION_MCP_HTTP_HOST` / `FUSION_MCP_HTTP_PORT` (default
+  `127.0.0.1:9877/mcp`), JSON-only, serving the modern `2026-07-28` request format
+  and the `2025-11-25`, `2025-06-18` and `2025-03-26` handshakes on one path. It
+  validates `Content-Type`, `Origin`, `Accept` and `Mcp-Param`/MCP headers, caps
+  bodies at 16 MiB, refuses batches and `GET`/`DELETE` (405), and keeps no sessions.
+  Every non-`ping` tool command except `report_issue` dispatches through the existing
+  EventBridge main-thread queue; metadata (lists, `server/discover`), prompts and
+  `report_issue` answer in process, `ping` (including `resources/read` of the status
+  resource) uses the bridge fast path, the other `resources/read` commands dispatch
+  `get_scene_info`/`get_parameters`/`get_object_info` through the queue, and
+  `health` keeps the 5 s bound.
+- **`HttpConnection`**, the package's client for the embedded endpoint (#302, #310).
+  `src/autodesk_fusion_mcp/http_client.py` speaks the `2025-11-25` JSON-RPC request
+  format with `Authorization: Bearer <token>` whenever the shared token is
+  configured, raising `HttpProtocolError` for HTTP/JSON-RPC failures separately from
+  a rendered tool error. `scripts/health_check.py`, `scripts/reload_addin.py` and
+  `scripts/check_fusion_api.py` now go through it; `reload_addin` reloads through
+  `execute_code` on the main thread. `FusionError` moved to `errors.py` so both
+  transports share one type.
+- **`Authorization: Bearer <token>` on the HTTP endpoint** (#303, #309). When a
+  shared token is configured, every HTTP request - loopback included - must present
+  it before dispatch or receives HTTP 401 with `WWW-Authenticate: Bearer` and a typed
+  `UNAUTHORIZED` refusal; `Origin` validation stays, and no token value is logged or
+  echoed. A non-loopback `FUSION_MCP_HTTP_HOST` without a token disables only the
+  HTTP listener (logged, and a message box naming `--init-token`), while startup and
+  the legacy TCP listener continue.
+- **The Community Store zip in every release** (#254, #295). `release.yml` builds
+  `AutodeskFusionMCP-vX.Y.Z.zip` from `git ls-files addon` under the manifest's
+  stem, refuses a tag that does not name the manifest version, checks the zip
+  against the same tracked-file list as the wheel and sdist, and attests it alongside
+  them - the five release assets.
+- **`docs/DEPRECATIONS.md`** records the one-minor migration window (#255, #302,
+  #310): the HTTP default, the deprecated socket, per-path tooling fate and
+  migration steps.
+
+### Changed
+
+- **The MCP surface modules are canonical in the add-in** (#301, #306). The tool
+  registry, result formatting, resources, prompts, `report_issue` journal/handling
+  and the schema gate moved into `addon/server`, with the package's shims importing
+  them by path; schema validation is stdlib-only (`jsonschema` stays a declared
+  dependency for the parity tests only, with no runtime import), and no tool or
+  schema behaviour changed.
+
+### Deprecated
+
+- **The TCP socket and `--mode socket` are deprecated through 0.23.x** (#302, #310).
+  The add-in still starts the legacy TCP listener on `127.0.0.1:9876`
+  (`FUSION_MCP_HOST` / `FUSION_MCP_PORT`) and the `#253` token behaviour is
+  unchanged, so an unchanged 0.22.x sidecar keeps working. The 0.23.x package keeps
+  `--mode socket` and prints a stderr-only `DeprecationWarning` naming
+  `http://127.0.0.1:9877/mcp` and the 0.24.0 removal; `--mode mock` remains an opt-in
+  development fixture. TCP, `--mode socket`, `FusionConnection` and the devcontainer
+  TCP wrapper are removed in 0.24.0. README, ARCHITECTURE, AGENTS, SECURITY,
+  TESTING, the devcontainer bridge (defaults to HTTP `9877`), `install-addon.sh` and
+  `llms.txt` now describe the HTTP endpoint as the default; SUPPORT covers both
+  listeners.
+
+### Fixed
+
+- **A release tag that does not name the tree's version is refused before the build**
+  (#189, #296). `release.yml` compares the pushed tag with `pyproject.toml`'s
+  `version` and exits naming both, so a mistyped tag cannot publish or attest a
+  mislabelled wheel.
+
+### Under the hood
+
+- **The `addon` fakes derive a bounding box** (#185, #299): `FakeRoot` derives
+  `boundingBox` from its own bodies and every occurrence tree beside the
+  `physicalProperties` it already derived, so `_snapshot`'s bbox and
+  `_orient_camera`'s centroid/distance arithmetic run through the fake root.
+- **`handler_export` coverage** reaches its last two blocks (#187, #305):
+  `_scene_center_and_radius` with bodies inside occurrences and `_orient_camera`
+  with no design open.
+- **Unjudgeable raise pins are keyed on file and reason** (#206, #297) so a
+  duplicate raise, or one moved to another file, is reported rather than masked,
+  while an edit above a pinned site does not rewrite the pin.
+- **`docs/TOOLS.md` records resolved body names** for `set_color`, `move_body`,
+  `export_stl` and `export_step` (#215, #298), with a fresh `export_step` live
+  envelope measured on 2707.1.38.
+- **The #255 Streamable HTTP design was recorded as a spec** (#304); #308 restored
+  the ignore rule for the superpowers spec directory and removed the tracked file.
+
 ## [0.22.0] - 2026-12-28
 
 A **minor**: #290 renames or drops the reply keys mock mode answers on 20 sketch,
@@ -1853,6 +1951,7 @@ reporting a result it had only echoed back.
 - First tagged release: the MCP server, the Fusion add-in, 90+ tools, mock mode, and
   the structured error envelope (`ok`, `error_kind`, `hints`, `traceback`).
 
+[0.23.0]: https://github.com/shinobi81/autodesk-fusion-mcp/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/shinobi81/autodesk-fusion-mcp/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/shinobi81/autodesk-fusion-mcp/compare/v0.20.1...v0.21.0
 [0.20.1]: https://github.com/shinobi81/autodesk-fusion-mcp/compare/v0.20.0...v0.20.1
