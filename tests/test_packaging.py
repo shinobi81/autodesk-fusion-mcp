@@ -1940,13 +1940,13 @@ def test_the_gif_frame_counter_tells_a_still_gif_from_the_animated_capture():
     assert _gif_image_count(animated) == 2
 
 
-def test_the_readme_links_a_local_gif_capture_under_two_megabytes():
+def test_the_readme_links_a_local_gif_capture_at_most_two_megabytes():
     """The front page shows the thing working, and the asset stays in the repo.
 
-    A GIF is the format the issue asks for (<= 2 MB, no audio); its bytes live in the
-    repository so a reader on GitHub sees it (relative links match the rest of the
-    README), and the link sits above What's new, under the one-line description.  The
-    badge URLs are remote images and are not the capture.
+    A GIF is the format the issue asks for (at most 2,000,000 bytes, no audio); its
+    bytes live in the repository so a reader on GitHub sees it (relative links match
+    the rest of the README), and the link sits above What's new, under the one-line
+    description.  The badge URLs are remote images and are not the capture.
     """
     readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
     images = [

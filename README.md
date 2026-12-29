@@ -29,7 +29,7 @@ joined on top.
   removed in 0.24.0 — move clients to the HTTP URL before then
   ([docs/DEPRECATIONS.md](docs/DEPRECATIONS.md)).
 
-Older releases are in [CHANGELOG.md](CHANGELOG.md). This block is replaced each release.
+Older releases are in [CHANGELOG.md](CHANGELOG.md).
 
 ## Install
 
@@ -214,10 +214,10 @@ Remove the client entry, stop the add-in (Shift+S → Add-Ins → Stop), and del
 hatch for what the dedicated tools do not cover. It is the most powerful tool here, so
 its edges are worth stating up front.
 
-**What it is.** A Python snippet executed in Fusion's `addin` process, REPL-style: the
-last expression's value is returned, and the script starts with `app`, `ui`, `design`,
-`component`, `adsk` and `math` predefined. A script error comes back as data — a
-`NameError` is `SCRIPT_ERROR` naming the line — like any other tool failure.
+**What it is.** A Python snippet executed inside the add-in, in Fusion's own process,
+REPL-style: the last expression's value is returned, and the script starts with `app`,
+`ui`, `design`, `component`, `adsk` and `math` predefined. A script error comes back as
+data — a `NameError` is `SCRIPT_ERROR` naming the line — like any other tool failure.
 
 **Read-only, judged from the text.** A script the gate proves cannot write — no store
 or delete through an attribute or subscript, every call a collection accessor or a
@@ -230,21 +230,23 @@ no transaction counter (both measured on 2707.1.23).
 
 **Bounded on purpose.**
 
-- **One operation per tool call.** Fusion's API is not thread-safe, and the add-in
-  marshals every call onto the main thread through a CustomEvent queue, one work item
-  per event. Batching several operations into one script risks a crash and a 30-second
-  bridge timeout; three similar features are three calls to the dedicated tools.
+- **One operation per tool call.** Fusion's API is not thread-safe, and each tool call
+  is one work item on the CustomEvent queue that executes on the main thread. A script
+  runs synchronously on that thread, blocking everything queued behind it, so batching
+  several operations into one script risks a crash and a 30-second bridge timeout;
+  three similar features are three calls to the dedicated tools.
 - **Keep it under ~15 lines.** Prefer the dedicated tools; `execute_code` is for what
   they do not cover.
 - **`checkpoint=True`** saves the document first where it can and reports
   `saved_before` (`checkpoint_skipped` says why not).
 
-**What it is not.** It is not a way to loop 50 features through one call: the queue is
-drained one item per event, and a long script can time out or crash the add-in. It is
-not a transaction either — a script that fails partway leaves what already ran in
-place, and the refusal says so when the gate could not prove the script read-only
-(measured on 2707.1.23, #244). And it is not a separate sandbox: the script runs inside
-Fusion, with the same access as the add-in itself.
+**What it is not.** It is not a way to loop 50 features through one call: the script
+runs synchronously on the main thread, and a long script can time out or crash the
+add-in. It is not a transaction either — a script that fails partway leaves what
+already ran in place; a script error raised by the script's own code says so when the
+gate could not prove the script read-only (measured on 2707.1.23, #244). And it is not
+a separate sandbox: the script runs inside Fusion, with the same access as the add-in
+itself.
 
 ## Trust
 
