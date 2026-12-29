@@ -265,6 +265,36 @@ def cam_geometry_refusal(params: Mapping[str, Any]) -> _hints.Refusal | None:
     return None
 
 
+def save_document_argument_refusal(
+    name: object, as_name: object
+) -> _hints.Refusal | None:
+    """The argument rules ``save_document`` answers before reading the document.
+
+    ``as_name`` must be a non-blank string: it names the copy the document becomes,
+    and a blank value would otherwise fall through to an in-place save that answered
+    as a branch.  A non-blank ``name`` beside it is a second intent - one names an
+    untitled save, the other a branch - so the call is refused rather than ranking
+    them.  Both are judged from the parameters alone, which is why mock mode answers
+    the same sentence through ``_rules``.
+    """
+    if as_name is None:
+        return None
+    if not isinstance(as_name, str) or not as_name.strip():
+        return _hints.Refusal(
+            "INVALID_INPUT",
+            "as_name must be a non-blank string: the name the copy is saved under",
+            hints=("Omit as_name to save the document without branching.",),
+        )
+    if name is not None and not (isinstance(name, str) and not name.strip()):
+        return _hints.Refusal(
+            "INVALID_INPUT",
+            "Pass name or as_name, not both - name saves an untitled document and "
+            "as_name saves a copy under a new name",
+            hints=("Use as_name alone to branch a copy under that name.",),
+        )
+    return None
+
+
 def document_untitled_refusal() -> _hints.Refusal:
     """The refusal an untitled document with no name earns.
 
@@ -321,7 +351,8 @@ MOCK_DIVERGENCES: dict[str, str] = {
     "save_document_state": (
         "mock has no document to save, so it answers the untitled refusal for a call "
         "without a name and a fabricated folder for one with - real mode knows whether "
-        "the document was already saved"
+        "the document was already saved and, when as_name branches it, which folder "
+        "the document already lives in"
     ),
     "scene_info_summary": (
         "mock answers a summary of its one-body scene rather than get_scene_info's "

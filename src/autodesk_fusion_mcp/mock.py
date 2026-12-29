@@ -66,6 +66,7 @@ from ._rules import (
     revolve_axis_refusal,
     rigid_group_size_refusal,
     rule_type_refusal,
+    save_document_argument_refusal,
     script_may_write,
     script_syntax_refusal,
     sketch_plane_z_note,
@@ -805,14 +806,20 @@ def _execute_code(p: dict) -> dict:
 
 def _save_document(p: dict) -> dict:
     name = p.get("name")
-    if not (name or "").strip():
+    as_name = p.get("as_name")
+    if refusal := save_document_argument_refusal(name, as_name):
+        # Shared with the handler from the parameters alone, so a rehearsal of a
+        # malformed branch reads the same sentence as the real call.
+        return _refusal_error(refusal)
+    target = as_name if as_name is not None else name
+    if not isinstance(target, str) or not target.strip():
         # One factory, shared with the handler: a caller rehearsing this reads the same
         # sentence as one that calls Fusion.  Mock has no document to save, so an
         # already-saved one is the divergence `MOCK_DIVERGENCES` records.
         return _refusal_error(document_untitled_refusal())
     return {
         "saved": True,
-        "name": name,
+        "name": target.strip(),
         "folder": "MockFolder",
         "saved_as": True,
         "is_modified": False,

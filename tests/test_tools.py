@@ -195,7 +195,7 @@ _TOOL_ARGUMENT_COUNTS = {
     "rectangular_pattern": 5,
     "circular_pattern": 4,
     "new_document": 1,
-    "save_document": 1,
+    "save_document": 2,
     "create_component": 2,
     "move_component": 6,
     "add_joint": 11,
@@ -281,6 +281,15 @@ def test_each_tool_declares_the_number_of_arguments_it_does_today():
     current = {t["name"]: len(t["inputSchema"]["properties"]) for t in TOOLS}
 
     assert current == _TOOL_ARGUMENT_COUNTS
+
+
+def test_save_document_declares_name_and_as_name_as_optional():
+    """The branching argument is the wire contract; `name` stays as it was."""
+    schema = get_tool_by_name("save_document")
+
+    assert schema is not None
+    assert list(schema["inputSchema"]["properties"]) == ["name", "as_name"]
+    assert "required" not in schema["inputSchema"]
 
 
 def test_export_view_sheet_lists_every_preset_but_current():

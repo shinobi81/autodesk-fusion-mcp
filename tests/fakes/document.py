@@ -66,6 +66,18 @@ class FakeProducts:
         return iter(self._products)
 
 
+class FakeDataFile:
+    """``adsk.core.DataFile``: the folder a saved document lives in.
+
+    Only ``parentFolder`` is read by ``save_document``'s branching path - the folder
+    the copy is written into.  A test that models an already-saved document installs
+    one on ``FakeDocument.dataFile``.
+    """
+
+    def __init__(self, parent_folder):
+        self.parentFolder = parent_folder
+
+
 class FakeDocument:
     """``adsk.core.Document``: a name, the products it holds, and its save state.
 
@@ -87,7 +99,7 @@ class FakeDocument:
         #: the handler reads it - a fake that only ever said True could not see that.
         self.save_returns = save_returns
         #: The folder a saved document reports; ``None`` until ``saveAs`` names one.
-        self.dataFile = None
+        self.dataFile: FakeDataFile | None = None
         #: What the two save calls were given, in order - the reply is built from them.
         self.saved: list[tuple] = []
 
@@ -104,7 +116,7 @@ class FakeDocument:
         if self.save_returns:
             self.isSaved = True
             self.isModified = False
-            self.dataFile = type("FakeDataFile", (), {"parentFolder": dataFolder})()
+            self.dataFile = FakeDataFile(dataFolder)
         return self.save_returns
 
 

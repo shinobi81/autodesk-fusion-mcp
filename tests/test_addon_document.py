@@ -34,7 +34,12 @@ from addon.server import hints as addon_hints
 from autodesk_fusion_mcp import mock
 from tests.fakes.app import FakeApplication
 from tests.fakes.design import FakeDesign
-from tests.fakes.document import FakeDocument, FakeDocuments, FakeProduct
+from tests.fakes.document import (
+    FakeDataFile,
+    FakeDocument,
+    FakeDocuments,
+    FakeProduct,
+)
 from tests.fakes.mesh import FakeMeshBody, FakePolygonMesh
 from tests.fakes.runtime import DIRECT, PARAMETRIC
 
@@ -577,3 +582,158 @@ def test_mock_and_the_handler_refuse_an_untitled_save_with_one_sentence(bound_ha
     assert refused["error_kind"] == raised.value.error_kind
     assert refused["error_message"] == str(raised.value)
     assert mock.mock_command("save_document", {"name": "Plate"})["saved_as"] is True
+
+
+def _data_file(folder):
+    """What a saved document reports: a DataFile whose parentFolder is *folder*."""
+    return FakeDataFile(folder)
+
+
+def test_as_name_branches_a_saved_document_into_its_own_folder(bound_handler):
+    """The copy goes where the document already lives, not Fusion's active folder."""
+    home = type("Folder", (), {"name": "HomeFolder"})()
+    document = FakeDocument("Plate", is_saved=True)
+    document.dataFile = _data_file(home)
+    handler = _saving_handler(bound_handler, document, folder="SomeOtherFolder")
+
+    reply = handler.save_document(as_name="  Copy  ")
+
+    assert document.saved == [("saveAs", "Copy", home, "", "")]
+    assert document.name == "Copy"
+    assert reply == {
+        "saved": True,
+        "name": "Copy",
+        "folder": "HomeFolder",
+        "saved_as": True,
+        "is_modified": False,
+    }
+
+
+def test_as_name_saves_an_untitled_document_into_the_active_folder(bound_handler):
+    """No dataFile yet, so the one folder the tool may use is activeFolder."""
+    document = FakeDocument("Untitled")
+    handler = _saving_handler(bound_handler, document)
+
+    reply = handler.save_document(as_name="Copy")
+
+    (_kind, _name, folder, _description, _tag) = document.saved[0]
+    assert document.saved == [("saveAs", "Copy", folder, "", "")]
+    assert folder is handler.app.data.activeFolder
+    assert reply == {
+        "saved": True,
+        "name": "Copy",
+        "folder": "MockFolder",
+        "saved_as": True,
+        "is_modified": False,
+    }
+
+
+def test_a_blank_name_does_not_conflict_with_as_name(bound_handler):
+    """Only a non-blank name is a second intent; whitespace is not a name."""
+    home = type("Folder", (), {"name": "HomeFolder"})()
+    document = FakeDocument("Plate", is_saved=True)
+    document.dataFile = _data_file(home)
+    handler = _saving_handler(bound_handler, document)
+
+    reply = handler.save_document(name="   ", as_name="Copy")
+
+    assert reply["name"] == "Copy"
+    assert "name_ignored" not in reply
+
+
+@pytest.mark.parametrize("as_name", ["", "   ", 5])
+def test_a_blank_or_non_string_as_name_is_refused_and_writes_nothing(
+    bound_handler, as_name
+):
+    home = type("Folder", (), {"name": "HomeFolder"})()
+    document = FakeDocument("Plate", is_saved=True)
+    document.dataFile = _data_file(home)
+    handler = _saving_handler(bound_handler, document)
+
+    with pytest.raises(addon_hints.Refusal) as raised:
+        handler.save_document(as_name=as_name)
+
+    assert raised.value.error_kind == "INVALID_INPUT"
+    assert document.saved == []
+    refused = mock.mock_command("save_document", {"as_name": as_name})
+    assert refused["error_kind"] == raised.value.error_kind
+    assert refused["error_message"] == str(raised.value)
+
+
+def test_name_and_as_name_together_are_refused_and_write_nothing(bound_handler):
+    document = FakeDocument("Plate", is_saved=True)
+    handler = _saving_handler(bound_handler, document)
+
+    with pytest.raises(addon_hints.Refusal) as raised:
+        handler.save_document(name="One", as_name="Two")
+
+    assert raised.value.error_kind == "INVALID_INPUT"
+    assert document.saved == []
+    refused = mock.mock_command("save_document", {"name": "One", "as_name": "Two"})
+    assert refused["error_kind"] == raised.value.error_kind
+    assert refused["error_message"] == str(raised.value)
+
+
+def test_as_name_is_refused_before_the_active_document_is_read(bound_handler):
+    """A malformed argument outranks NO_ACTIVE_DESIGN, in both modes."""
+    handler = _saving_handler(bound_handler, None)
+
+    with pytest.raises(addon_hints.Refusal) as raised:
+        handler.save_document(as_name="   ")
+
+    assert raised.value.error_kind == "INVALID_INPUT"
+    refused = mock.mock_command("save_document", {"as_name": "   "})
+    assert refused["error_kind"] == raised.value.error_kind
+    assert refused["error_message"] == str(raised.value)
+
+
+def test_as_name_on_an_untitled_document_needs_an_active_folder(bound_handler):
+    document = FakeDocument("Untitled")
+    handler = _saving_handler(bound_handler, document)
+    handler.app.data.activeFolder = None
+
+    with pytest.raises(addon_hints.Refusal) as raised:
+        handler.save_document(as_name="Copy")
+
+    assert raised.value.error_kind == "WORKSPACE_UNAVAILABLE"
+    assert document.saved == []
+
+
+def test_as_name_on_a_saved_document_with_no_parent_folder_is_refused(bound_handler):
+    """The copy must not go somewhere the caller did not ask for."""
+    document = FakeDocument("Plate", is_saved=True)
+    document.dataFile = _data_file(None)
+    handler = _saving_handler(bound_handler, document)
+
+    with pytest.raises(addon_hints.Refusal) as raised:
+        handler.save_document(as_name="Copy")
+
+    assert raised.value.error_kind == "WORKSPACE_UNAVAILABLE"
+    assert document.saved == []
+
+
+def test_an_as_name_save_fusion_refuses_is_a_typed_refusal(bound_handler):
+    home = type("Folder", (), {"name": "HomeFolder"})()
+    document = FakeDocument("Plate", is_saved=True, save_returns=False)
+    document.dataFile = _data_file(home)
+    handler = _saving_handler(bound_handler, document)
+
+    with pytest.raises(addon_hints.Refusal) as raised:
+        handler.save_document(as_name="Copy")
+
+    assert raised.value.error_kind == "FUSION_REFUSED"
+    assert document.saved == [("saveAs", "Copy", home, "", "")]
+
+
+def test_mock_as_name_answers_the_handlers_reply(bound_handler):
+    home = type("Folder", (), {"name": "HomeFolder"})()
+    document = FakeDocument("Plate", is_saved=True)
+    document.dataFile = _data_file(home)
+    handler = _saving_handler(bound_handler, document)
+
+    add_in_reply = handler.save_document(as_name="  Copy  ")
+    mock_reply = mock.mock_command("save_document", {"as_name": "  Copy  "})
+
+    assert set(mock_reply) - {"ok", "mode"} == set(add_in_reply)
+    for key in ("saved", "name", "saved_as", "is_modified"):
+        assert mock_reply[key] == add_in_reply[key]

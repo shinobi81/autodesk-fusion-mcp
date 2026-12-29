@@ -553,6 +553,10 @@ _UNJUDGEABLE: Counter[tuple[str, str]] = Counter(
         ),
         (
             "handler_scene.py",
+            "raise refusal: kind comes from _rules.save_document_argument_refusal",
+        ),
+        (
+            "handler_scene.py",
             "raise syntax_refusal: kind comes from _rules.script_syntax_refusal",
         ),
         (
