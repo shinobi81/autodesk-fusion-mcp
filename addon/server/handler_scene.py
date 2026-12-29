@@ -881,10 +881,13 @@ class SceneCommands(_Contract):
             folder = None
             if doc.isSaved:
                 # The copy goes where the document already lives, never into a
-                # folder the caller did not choose.
-                if doc.dataFile is not None:
-                    with suppress(Exception):
-                        folder = doc.dataFile.parentFolder
+                # folder the caller did not choose.  Reading `dataFile` can itself
+                # raise (`3 : Failed to get temporary file`, measured on 2707.1.38
+                # after a saveAs), so that read is guarded too.
+                with suppress(Exception):
+                    data_file = doc.dataFile
+                    if data_file is not None:
+                        folder = data_file.parentFolder
                 if folder is None:
                     raise _hints.Refusal(
                         "WORKSPACE_UNAVAILABLE",
@@ -917,9 +920,12 @@ class SceneCommands(_Contract):
         folder_name = None
         # `dataFile` is None until the document is saved; a saved one carries the
         # folder it lives in, which is the closest thing to a location the API has.
-        if doc.dataFile is not None:
-            with suppress(Exception):
-                folder_name = doc.dataFile.parentFolder.name
+        # Guarded: a successful saveAs followed by a raising dataFile getter turned
+        # the reply into an error while the save had happened (measured on 2707.1.38).
+        with suppress(Exception):
+            data_file = doc.dataFile
+            if data_file is not None:
+                folder_name = data_file.parentFolder.name
         reply = {
             "saved": True,
             "name": doc.name,

@@ -774,6 +774,51 @@ def test_as_name_refuses_when_the_saved_documents_parent_folder_raises(bound_han
     assert document.saved == []
 
 
+class _UnreadableDataFileDocument(FakeDocument):
+    """A document whose ``dataFile`` getter raises as Fusion's did after a save.
+
+    Measured on 2707.1.38: after ``Document.saveAs`` returned true, reading
+    ``doc.dataFile`` raised ``3 : Failed to get temporary file``.
+    """
+
+    @property
+    def dataFile(self):
+        raise RuntimeError("3 : Failed to get temporary file")
+
+    @dataFile.setter
+    def dataFile(self, _value):
+        pass
+
+
+def test_as_name_on_a_document_with_an_unreadable_data_file_is_refused(bound_handler):
+    """A raising dataFile getter is the same answer as no folder, not UNKNOWN."""
+    document = _UnreadableDataFileDocument("Plate", is_saved=True)
+    handler = _saving_handler(bound_handler, document)
+
+    with pytest.raises(addon_hints.Refusal) as raised:
+        handler.save_document(as_name="Copy")
+
+    assert raised.value.error_kind == "WORKSPACE_UNAVAILABLE"
+    assert document.saved == []
+
+
+def test_in_place_save_survives_an_unreadable_data_file_in_the_reply(bound_handler):
+    """A successful save must not answer an error because the reply read failed."""
+    document = _UnreadableDataFileDocument("Plate", is_saved=True)
+    handler = _saving_handler(bound_handler, document)
+
+    reply = handler.save_document()
+
+    assert document.saved == [("save", "")]
+    assert reply == {
+        "saved": True,
+        "name": "Plate",
+        "folder": None,
+        "saved_as": False,
+        "is_modified": False,
+    }
+
+
 def test_an_as_name_save_fusion_refuses_is_a_typed_refusal(bound_handler):
     home = type("Folder", (), {"name": "HomeFolder"})()
     document = FakeDocument("Plate", is_saved=True, save_returns=False)
