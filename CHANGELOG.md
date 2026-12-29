@@ -1843,8 +1843,8 @@ reporting a result it had only echoed back.
 **Correction, 2026-12-29 (#316, #321).** Undo never suppressed the feature: a
 parametric undo steps the timeline marker back, so the feature stays in the timeline
 rolled back (`applied: false, is_suppressed: false`, `health: healthy`, measured on
-2706.1.17). Nothing in undo's behaviour changed; the undo bullet below is left as the
-tag shipped it, and this paragraph is the correction.
+2706.1.17). Nothing in undo's behaviour changed since 0.4.0; the undo bullet below is
+left as the tag shipped it, and this paragraph is the correction.
 
 ### Changed
 
