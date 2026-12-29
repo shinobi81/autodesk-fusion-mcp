@@ -766,7 +766,8 @@ class TestAnnotationConsistency:
 
     def test_destructive_not_read_only(self):
         """No tool should be both destructive and read-only."""
-        from autodesk_fusion_mcp.tools import _DESTRUCTIVE, _READ_ONLY
+        from autodesk_fusion_mcp import _canonical
 
-        overlap = _DESTRUCTIVE & _READ_ONLY
+        canonical_tools = _canonical.load("tools")
+        overlap = canonical_tools._DESTRUCTIVE & canonical_tools._READ_ONLY
         assert not overlap, f"Tools marked both destructive and read-only: {overlap}"
