@@ -371,3 +371,22 @@ def test_the_face_indices_description_names_every_geometry_parameter():
     ]
 
     assert missing == [], f"face_indices description omits {missing}: {description}"
+
+
+def test_the_undo_description_says_rolled_back_not_suppressed():
+    """The schema is agent-facing metadata and previously contradicted the handler.
+
+    A parametric undo steps the timeline marker back: the feature stays in the
+    timeline as ``applied: false, is_suppressed: false`` (measured on 2706.1.17),
+    not suppressed - calling it suppressed sends a caller to ``unsuppress_feature``,
+    which cannot bring it back (#316).
+    """
+    tool = get_tool_by_name("undo")
+    assert tool is not None
+    description = tool["description"]
+
+    assert "rolled back" in description
+    assert "rather than suppressed" in description
+    assert "applied: false" in description
+    assert "is_suppressed: false" in description
+    assert "stays in the timeline, suppressed" not in description

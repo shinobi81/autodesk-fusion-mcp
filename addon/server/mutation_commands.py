@@ -137,8 +137,8 @@ NO_OP_EXEMPT: dict[str, str] = {
         "contributed nothing measurable"
     ),
     "undo": (
-        "a timeline step back is reported as undone/verified, and a suppressed feature "
-        "stays in the timeline, so the snapshot can be untouched"
+        "a timeline step back is reported as undone/verified, and a rolled-back "
+        "feature stays in the timeline, so the snapshot can be untouched"
     ),
     "unsuppress_feature": (
         "the mirror of suppress_feature: the snapshot need not move for the feature to "
