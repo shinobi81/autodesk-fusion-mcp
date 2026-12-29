@@ -625,6 +625,68 @@ class TestLiveRefusalsFromFusion:
         assert any("sheet-metal rule" in hint for hint in hints), hints
 
 
+class TestEditableDocumentLimit:
+    """Fusion's editable-document limit (10 at once on a free/personal plan).
+
+    Measured on Fusion 2707.1.38 during the #211/#221/#256 probes: after many
+    fresh probe documents accumulated, ``saveAs`` returned true and renamed the
+    active document, then reading ``doc.dataFile`` raised
+    ``3 : Failed to get temporary file``; ``isSaved`` read false, ``isModified``
+    true and the copy never persisted. Closing/deleting documents or restarting
+    Fusion cleared it.
+    """
+
+    HINTS = (
+        "Fusion editable-document limit: 10 at once on the free/personal plan.",
+        "Saves and open documents may not persist until a slot is freed.",
+        "Close or delete documents in Fusion's Data Panel to free a slot.",
+        "Restarting Fusion clears a stuck state (measured on Fusion 2707.1.38).",
+    )
+
+    def test_the_observed_save_failure_names_the_editable_document_limit(self):
+        assert classify("3 : Failed to get temporary file") == (
+            "FUSION_REFUSED",
+            list(self.HINTS),
+        )
+
+    @pytest.mark.parametrize(
+        "message",
+        [
+            "Editable document limit reached",
+            "10 Editable documents open, manage editable documents or upgrade",
+            "Maximum number of editable documents reached",
+            "Maximum editable documents reached",
+        ],
+    )
+    def test_clearer_limit_wording_gets_the_same_advice(self, message):
+        assert classify(message) == ("FUSION_REFUSED", list(self.HINTS))
+
+    def test_unrelated_temporary_file_errors_keep_their_generic_classification(self):
+        kind, hints = classify("3 : Unable to create temporary file")
+
+        assert kind == "FUSION_REFUSED"
+        assert hints != list(self.HINTS)
+        assert "editable-document" not in " ".join(hints)
+
+    def test_internal_validation_error_wins_over_the_limit_rule(self):
+        kind, hints = classify(
+            "2 : InternalValidationError : Failed to get temporary file"
+        )
+
+        assert kind == "FUSION_REFUSED"
+        assert any("input's state" in hint for hint in hints)
+        assert hints != list(self.HINTS)
+
+    def test_the_generic_numbered_fusion_failure_is_unchanged(self):
+        kind, hints = classify("3 : something new")
+
+        assert kind == "FUSION_REFUSED"
+        assert hints == [
+            "Fusion refused the call and gave no cause this server recognises.",
+            "Check the design's state and the arguments, then retry or change it.",
+        ]
+
+
 class TestThreadSizeRefusal:
     """``create_thread`` refuses a designation that does not match the face."""
 
