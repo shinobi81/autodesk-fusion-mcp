@@ -468,6 +468,7 @@ class FakeBody(FakeDeletable):
         bounding_box: FakeBoundingBox | None = None,
         edges: FakeCollection | None = None,
         physical_properties: FakePhysicalProperties | None = None,
+        is_sheet_metal: bool = False,
     ):
         super().__init__(name)
         self.volume = 1.0
@@ -508,6 +509,9 @@ class FakeBody(FakeDeletable):
         #: target's cell compute with ``InternalValidationError``; the handler refuses
         #: either before Fusion is asked.
         self.isSolid = False
+        #: ``BRepBody.isSheetMetal``: a converted or base-flange body is sheet metal;
+        #: a plain primitive is not until a sheet-metal feature makes it one.
+        self.isSheetMetal = is_sheet_metal
 
     def getPhysicalProperties(self, accuracy) -> FakePhysicalProperties:
         """Fusion's one-argument call: the properties, and the accuracy asked for."""

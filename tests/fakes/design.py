@@ -283,6 +283,9 @@ class FakeComponent:
         #: Fusion assigns an appearance to a component as well as to a body and a
         #: face; ``None`` until something assigns one.
         self.appearance = None
+        #: ``Component.activeSheetMetalRule``: ``None`` until Fusion copies a rule
+        #: into the design, as a base flange or conversion does.
+        self.activeSheetMetalRule: Any = None
 
     @property
     def allOccurrences(self) -> FakeItemCollection:
@@ -966,7 +969,7 @@ class FakeFeatures:
         self.splitFaceFeatures = FakeSplitFaceFeatures()
         self.thickenFeatures = FakeThickenFeatures()
         self.unfoldFeatures = FakeUnfoldFeatures()
-        self.flangeFeatures = FakeFlangeFeatures()
+        self.flangeFeatures = FakeFlangeFeatures(design)
         self.foldFeatures = FakeFoldFeatures()
         self.trimFeatures = FakeTrimFeatures()
         self.offsetFacesFeatures = FakeOffsetFacesFeatures()
@@ -1530,6 +1533,8 @@ class FakeRoot:
         #: Fusion assigns an appearance to a component as well as to a body and a
         #: face; ``None`` until something assigns one.
         self.appearance = None
+        #: ``Component.activeSheetMetalRule``: ``None`` until Fusion assigns one.
+        self.activeSheetMetalRule: Any = None
         self.constructionPlanes = FakeConstructionPlanes()
         self.constructionAxes = FakeConstructionAxes()
         self.constructionPoints = FakeCollection()

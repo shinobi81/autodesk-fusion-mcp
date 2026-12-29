@@ -623,6 +623,7 @@ class TestLiveRefusalsFromFusion:
 
         assert kind == "GEOMETRY_UNSUPPORTED"
         assert any("sheet-metal rule" in hint for hint in hints), hints
+        assert any("create_base_flange" in hint for hint in hints), hints
 
 
 class TestThreadSizeRefusal:

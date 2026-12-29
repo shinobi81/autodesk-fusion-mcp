@@ -2,7 +2,7 @@
 
 ## Overview
 
-An MCP server (106 tools) connecting AI coding agents to Autodesk Fusion for CAD
+An MCP server (107 tools) connecting AI coding agents to Autodesk Fusion for CAD
 automation. Two pieces:
 
 1. **Fusion add-in** — runs inside Fusion and serves the embedded Streamable HTTP MCP
@@ -223,7 +223,7 @@ red `threads` check is never "fine, merge anyway", and failing to _query_ thread
 failure too: an unchecked merge is not a clean merge. Bot findings are review threads
 too — fix each one, or record in the thread why it does not apply.
 
-## Available tools (106)
+## Available tools (107)
 
 Grouped by area; `docs/TOOLS.md` has the argument-level description of each tool and
 `addon/server/tools.py` (imported by `src/autodesk_fusion_mcp/tools.py`) is the
@@ -243,7 +243,7 @@ nothing has, and the build in the `Proven` cell beside it.
 | Timeline | `get_timeline`, `set_timeline_position`, `delete_feature` |
 | Direct Primitives | `create_box`, `create_cylinder`, `create_sphere`, `create_torus`, `create_box_parametric` |
 | Surface Operations | `patch_surface`, `stitch_surfaces`, `thicken_surface`, `ruled_surface`, `trim_surface` |
-| Sheet Metal | `create_flange`, `create_bend`, `flat_pattern`, `unfold` |
+| Sheet Metal | `create_base_flange`, `create_flange`, `create_bend`, `flat_pattern`, `unfold` |
 | Construction Geometry | `create_construction_plane`, `create_construction_axis`, `create_ucs` |
 | Assembly | `create_component`, `move_component`, `add_joint`, `create_as_built_joint`, `create_rigid_group`, `set_joint_value` |
 | Inspection & Analysis | `measure_distance`, `measure_angle`, `get_physical_properties`, `create_section_analysis`, `check_interference`, `compare_meshes` |

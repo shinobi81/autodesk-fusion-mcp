@@ -2,7 +2,7 @@
 
 > MCP server that lets AI coding agents drive Autodesk Fusion: primitives,
 > sketching, features, assemblies, sheet metal, CAM, measurement and export —
-> 106 tools over the Model Context Protocol, with errors returned as structured data.
+> 107 tools over the Model Context Protocol, with errors returned as structured data.
 > The Fusion add-in serves them on its embedded Streamable HTTP endpoint
 > `http://127.0.0.1:9877/mcp`; the `--mode socket` TCP sidecar is deprecated through
 > 0.23.x and removed in 0.24.0 (see docs/DEPRECATIONS.md).
@@ -13,7 +13,7 @@
   install from Community Store or a pinned tag, behaviour worth knowing (centimetres,
   30 s bridge timeout, undo semantics), and troubleshooting.
 - [docs/TOOLS.md](https://github.com/shinobi81/autodesk-fusion-mcp/blob/main/docs/TOOLS.md):
-  all 106 tools with descriptions, grouped by category.
+  all 107 tools with descriptions, grouped by category.
 - [AGENTS.md](https://github.com/shinobi81/autodesk-fusion-mcp/blob/main/AGENTS.md):
   instructions for AI coding agents — commands, architecture, conventions, and the
   boundaries that matter.

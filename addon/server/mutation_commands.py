@@ -64,6 +64,7 @@ MUTATION_COMMANDS: frozenset[str] = frozenset(
         "stitch_surfaces",
         "ruled_surface",
         "trim_surface",
+        "create_base_flange",
         "create_flange",
         "create_bend",
         "flat_pattern",

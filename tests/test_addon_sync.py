@@ -132,6 +132,7 @@ _MUTATION_CONTRACT = {
     "boolean_operation",
     "chamfer",
     "circular_pattern",
+    "create_base_flange",
     "create_bend",
     "create_box",
     "create_box_parametric",

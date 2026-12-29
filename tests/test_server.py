@@ -632,63 +632,61 @@ class TestPromptGeneration:
 
     def test_create_box_default_args(self):
         """create-box prompt with no args uses defaults."""
-        args = {}
-        length = args.get("length", "10")
-        width = args.get("width", "5")
-        height = args.get("height", "3")
-        text = (
-            f"Create a parametric box in Fusion:\n"
-            f"1. create_sketch on xy plane\n"
-            f"2. draw_rectangle width={width} height={length}\n"
-            f"3. extrude height={height}\n"
-            f"4. get_scene_info to verify"
-        )
-        assert "width=5" in text
-        assert "height=10" in text
-        assert "height=3" in text
+        from autodesk_fusion_mcp import _mcp_surface
+
+        result = _mcp_surface.get_prompt("create-box", {})
+        text = result["messages"][0]["content"]["text"]
+        assert "draw_rectangle width=5 height=10" in text
+        assert "extrude height=3" in text
+        assert "get_scene_info to verify" in text
 
     def test_create_box_custom_args(self):
+        from autodesk_fusion_mcp import _mcp_surface
+
         args = {"length": "20", "width": "15", "height": "8"}
-        text = (
-            f"Create a parametric box in Fusion:\n"
-            f"1. create_sketch on xy plane\n"
-            f"2. draw_rectangle width={args['width']}"
-            f" height={args['length']}\n"
-            f"3. extrude height={args['height']}\n"
-            f"4. get_scene_info to verify"
-        )
-        assert "width=15" in text
-        assert "height=20" in text
-        assert "height=8" in text
+        result = _mcp_surface.get_prompt("create-box", args)
+        text = result["messages"][0]["content"]["text"]
+        assert "draw_rectangle width=15 height=20" in text
+        assert "extrude height=8" in text
 
     def test_threaded_bolt_custom_designation(self):
+        from autodesk_fusion_mcp import _mcp_surface
+
         desig = "M6x0.75"
-        text = (
-            f"Model a threaded bolt ({desig}):\n"
-            f"1. create_sketch on xy plane\n"
-            f"2. draw_circle for bolt shaft\n"
-            f"3. extrude to bolt length\n"
-            f"4. create_thread designation={desig}\n"
-            f"5. Create hex head sketch + extrude\n"
-            f"6. chamfer head edges"
-        )
-        assert "M6x0.75" in text
+        result = _mcp_surface.get_prompt("model-threaded-bolt", {"designation": desig})
+        text = result["messages"][0]["content"]["text"]
+        assert "Model a threaded bolt (M6x0.75):" in text
         assert "create_thread designation=M6x0.75" in text
 
     def test_sheet_metal_enclosure_custom_args(self):
+        from autodesk_fusion_mcp import _mcp_surface
+
         args = {"length": "30", "width": "20", "height": "10"}
-        text = (
-            f"Create a sheet metal enclosure "
-            f"({args['length']}x{args['width']}x{args['height']} cm):\n"
-            f"1. create_sketch on xy plane\n"
-            f"2. draw_rectangle {args['width']}x{args['length']}\n"
-            f"3. extrude to sheet thickness\n"
-            f"4. create_flange on each edge\n"
-            f"5. flat_pattern to verify unfold"
-        )
+        result = _mcp_surface.get_prompt("sheet-metal-enclosure", args)
+        text = result["messages"][0]["content"]["text"]
         assert "30x20x10 cm" in text
+        assert "draw_rectangle 20x30" in text
+        assert "create_base_flange" in text
+        assert "distance=10" in text
         assert "create_flange" in text
         assert "flat_pattern" in text
+
+    def test_sheet_metal_enclosure_prompt_uses_create_base_flange(self):
+        """The shipped prompt renders the working sheet-metal route, not extrude.
+
+        The old steps extruded a solid and called ``create_flange`` on it, which
+        answers GEOMETRY_UNSUPPORTED until a sheet-metal body exists (issue #221).
+        """
+        from autodesk_fusion_mcp import _mcp_surface
+
+        result = _mcp_surface.get_prompt(
+            "sheet-metal-enclosure",
+            {"length": "30", "width": "20", "height": "10"},
+        )
+        text = result["messages"][0]["content"]["text"]
+        assert "create_base_flange" in text
+        assert "extrude" not in text
+        assert "create_flange" in text
 
 
 class TestErrorDetectionEdgeCases:
@@ -768,7 +766,8 @@ class TestAnnotationConsistency:
 
     def test_destructive_not_read_only(self):
         """No tool should be both destructive and read-only."""
-        from autodesk_fusion_mcp.tools import _DESTRUCTIVE, _READ_ONLY
+        from autodesk_fusion_mcp import _canonical
 
-        overlap = _DESTRUCTIVE & _READ_ONLY
+        canonical_tools = _canonical.load("tools")
+        overlap = canonical_tools._DESTRUCTIVE & canonical_tools._READ_ONLY
         assert not overlap, f"Tools marked both destructive and read-only: {overlap}"

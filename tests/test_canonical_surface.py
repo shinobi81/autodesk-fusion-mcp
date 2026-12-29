@@ -126,11 +126,11 @@ class TestCanonicalSharedObjects:
         assert tools.TOOLS is canonical.TOOLS
         assert tools.get_tool_by_name is canonical.get_tool_by_name
         assert tools.list_tools is canonical.list_tools
-        assert len(canonical.TOOLS) == 106
+        assert len(canonical.TOOLS) == 107
 
     def test_tool_entries_are_plain_mcp_wire_dicts(self):
         entries = tools.list_tools()
-        assert len(entries) == 106
+        assert len(entries) == 107
         first = entries[0]
         assert first["name"] == "get_scene_info"
         assert set(first) == {
@@ -152,7 +152,7 @@ class TestCanonicalSharedObjects:
         import mcp.types as types
 
         listed = tools.get_tool_list()
-        assert len(listed) == 106
+        assert len(listed) == 107
         assert all(isinstance(tool, types.Tool) for tool in listed)
         by_name = {tool.name: tool for tool in listed}
         assert by_name["ping"].input_schema["properties"] == {}

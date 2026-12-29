@@ -1,6 +1,6 @@
 """Surface and sheet metal: ``patch_surface``, ``stitch_surfaces``,
-``thicken_surface``, ``ruled_surface``, ``trim_surface``, ``create_flange``,
-``create_bend``, ``flat_pattern``, ``unfold``.
+``thicken_surface``, ``ruled_surface``, ``trim_surface``, ``create_base_flange``,
+``create_flange``, ``create_bend``, ``flat_pattern``, ``unfold``.
 
 The commands and the helpers only they call.  A helper a second domain needs lives
 in ``handler_base``; this module imports nothing from another domain and nothing
@@ -392,6 +392,59 @@ class SurfaceCommands(_Contract):
             position = positions.get(index)
             cells.item(index).isSelected = position is not None and position not in kept
         return len(mine)
+
+    def create_base_flange(
+        self, sketch_name: str | None = None, profile_index: int = 0
+    ):
+        """Base flange from a closed sketch profile: ``createBaseFlangeInput``.
+
+        ``FlangeFeatures`` ships ``createBaseFlangeInput(profiles)`` where the
+        profiles are a ``std::vector<Ptr<Profile>>`` - a list, not one profile
+        (``SheetMetal/FlangeFeatures.h``).  ``Sketch.profiles`` holds only closed
+        profiles, so an empty collection is an open sketch and gets the
+        ``PROFILE_NOT_CLOSED`` refusal before Fusion is asked.  On a fresh design
+        Fusion creates and assigns its default sheet-metal rule (measured on
+        2707.1.38: ``root.activeSheetMetalRule`` became ``Steel``), so the body
+        this builds is a sheet-metal body that ``create_flange`` and the other
+        sheet-metal commands accept.
+        """
+        root = self._root()
+        sketch = self._sketch(sketch_name)
+        if sketch.profiles.count == 0:
+            raise _hints.Refusal(
+                "PROFILE_NOT_CLOSED",
+                f"Sketch '{sketch.name}' has no closed profile to flange",
+                hints=(
+                    "Draw a closed loop in the sketch first, for example "
+                    "draw_rectangle.",
+                    "get_scene_info reports each sketch's profile_count.",
+                ),
+            )
+        if not 0 <= profile_index < sketch.profiles.count:
+            noun = "profile" if sketch.profiles.count == 1 else "profiles"
+            raise _hints.Refusal(
+                "INVALID_INPUT",
+                f"Profile index {profile_index} is out of range for sketch "
+                f"'{sketch.name}' ({sketch.profiles.count} {noun})",
+                hints=(
+                    "Profile indices are 0-based; get_scene_info reports each "
+                    "sketch's profile_count.",
+                ),
+            )
+        profile = sketch.profiles.item(profile_index)
+        flanges = root.features.flangeFeatures
+        inp = flanges.createBaseFlangeInput([profile])
+        feat = flanges.add(inp)
+        bodies = feat.bodies
+        body = bodies.item(0) if bodies.count else None
+        rule = root.activeSheetMetalRule
+        return {
+            "feature_name": feat.name,
+            "body": body.name if body is not None else None,
+            "is_sheet_metal": bool(body.isSheetMetal) if body is not None else False,
+            "sheet_metal_rule": rule.name if rule is not None else None,
+            "sketch": sketch.name,
+        }
 
     def create_flange(
         self,

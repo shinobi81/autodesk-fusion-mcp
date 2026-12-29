@@ -222,6 +222,7 @@ class HandlerBase:
             "ruled_surface",
             "trim_surface",
             # sheet metal
+            "create_base_flange",
             "create_flange",
             "create_bend",
             "flat_pattern",
