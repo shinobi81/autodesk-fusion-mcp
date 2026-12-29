@@ -284,7 +284,7 @@ def test_each_tool_declares_the_number_of_arguments_it_does_today():
 
 
 def test_save_document_declares_name_and_as_name_as_optional():
-    """The branching argument is the wire contract; `name` stays as it was."""
+    """Both arguments are declared and optional on the wire."""
     schema = get_tool_by_name("save_document")
 
     assert schema is not None

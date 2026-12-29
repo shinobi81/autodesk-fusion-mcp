@@ -111,9 +111,9 @@ class FakeDocument:
 
     def saveAs(self, name: str, dataFolder, description: str, tag: str) -> bool:
         self.saved.append(("saveAs", name, dataFolder, description, tag))
-        if name:
-            self.name = name
         if self.save_returns:
+            if name:
+                self.name = name
             self.isSaved = True
             self.isModified = False
             self.dataFile = FakeDataFile(dataFolder)

@@ -270,27 +270,41 @@ def save_document_argument_refusal(
 ) -> _hints.Refusal | None:
     """The argument rules ``save_document`` answers before reading the document.
 
-    ``as_name`` must be a non-blank string: it names the copy the document becomes,
-    and a blank value would otherwise fall through to an in-place save that answered
-    as a branch.  A non-blank ``name`` beside it is a second intent - one names an
-    untitled save, the other a branch - so the call is refused rather than ranking
-    them.  Both are judged from the parameters alone, which is why mock mode answers
-    the same sentence through ``_rules``.
+    ``as_name`` must be a non-blank string: a blank value would otherwise reach
+    ``Document.saveAs`` with an empty name, which Fusion fills with the document's
+    default name, while mock answered the untitled refusal - so both refuse it with
+    one shared sentence instead.  ``name`` must be a string when given: a non-string
+    reached ``.strip()`` and escaped as ``UNKNOWN``, while mock already refused it.
+    A non-blank ``name`` beside ``as_name`` is a second intent - one names an untitled
+    save, the other a branch - so the call is refused rather than ranking them.  All
+    are judged from the parameters alone, which is why mock mode answers the same
+    sentence through ``_rules``.
     """
-    if as_name is None:
-        return None
-    if not isinstance(as_name, str) or not as_name.strip():
+    if as_name is not None and (
+        not isinstance(as_name, str) or not as_name.strip()
+    ):
         return _hints.Refusal(
             "INVALID_INPUT",
             "as_name must be a non-blank string: the name the copy is saved under",
             hints=("Omit as_name to save the document without branching.",),
         )
-    if name is not None and not (isinstance(name, str) and not name.strip()):
+    if name is not None and not isinstance(name, str):
+        return _hints.Refusal(
+            "INVALID_INPUT",
+            "name must be a string: the name an untitled document is saved under",
+            hints=("Omit name to save a saved document in place.",),
+        )
+    if as_name is None:
+        return None
+    if name is not None and name.strip():
         return _hints.Refusal(
             "INVALID_INPUT",
             "Pass name or as_name, not both - name saves an untitled document and "
             "as_name saves a copy under a new name",
-            hints=("Use as_name alone to branch a copy under that name.",),
+            hints=(
+                "Pass as_name alone to branch a copy, or drop as_name to save an "
+                "untitled document by name.",
+            ),
         )
     return None
 
@@ -352,7 +366,9 @@ MOCK_DIVERGENCES: dict[str, str] = {
         "mock has no document to save, so it answers the untitled refusal for a call "
         "without a name and a fabricated folder for one with - real mode knows whether "
         "the document was already saved and, when as_name branches it, which folder "
-        "the document already lives in"
+        "the document already lives in; mock also always answers saved_as: true and "
+        "never name_ignored, where real mode saves a saved document in place for a "
+        "name and echoes name_ignored"
     ),
     "scene_info_summary": (
         "mock answers a summary of its one-body scene rather than get_scene_info's "

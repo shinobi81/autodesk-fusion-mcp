@@ -843,11 +843,12 @@ class SceneCommands(_Contract):
         ``pathName``.  So the unit of saving is a document in a data folder, and the
         one folder that needs no resolution is ``app.data.activeFolder``.
 
-        ``as_name`` branches: ``Document.saveAs`` saves the currently open document to
-        the named copy and that document becomes the saved copy, leaving the original
-        saved document untouched.  A saved document's copy goes into its own
-        ``dataFile.parentFolder``; an untitled one has no folder yet, so it uses
-        ``app.data.activeFolder`` as ``name`` already does.
+        ``as_name`` branches (measured on 2707.1.38): ``Document.saveAs`` saves the
+        currently open document to the named copy and that document becomes the saved
+        copy, leaving the original saved document untouched.  A saved document's copy
+        goes into its own ``dataFile.parentFolder``; an untitled one has no folder yet,
+        so it uses ``app.data.activeFolder`` as ``name`` already does.  An ``as_name``
+        equal to the current name is passed to Fusion as-is.
 
         An untitled document with no name is refused rather than saved somewhere the
         caller did not choose: that is the one write this tool will not make on its own.
@@ -862,28 +863,9 @@ class SceneCommands(_Contract):
                 hints=("new_document creates one.",),
             )
         saved_as = False
+        save_name: str | None = None
         if as_name is not None:
-            branch_name = as_name.strip()
-            branch_folder = None
-            if doc.dataFile is not None:
-                with suppress(Exception):
-                    branch_folder = doc.dataFile.parentFolder
-                if branch_folder is None:
-                    raise _hints.Refusal(
-                        "WORKSPACE_UNAVAILABLE",
-                        "Fusion did not report the folder this document lives in",
-                        hints=("Open the Data Panel once, then retry.",),
-                    )
-            else:
-                branch_folder = self.app.data.activeFolder
-                if branch_folder is None:
-                    raise _hints.Refusal(
-                        "WORKSPACE_UNAVAILABLE",
-                        "Fusion has no active data folder to save into",
-                        hints=("Open the Data Panel once, then retry.",),
-                    )
-            saved = doc.saveAs(branch_name, branch_folder, "", "")
-            saved_as = True
+            save_name = as_name.strip()
         elif not doc.isSaved:
             # The shipped docstring: "Property that indicates if this document has been
             # saved or not. The initial save of a document requires that the name and
@@ -894,14 +876,30 @@ class SceneCommands(_Contract):
             if not stripped:
                 raise _rules.document_untitled_refusal()
             name = stripped
-            folder = self.app.data.activeFolder
-            if folder is None:
-                raise _hints.Refusal(
-                    "WORKSPACE_UNAVAILABLE",
-                    "Fusion has no active data folder to save into",
-                    hints=("Open the Data Panel once, then retry.",),
-                )
-            saved = doc.saveAs(name, folder, "", "")
+            save_name = stripped
+        if save_name is not None:
+            folder = None
+            if doc.isSaved:
+                # The copy goes where the document already lives, never into a
+                # folder the caller did not choose.
+                if doc.dataFile is not None:
+                    with suppress(Exception):
+                        folder = doc.dataFile.parentFolder
+                if folder is None:
+                    raise _hints.Refusal(
+                        "WORKSPACE_UNAVAILABLE",
+                        "Fusion did not report the folder this document lives in",
+                        hints=("Open the Data Panel once, then retry.",),
+                    )
+            else:
+                folder = self.app.data.activeFolder
+                if folder is None:
+                    raise _hints.Refusal(
+                        "WORKSPACE_UNAVAILABLE",
+                        "Fusion has no active data folder to save into",
+                        hints=("Open the Data Panel once, then retry.",),
+                    )
+            saved = doc.saveAs(save_name, folder, "", "")
             saved_as = True
         else:
             # The description is required; "" is the value Fusion accepted in the probe.
@@ -929,9 +927,9 @@ class SceneCommands(_Contract):
             "saved_as": saved_as,
             "is_modified": doc.isModified,
         }
-        if name and not saved_as:
+        if isinstance(name, str) and name.strip() and not saved_as:
             # The argument did nothing; saying so beats a reply that reports the old
-            # name as though the caller's were applied.
+            # name as though the caller's were applied.  Whitespace is not a name.
             reply["name_ignored"] = name
         return reply
 
