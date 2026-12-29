@@ -31,7 +31,7 @@ The add-in now serves MCP itself on `http://127.0.0.1:9877/mcp`.
 - Runtime needs no Python, `uvx`, terminal or second process: configure the client
   with the URL.  `--install-addon` remains the one-step installer that copies the
   add-in out of the release wheel, and Community Store removes even that step.
-- `--mode mock` remains an opt-in development fixture and stays after 0.24.0.
+- `--mode mock` remains an opt-in development fixture and stays.
 
 ### Legacy TCP socket and `--mode socket` (0.23.x only)
 
@@ -94,7 +94,7 @@ and only accepts this endpoint's loopback/configured origins.
 | `devcontainer/fusion-mcp-wrapper.sh` | Legacy TCP relay/wrapper for 0.23.x clients; warns on stderr | Removed; point the client at `http://host.docker.internal:9877/mcp` |
 | `addon/server/socket_server.py`, `socket_server` reload note | Still listening for 0.23.x compatibility | Removed |
 | `fuzz/fuzz_socket_framing.py` (and its cases in `tests/test_fuzz_targets.py`) | Fuzz the 0.23.x socket framing and token gate | Removed; the other three targets' tests stay |
-| `docs/TESTING.md` | Describes HTTP scripts and the deprecated socket | Socket-wording removed |
+| `docs/TESTING.md` | Describes HTTP scripts and the deprecated socket | Socket wording reduced to the removal notes |
 | `--mode socket` | Works with stderr `DeprecationWarning` | Removed; rejected naming the HTTP endpoint |
 | `--mode mock` | Opt-in stdio development fixture | Stays opt-in |
 | `--install-addon`, `--init-token`, `--help` | Work | Stay |

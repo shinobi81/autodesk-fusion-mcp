@@ -25,9 +25,9 @@ joined on top.
   its embedded Streamable HTTP endpoint at `http://127.0.0.1:9877/mcp`, and the CLI
   has no live server mode: the mock fixture, add-in installer, token and help
   commands remain ([docs/DEPRECATIONS.md](docs/DEPRECATIONS.md)).
-- **`create_base_flange`** makes a sheet-metal body from a closed sketch profile (107
-  tools); **`save_document`** takes an optional `as_name` to branch a named copy and
-  keep working on it.
+- **`create_base_flange`** makes a sheet-metal body from a closed sketch profile (the
+  tool count is now 107), and **`save_document`** takes an optional `as_name` to branch
+  a named copy and keep working on it.
 - **Fusion's editable-document limit is named** when a save fails with
   `3 : Failed to get temporary file`, with hints for freeing a slot (10 editable
   documents at once on the free/personal plan).

@@ -10,31 +10,16 @@ and published; they are the fork history.
 ## [0.24.0] - 2026-12-29
 
 A **minor**: #315 adds the `create_base_flange` tool (the minor row's "a tool added"
-case), and #323 removes the `--mode socket`/`--host`/`--port` CLI arguments, the
-legacy TCP socket and `FusionConnection` that 0.23.0 deprecated for one minor - an
-argument removed, and a caller has to change. #314 (an optional `as_name` argument
-added, save-document refusals and `dataFile` reads fixed) and #319 (the
-editable-document-limit failure now gets its own `FUSION_REFUSED` hints instead of
-the generic numbered fallback) are patches; #321 (corrects the `undo` description
-and mutation reason, no behaviour change) would be at most a patch, and #313
-(README front page, capture and guards), #320 (ARCHITECTURE queue-drain correction)
-and #322 (CHANGELOG citation) are docs-only `none`.
-
-### Removed
-
-- **The legacy transport is removed; the add-in is HTTP-only** (#323). The add-in
-  starts only its embedded Streamable HTTP endpoint on `http://127.0.0.1:9877/mcp`
-  (`FUSION_MCP_HTTP_HOST` / `FUSION_MCP_HTTP_PORT`); no TCP socket is opened on
-  `127.0.0.1:9876`. `addon/server/socket_server.py`, the package's `FusionConnection`
-  (`src/autodesk_fusion_mcp/connection.py`), the devcontainer TCP wrapper, the
-  socket-framing fuzz target and its `fuzz/_bridge.py` helper are deleted. The CLI
-  drops `--mode socket` and `--host`/`--port`: `--mode socket` (or `--mode=socket`),
-  an unknown mode and a bare invocation exit 2 with a usage message naming the
-  configured HTTP endpoint, while `--mode mock`, `--install-addon`, `--init-token`
-  and `--help` remain and running with no mode starts no server. The token handling
-  is HTTP-only, and the token-status log line prints only once the HTTP listener has
-  started (#323). The completed 0.23.x deprecation window, the migration steps and
-  the per-path tooling fate are recorded in `docs/DEPRECATIONS.md` (#255, #323).
+case), and #323 removes the legacy TCP socket, `FusionConnection` and the
+`--mode socket`/`--host`/`--port` CLI arguments that 0.23.0 deprecated for one minor -
+a caller has to change. #314 (an optional `as_name` argument added; save-document
+refusals and `dataFile` reads fixed, with a whitespace-only `name` no longer echoed
+as `name_ignored` - a fix, not a contract break) and #319 (the editable-document-limit
+failure now gets its own `FUSION_REFUSED` hints instead of the generic numbered
+fallback) are patches; #321 (corrects the `undo` description and mutation reason, no
+behaviour change) would be at most a patch, and #313 (README front page, capture,
+guards), #320 (ARCHITECTURE queue-drain correction) and #322 (CHANGELOG citation)
+are documentation-and-test `none`.
 
 ### Added
 
@@ -61,17 +46,6 @@ and #322 (CHANGELOG citation) are docs-only `none`.
   instead of an error when the folder cannot be read, and a saved-document copy
   without a readable folder refuses `WORKSPACE_UNAVAILABLE` before writing.
 
-### Fixed
-
-- **A save failure names Fusion's editable-document limit** (#319). Fusion's measured
-  `3 : Failed to get temporary file` - and clearer editable-document-limit wordings
-  matched defensively, not observed live - now classifies as `FUSION_REFUSED` with
-  hints naming the 10-editable-documents-at-once limit on the free/personal plan,
-  closing or deleting documents in the Data Panel to free a slot, and deleting the
-  project that holds them and restarting Fusion (2707.1.38). The README
-  troubleshooting table and AGENTS.md record the measured incident and the
-  live-probe practice of reusing documents.
-
 ### Changed
 
 - **README.md is a front page** (#313). It opens on a one-line description and a
@@ -86,10 +60,37 @@ and #322 (CHANGELOG citation) are docs-only `none`.
   #322). The `undo` tool description and the mutation exemption reason now say a
   parametric undo steps the timeline marker back - the feature stays in the timeline
   rolled back rather than suppressed (`applied: false`, `is_suppressed: false`,
-  measured on `2706.1.17`) - and `docs/ARCHITECTURE.md` states that `drain_queue()`
-  empties the queue on every event instead of draining one item per event. No
-  behaviour changed; the 0.4.0 CHANGELOG entry carries a dated correction citing
+  measured on `2706.1.17`) - and `docs/ARCHITECTURE.md` states that each CustomEvent
+  drains every queued item on the main thread instead of draining one item per event.
+  No behaviour changed; the 0.4.0 CHANGELOG entry carries a dated correction citing
   (#316, #321), tightened by #322.
+
+### Removed
+
+- **The legacy transport is removed; the add-in is HTTP-only** (#323). The add-in
+  starts only its embedded Streamable HTTP endpoint on `http://127.0.0.1:9877/mcp`
+  (`FUSION_MCP_HTTP_HOST` / `FUSION_MCP_HTTP_PORT`); no TCP socket is opened on
+  `127.0.0.1:9876`. `addon/server/socket_server.py`, the package's `FusionConnection`
+  (`src/autodesk_fusion_mcp/connection.py`), the devcontainer TCP wrapper, the
+  socket-framing fuzz target and its `fuzz/_bridge.py` helper are deleted. The CLI
+  drops `--mode socket` and `--host`/`--port`: `--mode socket` (or `--mode=socket`),
+  an unknown mode and a bare invocation exit 2 with a usage message naming the
+  configured HTTP endpoint, while `--mode mock`, `--install-addon`, `--init-token`
+  and `--help` remain and running with no mode starts no server. The token handling
+  is HTTP-only, and the token-status log line prints only once the HTTP listener has
+  started. The completed 0.23.x deprecation window, the migration steps and the
+  per-path tooling fate are recorded in `docs/DEPRECATIONS.md` (#255, #323).
+
+### Fixed
+
+- **A save failure names Fusion's editable-document limit** (#319). The
+  `3 : Failed to get temporary file` failure measured on `2707.1.38` - and clearer
+  editable-document-limit wordings matched defensively, not observed live - now
+  classifies as `FUSION_REFUSED` with hints naming the 10-editable-documents-at-once
+  limit on the free/personal plan, closing or deleting documents in the Data Panel to
+  free a slot, and deleting the project that holds them and restarting Fusion. The
+  README troubleshooting table and AGENTS.md record the measured incident and the
+  live-probe practice of reusing documents.
 
 ### Under the hood
 
@@ -99,8 +100,9 @@ and #322 (CHANGELOG citation) are docs-only `none`.
   to `tests/test_addon_execute_code.py`; `tests/test_deprecation.py` now guards the
   removal and sweeps tracked source and docs for the removed transport outside the
   history records; `tests/test_addon_http.py` and `tests/test_server_protocol.py`
-  pin the surviving HTTP surface, and the removed `NO_CONNECTION` journal tag maps to
-  `INTERNAL_ERROR`.
+  pin the surviving HTTP surface, and the router's generic-exception journal tag
+  changed from `NO_CONNECTION` to `INTERNAL_ERROR`
+  (`src/autodesk_fusion_mcp/server.py:131`).
 
 ## [0.23.0] - 2026-12-29
 
