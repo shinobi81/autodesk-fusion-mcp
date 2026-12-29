@@ -9,12 +9,15 @@ and published; they are the fork history.
 
 ## [0.23.0] - 2026-12-28
 
-A **minor**: #300 makes the add-in serve MCP itself over a stateless Streamable HTTP
-endpoint, #303 requires `Authorization: Bearer <token>` on requests to it whenever
-the shared token exists (loopback included), and #302 opens a one-minor deprecation
-window for the TCP socket and `--mode socket`. #301 (the MCP surface made canonical
-in the add-in), #295 and #189 (release-workflow tooling), and #185, #187, #206, #215
-and #255 (tests and docs) would be `none`.
+A **minor**: #307 makes the add-in serve MCP itself over a stateless Streamable HTTP
+endpoint, #309 requires `Authorization: Bearer <token>` on requests to it whenever
+the shared token exists (loopback included), and #310 opens a one-minor deprecation
+window for the TCP socket and `--mode socket` while moving the package's scripts
+from TCP to HTTP. The new endpoint's required credential and the moved script
+defaults are what a caller can see move; #306 (the MCP surface made canonical in
+the add-in) has no contract break and would be a patch, while #295 and #296
+(release-workflow tooling), #297, #299 and #305 (tests), and #298, #304 and #308
+(docs) would be `none`.
 
 ### Added
 
@@ -24,10 +27,11 @@ and #255 (tests and docs) would be `none`.
   and the `2025-11-25`, `2025-06-18` and `2025-03-26` handshakes on one path. It
   validates `Content-Type`, `Origin`, `Accept` and `Mcp-Param`/MCP headers, caps
   bodies at 16 MiB, refuses batches and `GET`/`DELETE` (405), and keeps no sessions.
-  Every non-ping tool command except `report_issue` dispatches through the existing
-  EventBridge main-thread queue; metadata, prompts, resources and `report_issue`
-  answer in process, `ping` uses the bridge fast path and `health` keeps the 5 s
-  bound.
+  Every non-`ping` tool command except `report_issue` dispatches through the existing
+  EventBridge main-thread queue; metadata (lists, `server/discover`), prompts and
+  `report_issue` answer in process, `resources/read` dispatches `ping`'s fast path
+  or `get_scene_info`/`get_parameters`/`get_object_info` through the queue, and
+  `health` keeps the 5 s bound.
 - **`HttpConnection`**, the package's client for the embedded endpoint (#302, #310).
   `src/autodesk_fusion_mcp/http_client.py` speaks the `2025-11-25` JSON-RPC request
   format with `Authorization: Bearer <token>` whenever the shared token is
@@ -48,10 +52,20 @@ and #255 (tests and docs) would be `none`.
   refuses a tag that does not name the manifest version, checks the zip against the
   same tracked-file list as the wheel and sdist, and attests it alongside them - the
   five release assets.
-- **`docs/DEPRECATIONS.md`** records the one-minor migration window (#255, #302): the
-  HTTP default, the deprecated socket, per-path tooling fate and migration steps.
+- **`docs/DEPRECATIONS.md`** records the one-minor migration window (#255, #302,
+  #310): the HTTP default, the deprecated socket, per-path tooling fate and
+  migration steps.
 
 ### Changed
+
+- **The MCP surface modules are canonical in the add-in** (#301, #306). The tool
+  registry, result formatting, resources, prompts, `report_issue` journal/handling
+  and the schema gate moved into `addon/server`, with the package's shims importing
+  them by path; schema validation is stdlib-only (`jsonschema` stays a declared
+  dependency for the parity tests only, with no runtime import), and no tool or
+  schema behaviour changed.
+
+### Deprecated
 
 - **The TCP socket and `--mode socket` are deprecated through 0.23.x** (#302, #310).
   The add-in still starts the legacy TCP listener on `127.0.0.1:9876`
@@ -63,11 +77,6 @@ and #255 (tests and docs) would be `none`.
   TCP wrapper are removed in 0.24.0. README, ARCHITECTURE, AGENTS, SECURITY, SUPPORT,
   TESTING, the devcontainer bridge (defaults to HTTP `9877`), `install-addon.sh` and
   `llms.txt` now describe the HTTP endpoint as the default.
-- **The MCP surface modules are canonical in the add-in** (#301, #306). The tool
-  registry, result formatting, resources, prompts, `report_issue` journal/handling
-  and the schema gate moved into `addon/server`, with the package's shims importing
-  them by path; schema validation is stdlib-only (`jsonschema` remains a test-only
-  oracle), and no tool or schema behaviour changed.
 
 ### Fixed
 
