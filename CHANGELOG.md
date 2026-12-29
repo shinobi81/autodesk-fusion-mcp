@@ -1840,14 +1840,19 @@ reporting a result it had only echoed back.
 
 ## [0.4.0] - 2026-11-01
 
+**Correction, 2026-12-29 (#316).** The feature was never suppressed: a parametric
+undo steps the timeline marker back, so the feature stays in the timeline rolled back
+(`applied: false, is_suppressed: false`, `health: healthy`, measured 2706.1.17).
+Nothing in the shipped behaviour changed; the bullet below is left as the tag shipped
+it, and this paragraph is the correction.
+
 ### Changed
 
 - **`undo` no longer trusts Fusion's asynchronous undo.** It steps the timeline marker
   back one feature — synchronous, so the result is verified in the same call — and
-  reports `verified: true` with the new marker. The feature stays in the timeline,
-  rolled back rather than suppressed. On a direct-mode design it issues Fusion's
-  command and reports `undone: "issued"`, `verified: false`, with a hint to confirm
-  via `get_scene_info`.
+  reports `verified: true` with the new marker. The feature is suppressed, not
+  deleted. On a direct-mode design it issues Fusion's command and reports
+  `undone: "issued"`, `verified: false`, with a hint to confirm via `get_scene_info`.
 - The project is licensed **AGPL-3.0-or-later**, single expression. Upstream MIT
   attribution moved to `THIRD-PARTY-NOTICES.md` rather than shipping a parallel
   licence file.

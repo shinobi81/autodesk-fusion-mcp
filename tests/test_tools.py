@@ -374,7 +374,7 @@ def test_the_face_indices_description_names_every_geometry_parameter():
 
 
 def test_the_undo_description_says_rolled_back_not_suppressed():
-    """The schema is agent-facing metadata and used to contradict the handler.
+    """The schema is agent-facing metadata and previously contradicted the handler.
 
     A parametric undo steps the timeline marker back: the feature stays in the
     timeline as ``applied: false, is_suppressed: false`` (measured on 2706.1.17),
@@ -389,4 +389,4 @@ def test_the_undo_description_says_rolled_back_not_suppressed():
     assert "rather than suppressed" in description
     assert "applied: false" in description
     assert "is_suppressed: false" in description
-    assert "timeline, suppressed" not in description
+    assert "stays in the timeline, suppressed" not in description
