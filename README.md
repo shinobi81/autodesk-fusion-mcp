@@ -19,15 +19,18 @@ joined on top.
 
 ## What's new
 
-### 0.23.0 — 2026-12-29
+### 0.24.0 — 2026-12-29
 
-- **The add-in serves MCP itself** over a stateless Streamable HTTP endpoint at
-  `http://127.0.0.1:9877/mcp`. No sidecar, terminal or Python at runtime: point your MCP
-  client at the URL. When a shared token exists, every request must carry
-  `Authorization: Bearer <token>` (loopback included).
-- **The stdio sidecar and its TCP transport were deprecated in 0.23.0** and removed
-  in 0.24.0 — clients use the HTTP URL
-  ([docs/DEPRECATIONS.md](docs/DEPRECATIONS.md)).
+- **The deprecated stdio sidecar and its transport are gone.** The add-in starts only
+  its embedded Streamable HTTP endpoint at `http://127.0.0.1:9877/mcp`, and the CLI
+  has no live server mode: the mock fixture, add-in installer, token and help
+  commands remain ([docs/DEPRECATIONS.md](docs/DEPRECATIONS.md)).
+- **`create_base_flange`** makes a sheet-metal body from a closed sketch profile (107
+  tools); **`save_document`** takes an optional `as_name` to branch a named copy and
+  keep working on it.
+- **Fusion's editable-document limit is named** when a save fails with
+  `3 : Failed to get temporary file`, with hints for freeing a slot (10 editable
+  documents at once on the free/personal plan).
 
 Older releases are in [CHANGELOG.md](CHANGELOG.md).
 
@@ -55,7 +58,7 @@ without a shell; Option B installs the add-in from the pinned tag with `uvx`.
 
 ```bash
 # 1. Copy the add-in into Fusion's AddIns folder — from the pinned tag, no clone
-uvx --from 'git+https://github.com/shinobi81/autodesk-fusion-mcp@v0.23.0' autodesk-fusion-mcp --install-addon
+uvx --from 'git+https://github.com/shinobi81/autodesk-fusion-mcp@v0.24.0' autodesk-fusion-mcp --install-addon
 
 # 2. In Fusion: Shift+S → Add-Ins → AutodeskFusionMCP → Run
 #    The TEXT COMMANDS window should show:

@@ -7,6 +7,101 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 Versions before 0.3.0 use the shared date 2026-11-01, the day this project was tagged
 and published; they are the fork history.
 
+## [0.24.0] - 2026-12-29
+
+A **minor**: #315 adds the `create_base_flange` tool (the minor row's "a tool added"
+case), and #323 removes the `--mode socket`/`--host`/`--port` CLI arguments, the
+legacy TCP socket and `FusionConnection` that 0.23.0 deprecated for one minor - an
+argument removed, and a caller has to change. #314 (an optional `as_name` argument
+added, save-document refusals and `dataFile` reads fixed) and #319 (the
+editable-document-limit failure now gets its own `FUSION_REFUSED` hints instead of
+the generic numbered fallback) are patches; #321 (corrects the `undo` description
+and mutation reason, no behaviour change) would be at most a patch, and #313
+(README front page, capture and guards), #320 (ARCHITECTURE queue-drain correction)
+and #322 (CHANGELOG citation) are docs-only `none`.
+
+### Removed
+
+- **The legacy transport is removed; the add-in is HTTP-only** (#323). The add-in
+  starts only its embedded Streamable HTTP endpoint on `http://127.0.0.1:9877/mcp`
+  (`FUSION_MCP_HTTP_HOST` / `FUSION_MCP_HTTP_PORT`); no TCP socket is opened on
+  `127.0.0.1:9876`. `addon/server/socket_server.py`, the package's `FusionConnection`
+  (`src/autodesk_fusion_mcp/connection.py`), the devcontainer TCP wrapper, the
+  socket-framing fuzz target and its `fuzz/_bridge.py` helper are deleted. The CLI
+  drops `--mode socket` and `--host`/`--port`: `--mode socket` (or `--mode=socket`),
+  an unknown mode and a bare invocation exit 2 with a usage message naming the
+  configured HTTP endpoint, while `--mode mock`, `--install-addon`, `--init-token`
+  and `--help` remain and running with no mode starts no server. The token handling
+  is HTTP-only, and the token-status log line prints only once the HTTP listener has
+  started (#323). The completed 0.23.x deprecation window, the migration steps and
+  the per-path tooling fate are recorded in `docs/DEPRECATIONS.md` (#255, #323).
+
+### Added
+
+- **`create_base_flange` makes a sheet-metal body from a closed sketch profile**
+  (#315). It creates a base flange through `FlangeFeatures.createBaseFlangeInput`,
+  and Fusion assigns its default sheet-metal rule on the call - no rule parameter or
+  pre-assignment is needed (measured on `2707.1.38`: the design rule `Steel`,
+  thickness 0.25 cm, bend radius 0.25 cm); `create_flange` can then fold a wall on
+  the body. The `sheet-metal-enclosure` prompt now calls `create_base_flange` and
+  passes its height as `create_flange`'s `distance`; the tool count is 107.
+  `docs/VERIFYING.md` and `docs/TOOLS.md` record the `create_base_flange`,
+  `create_flange`, `create_bend`, `flat_pattern` and `unfold` proof measured on
+  `2707.1.38`, including the refusals and `flat_pattern`'s no-op warning (read
+  `root.flatPattern.flatBody` through `execute_code` instead).
+- **`save_document` branches a named copy with `as_name`** (#314). The optional
+  `as_name` saves the active document as a named copy and keeps working on that
+  copy, leaving the original saved document untouched (measured on `2707.1.38`). A
+  saved document's copy goes into its own `dataFile.parentFolder`; an untitled one
+  uses Fusion's active data folder, as `name` does. A non-blank `name` beside
+  `as_name` is refused `INVALID_INPUT`, `name` and `as_name` must be strings, a blank
+  `as_name` is refused, and a whitespace-only `name` is no longer echoed as
+  `name_ignored`; handler and mock share the rule. `dataFile` reads around a
+  successful `saveAs` are guarded: a save answers `saved: true` with `folder: null`
+  instead of an error when the folder cannot be read, and a saved-document copy
+  without a readable folder refuses `WORKSPACE_UNAVAILABLE` before writing.
+
+### Fixed
+
+- **A save failure names Fusion's editable-document limit** (#319). Fusion's measured
+  `3 : Failed to get temporary file` - and clearer editable-document-limit wordings
+  matched defensively, not observed live - now classifies as `FUSION_REFUSED` with
+  hints naming the 10-editable-documents-at-once limit on the free/personal plan,
+  closing or deleting documents in the Data Panel to free a slot, and deleting the
+  project that holds them and restarting Fusion (2707.1.38). The README
+  troubleshooting table and AGENTS.md record the measured incident and the
+  live-probe practice of reusing documents.
+
+### Changed
+
+- **README.md is a front page** (#313). It opens on a one-line description and a
+  real animated capture (`docs/images/demo.gif`, three `render_view` frames from
+  Fusion `2707.1.38`), followed by What's new, Install shortest path first (Community
+  Store Option A, pinned `uvx` Option B), `execute_code` with its read-only gate and
+  bounds, and Trust linking the docs and the CI gates. SECURITY.md and SUPPORT.md drop
+  the stale "install from a tag rather than PyPI" wording, and
+  `tests/test_packaging.py` guards the What's new block's version and date and the
+  local GIF capture (at most two megabytes).
+- **The `undo` description and the queue-drain docs are corrected** (#320, #321,
+  #322). The `undo` tool description and the mutation exemption reason now say a
+  parametric undo steps the timeline marker back - the feature stays in the timeline
+  rolled back rather than suppressed (`applied: false`, `is_suppressed: false`,
+  measured on `2706.1.17`) - and `docs/ARCHITECTURE.md` states that `drain_queue()`
+  empties the queue on every event instead of draining one item per event. No
+  behaviour changed; the 0.4.0 CHANGELOG entry carries a dated correction citing
+  (#316, #321), tightened by #322.
+
+### Under the hood
+
+- **Tests and guards follow the removal** (#323). `tests/test_addon_socket.py`,
+  `tests/test_connection.py` and the socket-framing case in
+  `tests/test_fuzz_targets.py` are gone; the `execute_code` script-error tests moved
+  to `tests/test_addon_execute_code.py`; `tests/test_deprecation.py` now guards the
+  removal and sweeps tracked source and docs for the removed transport outside the
+  history records; `tests/test_addon_http.py` and `tests/test_server_protocol.py`
+  pin the surviving HTTP surface, and the removed `NO_CONNECTION` journal tag maps to
+  `INTERNAL_ERROR`.
+
 ## [0.23.0] - 2026-12-29
 
 A **minor**: #307 makes the add-in serve MCP itself over a stateless Streamable HTTP
@@ -1957,6 +2052,7 @@ left as the tag shipped it, and this paragraph is the correction.
 - First tagged release: the MCP server, the Fusion add-in, 90+ tools, mock mode, and
   the structured error envelope (`ok`, `error_kind`, `hints`, `traceback`).
 
+[0.24.0]: https://github.com/shinobi81/autodesk-fusion-mcp/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/shinobi81/autodesk-fusion-mcp/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/shinobi81/autodesk-fusion-mcp/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/shinobi81/autodesk-fusion-mcp/compare/v0.20.1...v0.21.0
