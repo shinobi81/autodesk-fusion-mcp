@@ -520,7 +520,7 @@ create_bend body_name=Body1 stationary_face_index=5 bend_line_sketch=Sketch2 ang
   deltas: body_count 1 → 1  mass_g 117.750 → 118.027 (Δ+0.277)
           bbox_after min [-0.002, -1.002, -4.969] max [10.002, 7.002, 0.252]
 
-# on the folded body
+# fresh document; create_base_flange then create_flange as above, then:
 flat_pattern body_name=Body1
   OK FlatPattern1  (snapshot unchanged: body_count 1 → 1, mass_g 158.748, bbox identical;
                     warning: nothing changed in the snapshot)
@@ -539,6 +539,9 @@ smDataRoot`) on a fresh design before a rule was assigned; after the base flange
 had created the design rule `Steel` (thickness 0.25 cm, bend radius 0.25 cm).
 `flat_pattern` adds no root body, so the snapshot cannot see it and the no-op warning
 is the honest signal; read `root.flatPattern.flatBody` through `execute_code` instead.
+The deltas box is the root's `boundingBox`, which includes the sketches: the bend
+example's `y` range `-1.002..7.002` is the Sketch2 line `(5,-1)→(5,7)` as well as the
+folded body.
 
 ## Family: timeline state
 

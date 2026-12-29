@@ -421,10 +421,11 @@ class SurfaceCommands(_Contract):
                 ),
             )
         if not 0 <= profile_index < sketch.profiles.count:
+            noun = "profile" if sketch.profiles.count == 1 else "profiles"
             raise _hints.Refusal(
                 "INVALID_INPUT",
                 f"Profile index {profile_index} is out of range for sketch "
-                f"'{sketch.name}' ({sketch.profiles.count} profiles)",
+                f"'{sketch.name}' ({sketch.profiles.count} {noun})",
                 hints=(
                     "Profile indices are 0-based; get_scene_info reports each "
                     "sketch's profile_count.",

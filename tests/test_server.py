@@ -682,13 +682,31 @@ class TestPromptGeneration:
             f"({args['length']}x{args['width']}x{args['height']} cm):\n"
             f"1. create_sketch on xy plane\n"
             f"2. draw_rectangle {args['width']}x{args['length']}\n"
-            f"3. extrude to sheet thickness\n"
+            f"3. create_base_flange to make the sheet-metal body\n"
             f"4. create_flange on each edge\n"
             f"5. flat_pattern to verify unfold"
         )
         assert "30x20x10 cm" in text
+        assert "create_base_flange" in text
         assert "create_flange" in text
         assert "flat_pattern" in text
+
+    def test_sheet_metal_enclosure_prompt_uses_create_base_flange(self):
+        """The shipped prompt renders the working sheet-metal route, not extrude.
+
+        The old steps extruded a solid and called ``create_flange`` on it, which
+        answers GEOMETRY_UNSUPPORTED until a sheet-metal body exists (issue #221).
+        """
+        from autodesk_fusion_mcp import _mcp_surface
+
+        result = _mcp_surface.get_prompt(
+            "sheet-metal-enclosure",
+            {"length": "30", "width": "20", "height": "10"},
+        )
+        text = result["messages"][0]["content"]["text"]
+        assert "create_base_flange" in text
+        assert "extrude" not in text
+        assert "create_flange" in text
 
 
 class TestErrorDetectionEdgeCases:

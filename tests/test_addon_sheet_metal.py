@@ -9,7 +9,8 @@ builds from it.
 like the ones the handlers first used - ``createEdgeFlangeInput(edges, distance)``,
 not `FlangeFeatures.createInput`, and ``foldFeatures`` rather than
 ``features.bendFeatures`` - which is why the fakes beside them
-(`FakeEdgeFlangeInput`) declare those signatures and not the handlers'.
+(`FakeEdgeFlangeInput`, `FakeBaseFlangeInput`) declare those signatures and not the
+handlers'.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ from addon.server import hints as addon_hints
 from tests.fakes.bodies import FakeBody, FakeEdges, FakeFace
 from tests.fakes.collection import FakeCollection
 from tests.fakes.design import FakeDesign
-from tests.fakes.features import FakeSheetMetalRule
+from tests.fakes.features import FakeFeature
 from tests.fakes.runtime import FakePoint3D
 from tests.fakes.sketch import FakeSketch
 
@@ -330,17 +331,22 @@ def test_a_bend_defaults_to_the_mid_line_and_allows_relief(bound_handler):
 
 
 def _base_flange_design() -> tuple[FakeDesign, FakeSketch]:
-    """Two sketches; the first has no profile and must not be read.
+    """Two sketches; the first is a decoy with its own profiles, not read.
 
     The chosen sketch's profile count is 2 so an index of 2 is out of range and
     the handler's range refusal is a real one, and the profile proxy's sketch is
-    what tells the item apart from the decoy's.
+    what tells the item apart from the decoy's.  The component starts with no
+    active rule: the fake flange's ``add`` assigns Fusion's default, as Fusion does.
     """
     decoy = FakeSketch(name="Decoy", profile_count=4)
     profile_sketch = FakeSketch(name="Profile", profile_count=2)
     design = FakeDesign(features=0, sketches=[decoy, profile_sketch])
-    design.rootComponent.activeSheetMetalRule = FakeSheetMetalRule("Steel")
     return design, profile_sketch
+
+
+def _base_input_count(design: FakeDesign) -> int:
+    """How many base-flange inputs the handler handed Fusion."""
+    return len(design.rootComponent.features.flangeFeatures.base_inputs)
 
 
 def test_a_base_flange_offers_the_named_profile_as_a_list(bound_handler):
@@ -363,6 +369,7 @@ def test_a_base_flange_offers_the_named_profile_as_a_list(bound_handler):
 def test_a_base_flange_reports_the_feature_body_rule_and_sketch(bound_handler):
     """The reply names the body Fusion made so the next call can reference it."""
     design, _sketch = _base_flange_design()
+    assert design.rootComponent.activeSheetMetalRule is None
 
     out = bound_handler(design).create_base_flange("Profile")
 
@@ -385,11 +392,7 @@ def test_a_base_flange_uses_the_most_recent_sketch_when_not_named(bound_handler)
     out = bound_handler(design).create_base_flange()
 
     assert out["sketch"] == "Second"
-    assert inner_inputs(design) == 1
-
-
-def inner_inputs(design):
-    return len(design.rootComponent.features.flangeFeatures.base_inputs)
+    assert _base_input_count(design) == 1
 
 
 def test_a_base_flange_refuses_a_sketch_with_no_closed_profile(bound_handler):
@@ -409,7 +412,7 @@ def test_a_base_flange_refuses_a_sketch_with_no_closed_profile(bound_handler):
         "Draw a closed loop in the sketch first, for example draw_rectangle.",
         "get_scene_info reports each sketch's profile_count.",
     )
-    assert design.rootComponent.features.flangeFeatures.base_inputs == []
+    assert _base_input_count(design) == 0
 
 
 def test_a_base_flange_refuses_a_profile_index_out_of_range(bound_handler):
@@ -428,4 +431,39 @@ def test_a_base_flange_refuses_a_profile_index_out_of_range(bound_handler):
         "Profile indices are 0-based; get_scene_info reports each sketch's "
         "profile_count.",
     )
-    assert design.rootComponent.features.flangeFeatures.base_inputs == []
+    assert _base_input_count(design) == 0
+
+
+def test_a_base_flange_refusal_says_one_profile_for_a_single_profile(bound_handler):
+    """The range message pluralises: one profile is not '1 profiles'."""
+    design = FakeDesign(
+        features=0,
+        sketches=[FakeSketch(name="One", profile_count=1)],
+    )
+    handler = bound_handler(design)
+
+    with pytest.raises(addon_hints.Refusal) as raised:
+        handler.create_base_flange("One", profile_index=1)
+
+    assert raised.value.error_kind == "INVALID_INPUT"
+    assert str(raised.value) == (
+        "Profile index 1 is out of range for sketch 'One' (1 profile)"
+    )
+    assert _base_input_count(design) == 0
+
+
+def test_a_base_flange_with_no_body_in_the_feature_reports_no_body(bound_handler):
+    """A feature with no bodies (not something Fusion measured doing) is safe."""
+    design, _sketch = _base_flange_design()
+    flanges = design.rootComponent.features.flangeFeatures
+    flanges.add = lambda inp: FakeFeature("BaseFlange1")
+
+    out = bound_handler(design).create_base_flange("Profile")
+
+    assert out == {
+        "feature_name": "BaseFlange1",
+        "body": None,
+        "is_sheet_metal": False,
+        "sheet_metal_rule": None,
+        "sketch": "Profile",
+    }

@@ -969,7 +969,7 @@ class FakeFeatures:
         self.splitFaceFeatures = FakeSplitFaceFeatures()
         self.thickenFeatures = FakeThickenFeatures()
         self.unfoldFeatures = FakeUnfoldFeatures()
-        self.flangeFeatures = FakeFlangeFeatures()
+        self.flangeFeatures = FakeFlangeFeatures(design)
         self.foldFeatures = FakeFoldFeatures()
         self.trimFeatures = FakeTrimFeatures()
         self.offsetFacesFeatures = FakeOffsetFacesFeatures()

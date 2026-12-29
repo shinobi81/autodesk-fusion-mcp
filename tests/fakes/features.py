@@ -1274,7 +1274,8 @@ class FakeFlangeFeatures:
     regression fails the same way.
     """
 
-    def __init__(self):
+    def __init__(self, design=None):
+        self._design = design
         self.edge_inputs: list[FakeEdgeFlangeInput] = []
         self.base_inputs: list[FakeBaseFlangeInput] = []
         self.created: list[FakeFeature] = []
@@ -1330,6 +1331,9 @@ class FakeFlangeFeatures:
                 bodies=[FakeBody("Body1", is_sheet_metal=True)],
             )
             self.created.append(feature)
+            root = None if self._design is None else self._design.rootComponent
+            if root is not None and getattr(root, "activeSheetMetalRule", None) is None:
+                root.activeSheetMetalRule = FakeSheetMetalRule("Steel")
             return feature
         if not isinstance(inp, FakeEdgeFlangeInput):
             raise TypeError("flangeFeatures.add takes the input createInput made")
