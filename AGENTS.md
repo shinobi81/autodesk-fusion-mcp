@@ -293,7 +293,7 @@ Eight of these say what the caller's next move is:
   `autodesk-fusion-mcp --init-token` (once), then restart the add-in. Nothing was
   dispatched, so no design state changed.
 
-Six measured behaviours, worth reading instead of guessing:
+Seven measured behaviours, worth reading instead of guessing:
 
 - **A CAM operation needs a tool before it can generate, and a tool is a JSON object
   whose shape must be complete.** Measured on Fusion 2706.1.17: an operation with no tool
@@ -350,6 +350,19 @@ Six measured behaviours, worth reading instead of guessing:
   `{undone: false, verified: true, reason: ...}` means nothing was left to undo. Direct
   designs have no timeline, so the undo is asynchronous: `{undone: "issued", verified:
   false}`, to be confirmed with `get_scene_info`.
+- **Fusion's editable-document limit stops saves persisting while `saveAs` still reports
+  success.** Measured on Fusion 2707.1.38 during the #211/#221/#256 probes: after many
+  fresh probe documents accumulated, `Document.saveAs` returned true and renamed the
+  active document, then reading `doc.dataFile` raised
+  `3 : Failed to get temporary file`; `doc.isSaved` read false, `doc.isModified` true,
+  and the copy never appeared in the folder. Fusion's personal-use plan allows 10
+  editable documents at once (Autodesk's support article "Changes to Autodesk Fusion
+  for personal use"); deleting the probe project and restarting Fusion cleared it, and
+  the next fresh probe saved source and copy with `is_modified: false`.
+  `addon/server/hints.py` classifies this as `FUSION_REFUSED` with the limit and
+  recovery steps. Live probes reuse documents instead of accumulating open ones — at
+  most one source plus one copy per probe — and close or delete documents in the
+  Data Panel when the limit is hit.
 
 Read the deltas before rendering. `body_count_delta: 0, mass_g_delta: 0` means the
 operation moved nothing **by those two measures** — read the bbox before concluding it did

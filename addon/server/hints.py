@@ -689,6 +689,34 @@ _RULES: list[tuple[str, str, list[str]]] = [
         ],
     ),
     (
+        # Measured on Fusion 2707.1.38 (#211/#221/#256 live probes): once many
+        # fresh probe documents had accumulated in the active project, ``saveAs``
+        # returned true and renamed the document, then reading ``doc.dataFile``
+        # raised ``3 : Failed to get temporary file``.  ``isSaved`` read false,
+        # ``isModified`` true and the copy was never persisted; deleting the
+        # probe project and restarting Fusion cleared it.  Fusion's personal-use
+        # plan allows 10 editable documents at once (Autodesk's support article
+        # "Changes to Autodesk Fusion for personal use").  The observed phrase
+        # is matched exactly (not a broad "temporary file" pattern, which would
+        # swallow unrelated errors); the clearer limit wordings are defensive
+        # matches for plausible Fusion wording; none was observed live, and the
+        # limit state was not reproduced to elicit it.  Sits below the specific
+        # rules above so InternalValidationError and the other numbered refusals
+        # keep their own advice, and above the generic numbered fallback so this
+        # message gets the causes and moves.
+        r"failed to get temporary file\b"
+        r"|editable[- ]document limit"
+        r"|\b10 editable documents\b"
+        r"|\b(?:maximum|max)(?: number of)? editable documents\b",
+        "FUSION_REFUSED",
+        [
+            "Fusion editable-document limit: 10 at once on the free/personal plan.",
+            "Saves and open documents may not persist until a slot is freed.",
+            "Close or delete documents in Fusion's Data Panel to free a slot.",
+            "Delete the project that holds them, then restart Fusion (2707.1.38).",
+        ],
+    ),
+    (
         # Fusion prefixes most of its own failures with an error number: "3 :
         # invalid free edge", "2 : InternalValidationError ...".  The specific
         # rules above own the numbered messages they recognise; a numbered
