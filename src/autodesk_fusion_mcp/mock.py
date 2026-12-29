@@ -2248,6 +2248,16 @@ def _trim_surface(p: dict) -> dict:
 # ── sheet metal ─────────────────────────────────────────────────────
 
 
+def _create_base_flange(p: dict) -> dict:
+    return {
+        "feature_name": "BaseFlange1",
+        "body": "Body1",
+        "is_sheet_metal": True,
+        "sheet_metal_rule": "Steel",
+        "sketch": p.get("sketch_name") or "Sketch_mock_xy",
+    }
+
+
 def _create_flange(p: dict) -> dict:
     if refused := _body_name_error(p):
         return refused
@@ -2685,6 +2695,7 @@ _DISPATCH: dict[str, Any] = {
     "ruled_surface": _ruled_surface,
     "trim_surface": _trim_surface,
     # sheet metal
+    "create_base_flange": _create_base_flange,
     "create_flange": _create_flange,
     "create_bend": _create_bend,
     "flat_pattern": _flat_pattern,

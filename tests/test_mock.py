@@ -20,7 +20,12 @@ from tests.fakes.bodies import (
 )
 from tests.fakes.collection import FakeCollection
 from tests.fakes.design import FakeComponent, FakeDesign, FakeOccurrence
-from tests.fakes.features import FakeBRepCell, FakeMeasureManager, FakeThreadInfo
+from tests.fakes.features import (
+    FakeBRepCell,
+    FakeMeasureManager,
+    FakeSheetMetalRule,
+    FakeThreadInfo,
+)
 from tests.fakes.runtime import FakePoint3D
 from tests.fakes.sketch import FakeSketch, xy_sketch_at
 
@@ -1666,6 +1671,18 @@ class TestMockSurfaceOps:
 
 
 class TestMockSheetMetal:
+    def test_create_base_flange(self):
+        result = mock_command("create_base_flange", {"sketch_name": "Sketch1"})
+        assert result["feature_name"] == "BaseFlange1"
+        assert result["body"] == "Body1"
+        assert result["is_sheet_metal"] is True
+        assert result["sheet_metal_rule"] == "Steel"
+        assert result["sketch"] == "Sketch1"
+
+    def test_create_base_flange_defaults_the_sketch_name(self):
+        result = mock_command("create_base_flange", {"profile_index": 1})
+        assert result["sketch"] == "Sketch_mock_xy"
+
     def test_create_flange(self):
         result = mock_command(
             "create_flange",
@@ -2292,6 +2309,10 @@ def parity_handler(bound_handler):
             return bound_handler(design)
         if command in ("suppress_feature", "unsuppress_feature"):
             return bound_handler(FakeDesign(features=2))
+        if command == "create_base_flange":
+            design = FakeDesign(sketches=[FakeSketch(name="Sketch1", profile_count=1)])
+            design.rootComponent.activeSheetMetalRule = FakeSheetMetalRule("Steel")
+            return bound_handler(design)
         if command == "create_flange":
             body = body_with_edges(
                 "Bracket",
@@ -2443,6 +2464,7 @@ def parity_handler(bound_handler):
             "trim_surface",
             {"body_name": "Surf1", "keep_cells": [0], "tool_name": "Cutter"},
         ),
+        ("create_base_flange", {"sketch_name": "Sketch1"}),
         (
             "create_flange",
             {"body_name": "Bracket", "edge_index": 1, "distance": 2.5},

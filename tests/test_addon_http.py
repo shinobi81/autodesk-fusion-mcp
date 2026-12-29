@@ -245,7 +245,7 @@ def test_modern_tools_list_returns_the_canonical_registry(http_server):
 
     assert status == 200
     result = reply["result"]
-    assert len(result["tools"]) == len(addon_tools.TOOLS) == 106
+    assert len(result["tools"]) == len(addon_tools.TOOLS) == 107
     assert result["resultType"] == "complete"
     assert result["ttlMs"] == 0
     assert result["cacheScope"] == "private"
@@ -589,7 +589,7 @@ def test_legacy_initialize_handshake_and_tools_list(http_server, version):
     )
     assert status == 200
     result = reply["result"]
-    assert len(result["tools"]) == 106
+    assert len(result["tools"]) == 107
     assert "resultType" not in result
     assert "ttlMs" not in result
     assert "cacheScope" not in result
@@ -956,7 +956,7 @@ def test_the_real_mcp_sdk_connects_in_mode_auto(http_server):
     assert server_info is not None
     assert server_info.name == "autodesk-fusion-mcp"
     assert server_info.version == addon_reporting.package_version()
-    assert len(tools) == 106
+    assert len(tools) == 107
     assert result.is_error is False
     block = result.content[0]
     assert isinstance(block, mcp_types.TextContent)
@@ -974,7 +974,7 @@ def test_the_real_mcp_sdk_connects_in_mode_legacy(http_server):
     assert server_info is not None
     assert server_info.name == "autodesk-fusion-mcp"
     assert server_info.version == addon_reporting.package_version()
-    assert len(tools) == 106
+    assert len(tools) == 107
     assert result.is_error is False
     block = result.content[0]
     assert isinstance(block, mcp_types.TextContent)
@@ -2035,7 +2035,7 @@ def test_ipv6_loopback_allowed_origin_and_bind():
         finally:
             connection.close()
         assert response.status == 200
-        assert len(json.loads(data)["result"]["tools"]) == 106
+        assert len(json.loads(data)["result"]["tools"]) == 107
     finally:
         started.stop()
 
@@ -2348,7 +2348,7 @@ def test_loopback_without_token_still_answers_without_authorization(http_server)
     server, bridge = http_server
     status, _, reply = _json_response(_modern_post(server, "tools/list"))
     assert status == 200
-    assert len(reply["result"]["tools"]) == 106
+    assert len(reply["result"]["tools"]) == 107
     assert server.token is None
     assert bridge.commands == []
 
@@ -2431,7 +2431,7 @@ def test_bearer_scheme_is_case_insensitive(token_server):
         )
     )
     assert status == 200
-    assert len(reply["result"]["tools"]) == 106
+    assert len(reply["result"]["tools"]) == 107
 
 
 def test_the_correct_bearer_answers_modern_and_legacy_discovery(token_server):
@@ -2446,7 +2446,7 @@ def test_the_correct_bearer_answers_modern_and_legacy_discovery(token_server):
         _modern_post(server, "tools/list", extra_headers=_bearer())
     )
     assert status == 200
-    assert len(reply["result"]["tools"]) == 106
+    assert len(reply["result"]["tools"]) == 107
 
     status, _, reply = _json_response(
         _legacy_post(

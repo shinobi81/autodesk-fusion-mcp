@@ -7,7 +7,7 @@
 
 An MCP server that lets AI coding agents drive **Autodesk Fusion** (formerly Fusion 360):
 create sketches and features, assemble components, run CAM setups, measure, export, and
-look at the result. 106 tools over the [Model Context Protocol](https://modelcontextprotocol.io),
+look at the result. 107 tools over the [Model Context Protocol](https://modelcontextprotocol.io),
 with failures returned as structured data instead of exceptions.
 
 ![render_view frames of a part built through the server](docs/images/demo.gif)
@@ -278,7 +278,7 @@ What's new block and capture.
 
 ## What it can do
 
-106 tools in 19 groups — the full catalogue with descriptions is in
+107 tools in 19 groups — the full catalogue with descriptions is in
 **[docs/TOOLS.md](docs/TOOLS.md)**. The rows below are a sample.
 
 | Group | Examples |
@@ -288,7 +288,7 @@ What's new block and capture.
 | Features | `extrude`, `revolve`, `loft`, `sweep`, `fillet`, `shell`, `create_thread` |
 | Body operations | `boolean_operation`, `split_body`, `offset_faces`, `scale_body`, `undo` |
 | Primitives | `create_box`, `create_cylinder`, `create_sphere`, `create_torus` |
-| Surfaces, sheet metal | `patch_surface`, `thicken_surface`, `create_flange`, `flat_pattern` |
+| Surfaces, sheet metal | `patch_surface`, `thicken_surface`, `create_base_flange`, `create_flange`, `flat_pattern` |
 | Construction | `create_construction_plane`, `create_construction_axis`, `create_ucs` |
 | Assembly | `create_component`, `move_component`, `add_joint`, `set_joint_value`, `create_rigid_group` |
 | Inspection | `measure_distance`, `measure_angle`, `check_interference`, `get_physical_properties` |

@@ -154,7 +154,7 @@ Rules applied to every version:
 | `addon/server/handler_base.py` | dispatch (`__init__`, `execute_command`), the attribute tables, and every helper two domains call |
 | `addon/server/handler_*.py` | one module per domain — the list is `COMMAND_MODULES` in `event_bridge.py` — holding its commands and the helpers only they call |
 | `addon/server/{hints,rules,mutation_commands,token}.py` | the canonical error table, validation rules, mutation set and shared token |
-| `addon/server/tools.py` | the canonical 106-tool registry, as plain MCP wire dicts |
+| `addon/server/tools.py` | the canonical 107-tool registry, as plain MCP wire dicts |
 | `addon/server/schema_gate.py` | canonical stdlib schema validator and `INVALID_INPUT` refusal |
 | `addon/server/mcp_surface.py` | canonical MCP result formatting, resource/template definitions and prompts |
 | `addon/server/reporting.py` | canonical `report_issue`: journal, scrubber, draft and best-effort filing |

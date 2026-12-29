@@ -196,7 +196,7 @@ def _joint_properties(key_point: dict, joint_type: dict = _JOINT_TYPE) -> dict:
     }
 
 
-# Where the four profile-based features say the same thing, they say it once.
+# Where the five profile-based features say the same thing, they say it once.
 # Only the spellings that are actually identical are shared: revolve's
 # profile_index never declared `minimum`, and it keeps its own literal, because
 # adding one here would change a schema in a commit that changes none.
@@ -236,7 +236,7 @@ def _target_body(reaches: str) -> dict:
 def _tool(
     _name: str, _title: str, _description: str, *, required=(), **properties
 ) -> dict:
-    """One tool entry: the wrapper all 106 of them share.
+    """One tool entry: the wrapper all 107 of them share.
 
     ``required`` and every property are keyword arguments, so a schema reads as
     the arguments it describes rather than as five levels of dict literal.  The
@@ -2382,6 +2382,18 @@ TOOLS: list[dict] = [
     ),
     # ── sheet metal ────────────────────────────────────────────────────
     _tool(
+        "create_base_flange",
+        "Create Base Flange",
+        (
+            "Create a sheet-metal base flange from a closed sketch profile. "
+            "Fusion assigns its default sheet-metal rule, so the new body is a "
+            "sheet-metal body that create_flange, create_bend, flat_pattern and "
+            "unfold accept"
+        ),
+        sketch_name=_PROFILE_SKETCH,
+        profile_index=_PROFILE_INDEX,
+    ),
+    _tool(
         "create_flange",
         "Create Flange",
         ("Create a sheet metal flange on an edge"),
@@ -2953,7 +2965,7 @@ _IDEMPOTENT = _READ_ONLY | {
 
 for _t in TOOLS:
     _name = _t["name"]
-    # One loop rather than 106 schema edits: the gate validates every tool against
+    # One loop rather than 107 schema edits: the gate validates every tool against
     # this dict, and a client that skips the gate to reach :9876 directly must not
     # be the only caller an undeclared argument slips past.  A tool's inputSchema
     # lists every argument it accepts, so anything else is refused by name.

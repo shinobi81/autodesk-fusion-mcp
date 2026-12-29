@@ -1,7 +1,7 @@
 """The schema gate: refuse arguments a tool's own JSON Schema forbids.
 
 Stdlib only, because the embedded MCP endpoint runs inside Fusion's interpreter,
-which cannot import ``jsonschema``.  It covers the keywords the 106 tool schemas use
+which cannot import ``jsonschema``.  It covers the keywords the 107 tool schemas use
 (``type``, ``properties``, ``required``, ``enum``, ``minimum``, ``maximum``,
 ``minItems``, ``maxItems``, ``items``, ``additionalProperties``, ``oneOf``) and keeps
 the refusal messages the package's older ``jsonschema`` gate produced, so a caller

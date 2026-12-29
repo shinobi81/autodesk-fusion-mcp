@@ -626,7 +626,8 @@ _RULES: list[tuple[str, str, list[str]]] = [
             # One literal per hint, never two adjacent ones: CodeQL reads the
             # latter as a possibly missing comma.
             "The component has no sheet-metal rule, so Fusion cannot flange it.",
-            "Pick a body in a component with a sheet-metal rule, or convert it.",
+            "Pick a body in a component with a sheet-metal rule, or create one "
+            "with create_base_flange.",
         ],
     ),
     (

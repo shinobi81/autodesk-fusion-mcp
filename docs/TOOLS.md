@@ -1,6 +1,6 @@
 # Tools
 
-All 106 tools this server exposes, grouped by what they do. Every tool returns the same
+All 107 tools this server exposes, grouped by what they do. Every tool returns the same
 envelope — `ok`, plus tool-specific fields, plus `deltas` for mutations — and failures come
 back as data (`error_kind`, `hints`, `traceback`) rather than exceptions.
 
@@ -627,12 +627,18 @@ answer for one body named two ways, `Component1/Body1` with `tool_name: "Body1"`
 
 | Tool | Use cases | AutodeskFusion version | Description |
 | ---- | ---- | ---- | ---- |
-| `create_flange` | ✅ a 2 cm, 90 deg edge flange on a sheet-metal body | 2706.1.17 | Create an edge flange. `distance` is the flange length; `bend_radius_override` applies to this flange only |
-| `create_bend` | ✅ a 90 deg fold along a sketch line on the bottom face | 2706.1.17 | Fold along a sketch line. `stationary_face_index` is the face that stays fixed - a wrong one bends the part the wrong way; `line_position` is where the line sits in the flat state |
-| `flat_pattern` | ✅ `FlatPattern1` from the largest planar face | 2706.1.17 | Create flat pattern, pinned on the body's largest planar face (its top or bottom) |
-| `unfold` | ✅ `Unfold1` over every bend | 2706.1.17 | Unfold specific bends, or every one; pinned on the same largest planar face |
+| `create_base_flange` | ✅ a base flange from a closed 10×6 cm sketch profile — `Body1`, `is_sheet_metal: true`, rule `Steel` (probe) | 2707.1.38 | Create a sheet-metal base flange from a closed sketch profile; Fusion assigns its default sheet-metal rule, so the new body is sheet-metal and `create_flange`, `create_bend`, `flat_pattern` and `unfold` accept it |
+| `create_flange` | ✅ a 2 cm, 90 deg edge flange on a sheet-metal body<br>❌ a plain solid body — refused `GEOMETRY_UNSUPPORTED`, "component has no sheet metal rule"; needs a sheet-metal body, made by `create_base_flange` | 2706.1.17 | Create an edge flange. `distance` is the flange length; `bend_radius_override` applies to this flange only |
+| `create_bend` | ✅ a 90 deg fold along a sketch line on the bottom face<br>❌ a plain solid body — needs a sheet-metal body, made by `create_base_flange` | 2706.1.17 | Fold along a sketch line. `stationary_face_index` is the face that stays fixed - a wrong one bends the part the wrong way; `line_position` is where the line sits in the flat state |
+| `flat_pattern` | ✅ `FlatPattern1` from the largest planar face<br>❌ a plain solid body — needs a sheet-metal body, made by `create_base_flange` | 2706.1.17 | Create flat pattern, pinned on the body's largest planar face (its top or bottom) |
+| `unfold` | ✅ `Unfold1` over every bend<br>❌ a plain solid body — needs a sheet-metal body, made by `create_base_flange` | 2706.1.17 | Unfold specific bends, or every one; pinned on the same largest planar face |
 
 <details><summary>Record</summary>
+
+**`create_base_flange`** — 2026-12-29, `2707.1.38`: a closed 10×6 cm sketch profile
+flanged on a fresh design without pre-assigning a rule: `BaseFlange1`, body `Body1`
+with `isSheetMetal` true, active rule `Steel`; deltas `body_count 0 → 1`,
+`mass_g 0.000 → 117.750`
 
 **`create_flange`** — 2026-11-28, `2706.1.17`, #164: a 2 cm, 90 deg edge flange on a
 sheet-metal body: `EdgeFlange2`

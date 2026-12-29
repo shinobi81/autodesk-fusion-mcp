@@ -13,6 +13,7 @@ from typing import ClassVar
 from .bodies import FakeBody
 from .collection import FakeCollection, FakeItemCollection
 from .runtime import FakeMatrix3D, FakePoint3D, FakeValueInput
+from .sketch import FakeProfile as _SketchProfile
 
 
 class FakeFeature:
@@ -1235,6 +1236,33 @@ class FakeEdgeFlangeInput:
         self.isFlipped = False
 
 
+class FakeSheetMetalRule:
+    """``SheetMetalRule``: the name the handlers report, and nothing more.
+
+    ``Component.activeSheetMetalRule`` returns one of these; the sheet-metal
+    commands read its ``name``.  A test sets it where Fusion would have copied
+    the library rule into the design.
+    """
+
+    def __init__(self, name: str = "Steel"):
+        self.name = name
+
+
+class FakeBaseFlangeInput:
+    """``BaseFlangeInput``: the closed profiles a base flange is built from.
+
+    ``SheetMetal/FlangeFeatures.h`` ships ``createBaseFlangeInput(profiles)``,
+    whose profiles are a ``std::vector<Ptr<Profile>>``.  The fake keeps the list
+    the handler passed and the two settable members the SDK declares, so a test
+    reads exactly which profile the feature was handed.
+    """
+
+    def __init__(self, profiles: list["_SketchProfile"]):
+        self.profiles = list(profiles)
+        self.orientation = None
+        self.operation = None
+
+
 class FakeFlangeFeatures:
     """``root.features.flangeFeatures``: the three flange builders, no ``createInput``.
 
@@ -1248,7 +1276,30 @@ class FakeFlangeFeatures:
 
     def __init__(self):
         self.edge_inputs: list[FakeEdgeFlangeInput] = []
+        self.base_inputs: list[FakeBaseFlangeInput] = []
         self.created: list[FakeFeature] = []
+
+    def createBaseFlangeInput(
+        self, profiles: "list[_SketchProfile]"
+    ) -> FakeBaseFlangeInput:
+        """``createBaseFlangeInput(profiles: list[Profile])``: a *list* of profiles.
+
+        A single profile where the vector belongs is a ``TypeError``, as the
+        binding's ``std::vector<Ptr<Profile>> const &`` is.
+        """
+        if not isinstance(profiles, list):
+            raise TypeError(
+                "in method 'FlangeFeatures_createBaseFlangeInput', argument 2 of "
+                "type 'std::vector<Ptr<Profile>> const &'"
+            )
+        if not all(isinstance(profile, _SketchProfile) for profile in profiles):
+            raise TypeError(
+                "in method 'FlangeFeatures_createBaseFlangeInput', argument 2 of "
+                "type 'std::vector<Ptr<Profile>> const &'"
+            )
+        made = FakeBaseFlangeInput(profiles)
+        self.base_inputs.append(made)
+        return made
 
     def createEdgeFlangeInput(
         self, edges: "list", distance: "FakeValueInput"
@@ -1272,7 +1323,14 @@ class FakeFlangeFeatures:
         self.edge_inputs.append(made)
         return made
 
-    def add(self, inp: FakeEdgeFlangeInput) -> FakeFeature:
+    def add(self, inp: FakeEdgeFlangeInput | FakeBaseFlangeInput) -> FakeFeature:
+        if isinstance(inp, FakeBaseFlangeInput):
+            feature = FakeFeature(
+                f"BaseFlange{len(self.created) + 1}",
+                bodies=[FakeBody("Body1", is_sheet_metal=True)],
+            )
+            self.created.append(feature)
+            return feature
         if not isinstance(inp, FakeEdgeFlangeInput):
             raise TypeError("flangeFeatures.add takes the input createInput made")
         feature = FakeFeature(f"EdgeFlange{len(self.created) + 1}")

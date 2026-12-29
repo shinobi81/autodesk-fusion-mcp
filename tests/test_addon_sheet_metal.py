@@ -1,4 +1,5 @@
-"""Sheet metal: ``flat_pattern``, ``unfold``, ``create_flange`` and ``create_bend``.
+"""Sheet metal: ``create_base_flange``, ``flat_pattern``, ``unfold``,
+``create_flange`` and ``create_bend``.
 
 Each command resolves a name to an entity and then fills a feature input, so the
 fakes here model the input surface the handler writes to, not the geometry Fusion
@@ -19,6 +20,7 @@ from addon.server import hints as addon_hints
 from tests.fakes.bodies import FakeBody, FakeEdges, FakeFace
 from tests.fakes.collection import FakeCollection
 from tests.fakes.design import FakeDesign
+from tests.fakes.features import FakeSheetMetalRule
 from tests.fakes.runtime import FakePoint3D
 from tests.fakes.sketch import FakeSketch
 
@@ -322,3 +324,108 @@ def test_a_bend_defaults_to_the_mid_line_and_allows_relief(bound_handler):
     definition = design.rootComponent.features.foldFeatures.inputs[0].bendLines.added[0]
     assert definition.linePosition == "Center"
     assert definition.allowBendRelief is True
+
+
+# ── create_base_flange ─────────────────────────────────────────────────
+
+
+def _base_flange_design() -> tuple[FakeDesign, FakeSketch]:
+    """Two sketches; the first has no profile and must not be read.
+
+    The chosen sketch's profile count is 2 so an index of 2 is out of range and
+    the handler's range refusal is a real one, and the profile proxy's sketch is
+    what tells the item apart from the decoy's.
+    """
+    decoy = FakeSketch(name="Decoy", profile_count=4)
+    profile_sketch = FakeSketch(name="Profile", profile_count=2)
+    design = FakeDesign(features=0, sketches=[decoy, profile_sketch])
+    design.rootComponent.activeSheetMetalRule = FakeSheetMetalRule("Steel")
+    return design, profile_sketch
+
+
+def test_a_base_flange_offers_the_named_profile_as_a_list(bound_handler):
+    """``createBaseFlangeInput(profiles)``: a *list*, as the binding's vector.
+
+    The profile is read from the sketch named, at the index asked for, not the
+    first sketch or the first profile.
+    """
+    design, sketch = _base_flange_design()
+    handler = bound_handler(design)
+
+    handler.create_base_flange("Profile", profile_index=1)
+
+    created = design.rootComponent.features.flangeFeatures.base_inputs[0]
+    assert sketch.profiles.requested == [1]
+    assert len(created.profiles) == 1
+    assert created.profiles[0].sketch is sketch
+
+
+def test_a_base_flange_reports_the_feature_body_rule_and_sketch(bound_handler):
+    """The reply names the body Fusion made so the next call can reference it."""
+    design, _sketch = _base_flange_design()
+
+    out = bound_handler(design).create_base_flange("Profile")
+
+    assert out == {
+        "feature_name": "BaseFlange1",
+        "body": "Body1",
+        "is_sheet_metal": True,
+        "sheet_metal_rule": "Steel",
+        "sketch": "Profile",
+    }
+
+
+def test_a_base_flange_uses_the_most_recent_sketch_when_not_named(bound_handler):
+    """A falsy ``sketch_name`` means the last sketch, matching ``extrude``."""
+    design = FakeDesign(
+        features=0,
+        sketches=[FakeSketch(name="First"), FakeSketch(name="Second")],
+    )
+
+    out = bound_handler(design).create_base_flange()
+
+    assert out["sketch"] == "Second"
+    assert inner_inputs(design) == 1
+
+
+def inner_inputs(design):
+    return len(design.rootComponent.features.flangeFeatures.base_inputs)
+
+
+def test_a_base_flange_refuses_a_sketch_with_no_closed_profile(bound_handler):
+    """An open sketch has no profile to flange, and Fusion is never asked."""
+    design = FakeDesign(
+        features=0,
+        sketches=[FakeSketch(name="Open", profile_count=0)],
+    )
+    handler = bound_handler(design)
+
+    with pytest.raises(addon_hints.Refusal) as raised:
+        handler.create_base_flange("Open")
+
+    assert raised.value.error_kind == "PROFILE_NOT_CLOSED"
+    assert str(raised.value) == "Sketch 'Open' has no closed profile to flange"
+    assert raised.value.hints == (
+        "Draw a closed loop in the sketch first, for example draw_rectangle.",
+        "get_scene_info reports each sketch's profile_count.",
+    )
+    assert design.rootComponent.features.flangeFeatures.base_inputs == []
+
+
+def test_a_base_flange_refuses_a_profile_index_out_of_range(bound_handler):
+    """A profile index past the count names the sketch's range before Fusion."""
+    design, _sketch = _base_flange_design()
+    handler = bound_handler(design)
+
+    with pytest.raises(addon_hints.Refusal) as raised:
+        handler.create_base_flange("Profile", profile_index=2)
+
+    assert raised.value.error_kind == "INVALID_INPUT"
+    assert str(raised.value) == (
+        "Profile index 2 is out of range for sketch 'Profile' (2 profiles)"
+    )
+    assert raised.value.hints == (
+        "Profile indices are 0-based; get_scene_info reports each sketch's "
+        "profile_count.",
+    )
+    assert design.rootComponent.features.flangeFeatures.base_inputs == []
