@@ -665,8 +665,10 @@ class TestEditableDocumentLimit:
         kind, hints = classify("3 : Unable to create temporary file")
 
         assert kind == "FUSION_REFUSED"
-        assert hints != list(self.HINTS)
-        assert "editable-document" not in " ".join(hints)
+        assert hints == [
+            "Fusion refused the call and gave no cause this server recognises.",
+            "Check the design's state and the arguments, then retry or change it.",
+        ]
 
     def test_internal_validation_error_wins_over_the_limit_rule(self):
         kind, hints = classify(
@@ -674,16 +676,11 @@ class TestEditableDocumentLimit:
         )
 
         assert kind == "FUSION_REFUSED"
-        assert any("input's state" in hint for hint in hints)
-        assert hints != list(self.HINTS)
-
-    def test_the_generic_numbered_fusion_failure_is_unchanged(self):
-        kind, hints = classify("3 : something new")
-
-        assert kind == "FUSION_REFUSED"
         assert hints == [
-            "Fusion refused the call and gave no cause this server recognises.",
-            "Check the design's state and the arguments, then retry or change it.",
+            "Fusion rejected the input's state, not its arguments.",
+            "A required property may be unset, or a value it will not accept.",
+            "For shell, the wall thickness must be a positive distance in cm.",
+            "Check the entity exists and belongs to the body the feature acts on.",
         ]
 
 

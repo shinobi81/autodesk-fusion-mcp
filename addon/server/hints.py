@@ -694,14 +694,16 @@ _RULES: list[tuple[str, str, list[str]]] = [
         # returned true and renamed the document, then reading ``doc.dataFile``
         # raised ``3 : Failed to get temporary file``.  ``isSaved`` read false,
         # ``isModified`` true and the copy was never persisted; deleting the
-        # probe project and restarting Fusion cleared it.  Fusion's per-account
-        # limit is 10 simultaneous editable documents on the free plan.  The
-        # exact observed phrase is matched (not a broad "temporary file"
-        # pattern, which would swallow unrelated errors); the clearer limit
-        # wording matches Fusion's own editable-document-limit messages.  Sits
-        # below the specific rules above so InternalValidationError and the
-        # other numbered refusals keep their own advice, and above the generic
-        # numbered fallback so this message gets the causes and moves.
+        # probe project and restarting Fusion cleared it.  Fusion's personal-use
+        # plan allows 10 editable documents at once (Autodesk's support article
+        # "Changes to Autodesk Fusion for personal use").  The observed phrase
+        # is matched exactly (not a broad "temporary file" pattern, which would
+        # swallow unrelated errors); the clearer limit wordings are defensive
+        # matches for Fusion's documented editable-document-limit wording (the
+        # limit was not reproduced in this probe).  Sits below the specific
+        # rules above so InternalValidationError and the other numbered refusals
+        # keep their own advice, and above the generic numbered fallback so this
+        # message gets the causes and moves.
         r"failed to get temporary file\b"
         r"|editable[- ]document limit"
         r"|\b10 editable documents\b"
