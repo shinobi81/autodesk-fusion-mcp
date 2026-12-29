@@ -487,38 +487,58 @@ metal.
 | Command | Deltas can judge? | Check to run | Correct looks like | Reply to read |
 | --- | --- | --- | --- | --- |
 | `create_base_flange` | yes | `get_scene_info`, `get_physical_properties` | a new sheet-metal body from the closed profile — count +1, mass > 0 | `body_count_delta` 1 |
-| `create_flange` | yes | `get_physical_properties`, `get_bounding_box` | a new wall folded at the edge | `mass_g_delta` > 0 |
-| `create_bend` | yes | `get_physical_properties` | unproven — the flat body folds; mass unchanged | `mass_g_delta` 0.000 |
-| `flat_pattern` | yes | `get_scene_info` | unproven — a pattern body beside the folded one | `body_count_delta` 1 |
-| `unfold` | yes | `get_physical_properties` | unproven — the bend is removed; mass unchanged | `mass_g_delta` 0.000 |
+| `create_flange` | yes | `get_physical_properties`, `get_bounding_box` | a new wall folded at the edge; mass and box grow (`+40.998 g` on a 10×6×0.25 plate) | `mass_g_delta` > 0 |
+| `create_bend` | yes | `get_physical_properties`, `get_bounding_box` | the flat body folds about the bend line; mass moves (`+0.277 g` measured) and the box changes | `feature_name` (`Fold1`), `mass_g_delta` |
+| `flat_pattern` | yes | `execute_code` | `root.flatPattern` is `FlatPattern1` with a sheet-metal `flatBody`; the snapshot is unchanged and the reply carries the nothing-changed warning | `feature_name` |
+| `unfold` | yes | `get_physical_properties`, `get_bounding_box` | the bend is unfolded; mass moves (`−0.462 g` measured) and the box grows | `feature_name` (`Unfold1`), `mass_g_delta` |
 
 **The prerequisite was the missing route.** Before `create_base_flange`, no tool in this
 server created or converted a sheet-metal body: `create_flange` refused a plain solid as
 `GEOMETRY_UNSUPPORTED` ("component has no sheet metal rule") and, once a rule was
 assigned, as `FUSION_REFUSED` ("edge is not suitable for a sheet metal flange"), on a
 1 cm solid and on a 0.2 cm plate alike. `create_base_flange` now builds one from a
-closed sketch profile, and Fusion creates and assigns its default sheet-metal rule
-(measured on 2707.1.38); the three commands other than `create_base_flange` and
-`create_flange` await their live measurement on the body it produces.
+closed sketch profile and Fusion creates and assigns its default sheet-metal rule; the
+four commands were measured on the body it produced on `2707.1.38`.
 
-### Worked example — a base flange on a fresh design
+### Worked example — base flange, flange, bend, flat pattern, unfold
 
 ```text
-Fusion 2707.1.38
+Fusion 2707.1.38, add-in loaded from #315
 create_sketch xy; draw_rectangle width=10 height=6
-execute_code  flangeFeatures.createBaseFlangeInput([sketch.profiles.item(0)]) + add
-  → BaseFlange1, body Body1 (isSheetMetal true), activeSheetMetalRule Steel
-  deltas: body_count 0 → 1 (Δ+1), mass_g 0.000 → 117.750 (Δ+117.750)
+create_base_flange sketch_name=Sketch1 profile_index=0
+  OK BaseFlange1  body Body1  is_sheet_metal True  sheet_metal_rule Steel
+  deltas: body_count 0 → 1 (Δ+1)  mass_g 0.000 → 117.750 (Δ+117.750)
           bbox_after min [-0.002, -0.002, -0.002] max [10.002, 6.002, 0.252]
-create_flange body_name Body1 edge_index 0 distance 2
-  → feature_name EdgeFlange2, distance 2, angle 90
-  deltas: body_count 1 → 1, mass_g 117.750 → 158.748 (Δ+40.998)
+create_flange body_name=Body1 edge_index=0 distance=2
+  OK EdgeFlange2  distance 2  angle 90
+  deltas: body_count 1 → 1  mass_g 117.750 → 158.748 (Δ+40.998)
           bbox_after min [-0.002, -0.002, -1.752] max [10.002, 6.502, 0.252]
+
+# fresh document; Sketch2 line (5,-1) → (5,7); Body1 bottom face index 5
+create_bend body_name=Body1 stationary_face_index=5 bend_line_sketch=Sketch2 angle=90
+  OK Fold1  angle 90  line_position center
+  deltas: body_count 1 → 1  mass_g 117.750 → 118.027 (Δ+0.277)
+          bbox_after min [-0.002, -1.002, -4.969] max [10.002, 7.002, 0.252]
+
+# on the folded body
+flat_pattern body_name=Body1
+  OK FlatPattern1  (snapshot unchanged: body_count 1 → 1, mass_g 158.748, bbox identical;
+                    warning: nothing changed in the snapshot)
+  execute_code: root.flatPattern FlatPattern1; flatBody Body1 (isSheetMetal true);
+                foldedBody Body1; root.bRepBodies ['Body1']
+
+# fresh document; create_base_flange then create_flange as above, then:
+unfold body_name=Body1
+  OK Unfold1
+  deltas: body_count 1 → 1  mass_g 158.748 → 158.285 (Δ-0.462)
+          bbox_after min [-0.002, -0.002, -0.002] max [10.002, 8.067, 0.252]
 ```
 
 `design.designSheetMetalRules.count` raised `FUSION_REFUSED` (`InternalValidationError :
 smDataRoot`) on a fresh design before a rule was assigned; after the base flange Fusion
 had created the design rule `Steel` (thickness 0.25 cm, bend radius 0.25 cm).
+`flat_pattern` adds no root body, so the snapshot cannot see it and the no-op warning
+is the honest signal; read `root.flatPattern.flatBody` through `execute_code` instead.
 
 ## Family: timeline state
 

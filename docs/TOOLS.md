@@ -627,33 +627,52 @@ answer for one body named two ways, `Component1/Body1` with `tool_name: "Body1"`
 
 | Tool | Use cases | AutodeskFusion version | Description |
 | ---- | ---- | ---- | ---- |
-| `create_base_flange` | ✅ a base flange from a closed 10×6 cm sketch profile — `Body1`, `is_sheet_metal: true`, rule `Steel` (probe) | 2707.1.38 | Create a sheet-metal base flange from a closed sketch profile; Fusion assigns its default sheet-metal rule, so the new body is sheet-metal and `create_flange`, `create_bend`, `flat_pattern` and `unfold` accept it |
-| `create_flange` | ✅ a 2 cm, 90 deg edge flange on a sheet-metal body<br>❌ a plain solid body — refused `GEOMETRY_UNSUPPORTED`, "component has no sheet metal rule"; needs a sheet-metal body, made by `create_base_flange` | 2706.1.17 | Create an edge flange. `distance` is the flange length; `bend_radius_override` applies to this flange only |
-| `create_bend` | ✅ a 90 deg fold along a sketch line on the bottom face<br>❌ a plain solid body — needs a sheet-metal body, made by `create_base_flange` | 2706.1.17 | Fold along a sketch line. `stationary_face_index` is the face that stays fixed - a wrong one bends the part the wrong way; `line_position` is where the line sits in the flat state |
-| `flat_pattern` | ✅ `FlatPattern1` from the largest planar face<br>❌ a plain solid body — needs a sheet-metal body, made by `create_base_flange` | 2706.1.17 | Create flat pattern, pinned on the body's largest planar face (its top or bottom) |
-| `unfold` | ✅ `Unfold1` over every bend<br>❌ a plain solid body — needs a sheet-metal body, made by `create_base_flange` | 2706.1.17 | Unfold specific bends, or every one; pinned on the same largest planar face |
+| `create_base_flange` | ✅ a base flange from a closed 10×6 cm sketch profile on a fresh design — `BaseFlange1`, `Body1`, `is_sheet_metal: true`, rule `Steel`<br>❌ a sketch with no closed profile — refused `PROFILE_NOT_CLOSED`, "Sketch 'Sketch1' has no closed profile to flange"<br>❌ `profile_index` past the sketch's count — refused `INVALID_INPUT`, "Profile index 1 is out of range for sketch 'Sketch1' (1 profiles)" | 2707.1.38 | Create a sheet-metal base flange from a closed sketch profile; Fusion assigns its default sheet-metal rule, so the new body is sheet-metal and `create_flange`, `create_bend`, `flat_pattern` and `unfold` accept it |
+| `create_flange` | ✅ a 2 cm, 90 deg edge flange on a sheet-metal body<br>✅ on the `create_base_flange` body `Body1` — `EdgeFlange2`, mass +40.998 g<br>❌ a plain solid body — refused `GEOMETRY_UNSUPPORTED`, "component has no sheet metal rule"; needs a sheet-metal body, made by `create_base_flange` | 2707.1.38 | Create an edge flange. `distance` is the flange length; `bend_radius_override` applies to this flange only |
+| `create_bend` | ✅ a 90 deg fold along a sketch line on the bottom face<br>✅ on the `create_base_flange` body `Body1` — `Fold1`, mass +0.277 g<br>❌ a plain solid body — needs a sheet-metal body, made by `create_base_flange` | 2707.1.38 | Fold along a sketch line. `stationary_face_index` is the face that stays fixed - a wrong one bends the part the wrong way; `line_position` is where the line sits in the flat state |
+| `flat_pattern` | ✅ `FlatPattern1` from the largest planar face<br>✅ on the `create_base_flange` body `Body1` — `FlatPattern1`; the snapshot is unchanged (no-op warning) and `root.flatPattern.flatBody` is the sheet-metal `Body1`<br>❌ a plain solid body — needs a sheet-metal body, made by `create_base_flange` | 2707.1.38 | Create flat pattern, pinned on the body's largest planar face (its top or bottom) |
+| `unfold` | ✅ `Unfold1` over every bend<br>✅ on the `create_base_flange` body `Body1` — `Unfold1`, mass −0.462 g<br>❌ a plain solid body — needs a sheet-metal body, made by `create_base_flange` | 2707.1.38 | Unfold specific bends, or every one; pinned on the same largest planar face |
 
 <details><summary>Record</summary>
 
-**`create_base_flange`** — 2026-12-29, `2707.1.38`: a closed 10×6 cm sketch profile
-flanged on a fresh design without pre-assigning a rule: `BaseFlange1`, body `Body1`
+**`create_base_flange`** — 2026-12-29, `2707.1.38`, #315: a closed 10×6 cm sketch
+profile on a fresh design without pre-assigning a rule: `BaseFlange1`, body `Body1`
 with `isSheetMetal` true, active rule `Steel`; deltas `body_count 0 → 1`,
-`mass_g 0.000 → 117.750`
+`mass_g 0.000 → 117.750`. Refused a sketch with no closed profile as
+`PROFILE_NOT_CLOSED` and `profile_index` 1 on a one-profile sketch as `INVALID_INPUT`
 
 **`create_flange`** — 2026-11-28, `2706.1.17`, #164: a 2 cm, 90 deg edge flange on a
 sheet-metal body: `EdgeFlange2`
+
+**`create_flange`** — 2026-12-29, `2707.1.38`, #315: on the `create_base_flange` body
+`Body1`, `edge_index` 0, `distance` 2: `EdgeFlange2`, `mass_g 117.750 → 158.748`
+(+40.998); bbox z min -0.002 → -1.752, x/y max 10.002/6.002 → 10.002/6.502. A plain
+solid still refuses `GEOMETRY_UNSUPPORTED` ("component has no sheet metal rule")
 
 **`create_bend`** — 2026-11-28, `2706.1.17`, #164: a 90 deg fold along a sketch line on
 the bottom face: `Fold1`, mass +0.46 g; faces 0 and 12 were refused
 `FOLD_GENERIC_FEATURE_FAILURE`, so the stationary face has to be the one the line lies
 on
 
+**`create_bend`** — 2026-12-29, `2707.1.38`, #315: on the `create_base_flange` body
+`Body1`, bottom face 5 (area 60, normal `[0, 0, -1]`) and a line at x=5 in `Sketch2`:
+`Fold1`, `mass_g 117.750 → 118.027` (+0.277); bbox z min -0.002 → -4.969
+
 **`flat_pattern`** — 2026-11-28, `2706.1.17`, #164: `FlatPattern1` from the largest
 planar face; the first planar face of a 10x10x0.25 cm flange is a 0.37 cm2 side wall,
 which Fusion refuses with `a side face may have been selected`
 
+**`flat_pattern`** — 2026-12-29, `2707.1.38`, #315: on the folded `create_base_flange`
+body `Body1`: `FlatPattern1`; snapshot unchanged (`body_count 1 → 1`, `mass_g 158.748`,
+bbox identical, no-op warning). `execute_code` read `root.flatPattern` `FlatPattern1`,
+its `flatBody` and `foldedBody` both `Body1` (sheet metal)
+
 **`unfold`** — 2026-11-28, `2706.1.17`, #164: `Unfold1` over every bend: mass 196.71 ->
 196.25 g, the flange unfolded
+
+**`unfold`** — 2026-12-29, `2707.1.38`, #315: after `create_flange` on the
+`create_base_flange` body `Body1`: `Unfold1`, `mass_g 158.748 → 158.285` (−0.462); bbox
+y max 6.502 → 8.067, z min -1.752 → -0.002
 
 </details>
 
