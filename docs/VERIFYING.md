@@ -520,7 +520,7 @@ create_flange body_name=Body1 edge_index=0 distance=2
 create_bend body_name=Body1 stationary_face_index=5 bend_line_sketch=Sketch2 angle=90
   OK Fold1  angle 90  line_position center
   deltas: body_count 1 → 1  mass_g 117.750 → 118.027 (Δ+0.277)
-          bbox_after min [-0.002, -1.002, -4.969] max [10.002, 7.002, 0.252]
+          bbox_after min [-0.002, -1.002, -4.969] max [10.001, 7.002, 0.252]
 
 # fresh document; create_base_flange then create_flange as above, then:
 flat_pattern body_name=Body1

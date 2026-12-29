@@ -1239,10 +1239,11 @@ class FakeEdgeFlangeInput:
 class FakeSheetMetalRule:
     """``SheetMetalRule``: the name the handlers report, and nothing more.
 
-    ``Component.activeSheetMetalRule`` returns one of these; the sheet-metal
-    commands read its ``name``.  ``FakeFlangeFeatures.add`` assigns this when a
-    base flange creates the design's first rule, as Fusion does; a test may preset
-    ``root.activeSheetMetalRule`` to model a rule that already exists.
+    ``Component.activeSheetMetalRule`` returns one of these;
+    ``create_base_flange`` reads its ``name``.  ``FakeFlangeFeatures.add`` assigns
+    one of these when a base flange creates the design's first rule, as Fusion
+    does; a test may preset ``root.activeSheetMetalRule`` to model a rule that
+    already exists.
     """
 
     def __init__(self, name: str = "Steel"):
@@ -1337,7 +1338,10 @@ class FakeFlangeFeatures:
                 root.activeSheetMetalRule = FakeSheetMetalRule("Steel")
             return feature
         if not isinstance(inp, FakeEdgeFlangeInput):
-            raise TypeError("flangeFeatures.add takes the input createInput made")
+            raise TypeError(
+                "flangeFeatures.add takes the input createBaseFlangeInput or "
+                "createEdgeFlangeInput made"
+            )
         feature = FakeFeature(f"EdgeFlange{len(self.created) + 1}")
         self.created.append(feature)
         return feature

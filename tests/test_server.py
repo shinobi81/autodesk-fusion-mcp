@@ -632,47 +632,30 @@ class TestPromptGeneration:
 
     def test_create_box_default_args(self):
         """create-box prompt with no args uses defaults."""
-        args = {}
-        length = args.get("length", "10")
-        width = args.get("width", "5")
-        height = args.get("height", "3")
-        text = (
-            f"Create a parametric box in Fusion:\n"
-            f"1. create_sketch on xy plane\n"
-            f"2. draw_rectangle width={width} height={length}\n"
-            f"3. extrude height={height}\n"
-            f"4. get_scene_info to verify"
-        )
-        assert "width=5" in text
-        assert "height=10" in text
-        assert "height=3" in text
+        from autodesk_fusion_mcp import _mcp_surface
+
+        result = _mcp_surface.get_prompt("create-box", {})
+        text = result["messages"][0]["content"]["text"]
+        assert "draw_rectangle width=5 height=10" in text
+        assert "extrude height=3" in text
+        assert "get_scene_info to verify" in text
 
     def test_create_box_custom_args(self):
+        from autodesk_fusion_mcp import _mcp_surface
+
         args = {"length": "20", "width": "15", "height": "8"}
-        text = (
-            f"Create a parametric box in Fusion:\n"
-            f"1. create_sketch on xy plane\n"
-            f"2. draw_rectangle width={args['width']}"
-            f" height={args['length']}\n"
-            f"3. extrude height={args['height']}\n"
-            f"4. get_scene_info to verify"
-        )
-        assert "width=15" in text
-        assert "height=20" in text
-        assert "height=8" in text
+        result = _mcp_surface.get_prompt("create-box", args)
+        text = result["messages"][0]["content"]["text"]
+        assert "draw_rectangle width=15 height=20" in text
+        assert "extrude height=8" in text
 
     def test_threaded_bolt_custom_designation(self):
+        from autodesk_fusion_mcp import _mcp_surface
+
         desig = "M6x0.75"
-        text = (
-            f"Model a threaded bolt ({desig}):\n"
-            f"1. create_sketch on xy plane\n"
-            f"2. draw_circle for bolt shaft\n"
-            f"3. extrude to bolt length\n"
-            f"4. create_thread designation={desig}\n"
-            f"5. Create hex head sketch + extrude\n"
-            f"6. chamfer head edges"
-        )
-        assert "M6x0.75" in text
+        result = _mcp_surface.get_prompt("model-threaded-bolt", {"designation": desig})
+        text = result["messages"][0]["content"]["text"]
+        assert "Model a threaded bolt (M6x0.75):" in text
         assert "create_thread designation=M6x0.75" in text
 
     def test_sheet_metal_enclosure_custom_args(self):

@@ -19,10 +19,11 @@ if TYPE_CHECKING:
     from addon.server.tools import *  # noqa: F403
 
     # A star import never carries underscore names, so the annotation tables are
-    # re-exported explicitly for the type checker (tests import them from here).
-    from addon.server.tools import _DESTRUCTIVE as _DESTRUCTIVE
-    from addon.server.tools import _IDEMPOTENT as _IDEMPOTENT
-    from addon.server.tools import _READ_ONLY as _READ_ONLY
+    # bound by name here for the type checker - the same shape `hints.py` and
+    # `_rules.py` use for their underscore names.
+    _DESTRUCTIVE = _canonical_tools._DESTRUCTIVE
+    _IDEMPOTENT = _canonical_tools._IDEMPOTENT
+    _READ_ONLY = _canonical_tools._READ_ONLY
 
     # Ruff treats a star-import name as undefined on explicit use; this binding
     # gives it a name in the checker.
