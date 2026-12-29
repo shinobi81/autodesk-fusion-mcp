@@ -22,12 +22,15 @@ or is told to include package data, when `SECURITY.md` answers the supported-ver
 question with a series nobody is on, when a workflow or a documented command syncs from
 a lock nobody checks, when no workflow syncs at all - or when one of the pages
 `SYNC_DOCUMENTS` names stops showing that command - or when the changelog opens at a
-release other than the one being cut, or when the CLI stops reporting the version
-the package declares, or stops answering with `unknown` when there is none.
+release other than the one being cut, when the README's What's new block stops naming
+the release being cut or its date, or its front-page capture stops being a local GIF
+under 2 MB, or when the CLI stops reporting the version the package declares, or stops
+answering with `unknown` when there is none.
 """
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -42,6 +45,7 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PYPROJECT = REPO_ROOT / "pyproject.toml"
+CHANGELOG = REPO_ROOT / "CHANGELOG.md"
 CI_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "ci.yml"
 ADD_IN_MANIFEST = REPO_ROOT / "addon" / "AutodeskFusionMCP.manifest"
 """The add-in's manifest. Its filename is the add-in's name - see ``ADD_IN_NAME``."""
@@ -1833,8 +1837,149 @@ def test_the_readme_puts_community_store_above_the_pinned_uvx_install():
     assert "updates from Community Store" in " ".join(readme.split())
 
 
+def test_the_readme_whats_new_block_names_the_release_and_its_date():
+    """The What's new block is replaced each release, so it must name the current one.
+
+    A block with no version or date is indistinguishable from the previous release's,
+    and the README would quietly describe the wrong release.  The version comes from
+    pyproject.toml and the date from CHANGELOG.md's heading for it, so the front page,
+    the package and the changelog move together; both are read from an anchored heading
+    so a stale version mentioned elsewhere in the section cannot pass.
+    """
+    release = _pyproject()["project"]["version"]
+    changelog = CHANGELOG.read_text(encoding="utf-8")
+    dated = re.compile(
+        DATED_HEADING.format(release=re.escape(release)), re.MULTILINE
+    ).search(changelog)
+    assert dated, f"CHANGELOG.md has no dated heading for {release}"
+    released = dated.group(1)
+
+    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    heading = "## What's new"
+    start = readme.find(heading)
+    assert start != -1, f"README.md has no `{heading}` section"
+    end = readme.find("\n## ", start + len(heading))
+    section = readme[start : end if end != -1 else len(readme)]
+
+    expected = f"### {release} — {released}"
+    assert re.search(rf"^{re.escape(expected)}$", section, re.MULTILINE), (
+        f"README.md's What's new block must carry `{expected}` - the version from "
+        "pyproject.toml and the date from CHANGELOG.md's heading for it; replace the "
+        "block each release"
+    )
+
+
+CAPTURE_BUDGET_BYTES = 2_000_000
+
+
+def _gif_image_count(payload: bytes) -> int:
+    """Count the image descriptors in a GIF, enough to tell still from animated.
+
+    Walks the block structure instead of importing an image library: header, logical
+    screen descriptor, optional colour tables, extensions and image blocks until the
+    trailer.
+    """
+    if not payload.startswith((b"GIF87a", b"GIF89a")) or len(payload) < 13:
+        return 0
+    packed = payload[10]
+    index = 13
+    if packed & 0x80:
+        index += 3 * (2 ** ((packed & 0x07) + 1))
+
+    def skip_sub_blocks(pos: int) -> int | None:
+        while pos < len(payload):
+            size = payload[pos]
+            pos += 1
+            if size == 0:
+                return pos
+            pos += size
+        return None
+
+    count = 0
+    while index < len(payload):
+        marker = payload[index]
+        if marker == 0x3B:
+            break
+        if marker == 0x21:
+            if index + 2 > len(payload):
+                break
+            next_index = skip_sub_blocks(index + 2)
+            if next_index is None:
+                break
+            index = next_index
+            continue
+        if marker == 0x2C:
+            if index + 10 > len(payload):
+                break
+            count += 1
+            packed = payload[index + 9]
+            index += 10
+            if packed & 0x80:
+                index += 3 * (2 ** ((packed & 0x07) + 1))
+            if index >= len(payload):
+                break
+            index += 1  # LZW minimum code size
+            next_index = skip_sub_blocks(index)
+            if next_index is None:
+                break
+            index = next_index
+            continue
+        break
+    return count
+
+
+def test_the_gif_frame_counter_tells_a_still_gif_from_the_animated_capture():
+    """The frame count must reject a static placeholder, not just check the magic."""
+    still = base64.b64decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")
+    animated = base64.b64decode(
+        "R0lGODlhAQABAPAAAP8AAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQAAAAAACwAAAAAAQABAAACAkQBACH5B"
+        "AAKAAAALAAAAAABAAEAgAAA/wAAAAICRAEAOw=="
+    )
+
+    assert _gif_image_count(still) == 1
+    assert _gif_image_count(animated) == 2
+
+
+def test_the_readme_links_a_local_gif_capture_at_most_two_megabytes():
+    """The front page shows the thing working, and the asset stays in the repo.
+
+    A GIF is the format the issue asks for (at most 2,000,000 bytes, no audio); its
+    bytes live in the repository so a reader on GitHub sees it (relative links match
+    the rest of the README), and the link sits above What's new, under the one-line
+    description.  The badge URLs are remote images and are not the capture.
+    """
+    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    images = [
+        path
+        for path in re.findall(r"!\[[^\]]*\]\(([^)]+)\)", readme)
+        if not path.startswith(("http://", "https://"))
+    ]
+    assert images, "README.md links no local capture image"
+    target = images[0]
+
+    assert target.startswith("docs/images/"), (
+        f"the front-page capture lives under docs/images/, not {target}"
+    )
+    assert readme.index(f"]({target})") < readme.index("## What's new"), (
+        "the capture must sit above What's new, directly under the description"
+    )
+    capture = REPO_ROOT / target
+    assert capture.is_file(), f"README.md links {target}, which is not in the repo"
+    payload = capture.read_bytes()
+    assert payload.startswith((b"GIF87a", b"GIF89a")), (
+        f"{target} is not a GIF; the capture is expected to be an animated GIF"
+    )
+    frames = _gif_image_count(payload)
+    assert frames >= 2, (
+        f"{target} has {frames} GIF frame(s); the capture is an animated demonstration"
+    )
+    assert len(payload) <= CAPTURE_BUDGET_BYTES, (
+        f"{target} is {len(payload)} bytes; the capture budget is "
+        f"{CAPTURE_BUDGET_BYTES} bytes (2 MB)"
+    )
+
+
 SECURITY_POLICY = REPO_ROOT / "SECURITY.md"
-CHANGELOG = REPO_ROOT / "CHANGELOG.md"
 WORKFLOWS = REPO_ROOT / ".github" / "workflows"
 
 SYNC_DOCUMENTS = ("AGENTS.md", "CONTRIBUTING.md", "README.md", "docs/TESTING.md")
@@ -1854,7 +1999,7 @@ sync`) is deliberately out of scope; it would read as a mention and, if the page
 its plain line, would be reported as no longer showing the command.
 """
 
-DATED_HEADING = r"^## \[{release}\] - \d{{4}}-\d{{2}}-\d{{2}}$"
+DATED_HEADING = r"^## \[{release}\] - (\d{{4}}-\d{{2}}-\d{{2}})$"
 """The shape every changelog entry uses: the version and an ISO date, on one line."""
 
 

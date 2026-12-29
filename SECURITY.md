@@ -7,9 +7,10 @@
 | 0.23.x  | Yes       |
 | < 0.23  | No        |
 
-This project is pre-1.0: fixes land on `main` and are released as tags. Install from a
-tag rather than PyPI — the published 0.1.0 pins `mcp>=1.0` with no upper bound and
-breaks under mcp 2.x.
+This project is pre-1.0: fixes land on `main` and are released as tags. Releases from
+0.16.0 publish to PyPI as `autodesk-fusion-mcp`; the 0.1.0 that was published under the
+old package name belongs to the upstream project, pins `mcp>=1.0` with no upper bound
+and breaks under mcp 2.x — install `autodesk-fusion-mcp` (a tag for reproducibility).
 
 ## Reporting a vulnerability
 
