@@ -18,6 +18,12 @@ if TYPE_CHECKING:
     from addon.server import tools as _canonical_tools
     from addon.server.tools import *  # noqa: F403
 
+    # A star import never carries underscore names, so the annotation tables are
+    # re-exported explicitly for the type checker (tests import them from here).
+    from addon.server.tools import _DESTRUCTIVE as _DESTRUCTIVE
+    from addon.server.tools import _IDEMPOTENT as _IDEMPOTENT
+    from addon.server.tools import _READ_ONLY as _READ_ONLY
+
     # Ruff treats a star-import name as undefined on explicit use; this binding
     # gives it a name in the checker.
     TOOLS = _canonical_tools.TOOLS

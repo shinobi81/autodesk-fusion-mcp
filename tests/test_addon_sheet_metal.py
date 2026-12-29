@@ -5,12 +5,13 @@ Each command resolves a name to an entity and then fills a feature input, so the
 fakes here model the input surface the handler writes to, not the geometry Fusion
 builds from it.
 
-``create_flange`` and ``create_bend`` reach Fusion through APIs that do not look
-like the ones the handlers first used - ``createEdgeFlangeInput(edges, distance)``,
-not `FlangeFeatures.createInput`, and ``foldFeatures`` rather than
+``create_base_flange``, ``create_flange`` and ``create_bend`` reach Fusion through
+APIs that do not look like the ones the handlers first used -
+``createBaseFlangeInput(profiles)``, ``createEdgeFlangeInput(edges, distance)``, not
+`FlangeFeatures.createInput`, and ``foldFeatures`` rather than
 ``features.bendFeatures`` - which is why the fakes beside them
-(`FakeEdgeFlangeInput`, `FakeBaseFlangeInput`) declare those signatures and not the
-handlers'.
+(`FakeBaseFlangeInput`, `FakeEdgeFlangeInput`, `FakeFoldFeatureInput`) declare those
+signatures and not the handlers'.
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ from addon.server import hints as addon_hints
 from tests.fakes.bodies import FakeBody, FakeEdges, FakeFace
 from tests.fakes.collection import FakeCollection
 from tests.fakes.design import FakeDesign
-from tests.fakes.features import FakeFeature
+from tests.fakes.features import FakeFeature, FakeSheetMetalRule
 from tests.fakes.runtime import FakePoint3D
 from tests.fakes.sketch import FakeSketch
 
@@ -380,6 +381,16 @@ def test_a_base_flange_reports_the_feature_body_rule_and_sketch(bound_handler):
         "sheet_metal_rule": "Steel",
         "sketch": "Profile",
     }
+
+
+def test_a_base_flange_reports_the_active_rule_it_reads(bound_handler):
+    """A preset rule is reported, not a hardcoded name."""
+    design, _sketch = _base_flange_design()
+    design.rootComponent.activeSheetMetalRule = FakeSheetMetalRule("Aluminum")
+
+    out = bound_handler(design).create_base_flange("Profile")
+
+    assert out["sheet_metal_rule"] == "Aluminum"
 
 
 def test_a_base_flange_uses_the_most_recent_sketch_when_not_named(bound_handler):

@@ -1240,8 +1240,9 @@ class FakeSheetMetalRule:
     """``SheetMetalRule``: the name the handlers report, and nothing more.
 
     ``Component.activeSheetMetalRule`` returns one of these; the sheet-metal
-    commands read its ``name``.  A test sets it where Fusion would have copied
-    the library rule into the design.
+    commands read its ``name``.  ``FakeFlangeFeatures.add`` assigns this when a
+    base flange creates the design's first rule, as Fusion does; a test may preset
+    ``root.activeSheetMetalRule`` to model a rule that already exists.
     """
 
     def __init__(self, name: str = "Steel"):

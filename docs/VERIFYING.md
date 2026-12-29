@@ -492,8 +492,9 @@ metal.
 | `flat_pattern` | yes | `execute_code` | `root.flatPattern` is `FlatPattern1` with a sheet-metal `flatBody`; the snapshot is unchanged and the reply carries the nothing-changed warning | `feature_name` |
 | `unfold` | yes | `get_physical_properties`, `get_bounding_box` | the bend is unfolded; mass moves (`−0.462 g` measured) and the box grows | `feature_name` (`Unfold1`), `mass_g_delta` |
 
-**The prerequisite was the missing route.** Before `create_base_flange`, no tool in this
-server created or converted a sheet-metal body: `create_flange` refused a plain solid as
+**The prerequisite was the missing route.** Before `create_base_flange`, no dedicated
+tool in this server created or converted a sheet-metal body: `create_flange` refused a
+plain solid as
 `GEOMETRY_UNSUPPORTED` ("component has no sheet metal rule") and, once a rule was
 assigned, as `FUSION_REFUSED` ("edge is not suitable for a sheet metal flange"), on a
 1 cm solid and on a 0.2 cm plate alike. `create_base_flange` now builds one from a
@@ -514,7 +515,8 @@ create_flange body_name=Body1 edge_index=0 distance=2
   deltas: body_count 1 → 1  mass_g 117.750 → 158.748 (Δ+40.998)
           bbox_after min [-0.002, -0.002, -1.752] max [10.002, 6.502, 0.252]
 
-# fresh document; Sketch2 line (5,-1) → (5,7); Body1 bottom face index 5
+# fresh document; create_base_flange as above, then Sketch2 line (5,-1) → (5,7);
+# Body1 bottom face index 5
 create_bend body_name=Body1 stationary_face_index=5 bend_line_sketch=Sketch2 angle=90
   OK Fold1  angle 90  line_position center
   deltas: body_count 1 → 1  mass_g 117.750 → 118.027 (Δ+0.277)

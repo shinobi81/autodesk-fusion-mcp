@@ -312,7 +312,7 @@ def _render_enclosure(args: dict) -> str:
         + "1. create_sketch on xy plane\n"
         + f"2. draw_rectangle {width}x{length}\n"
         + "3. create_base_flange to make the sheet-metal body\n"
-        + "4. create_flange on each edge\n"
+        + f"4. create_flange on each edge (distance={height})\n"
         + "5. flat_pattern to verify unfold"
     )
 

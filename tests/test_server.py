@@ -676,18 +676,15 @@ class TestPromptGeneration:
         assert "create_thread designation=M6x0.75" in text
 
     def test_sheet_metal_enclosure_custom_args(self):
+        from autodesk_fusion_mcp import _mcp_surface
+
         args = {"length": "30", "width": "20", "height": "10"}
-        text = (
-            f"Create a sheet metal enclosure "
-            f"({args['length']}x{args['width']}x{args['height']} cm):\n"
-            f"1. create_sketch on xy plane\n"
-            f"2. draw_rectangle {args['width']}x{args['length']}\n"
-            f"3. create_base_flange to make the sheet-metal body\n"
-            f"4. create_flange on each edge\n"
-            f"5. flat_pattern to verify unfold"
-        )
+        result = _mcp_surface.get_prompt("sheet-metal-enclosure", args)
+        text = result["messages"][0]["content"]["text"]
         assert "30x20x10 cm" in text
+        assert "draw_rectangle 20x30" in text
         assert "create_base_flange" in text
+        assert "distance=10" in text
         assert "create_flange" in text
         assert "flat_pattern" in text
 
