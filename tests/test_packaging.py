@@ -1833,6 +1833,39 @@ def test_the_readme_puts_community_store_above_the_pinned_uvx_install():
     assert "updates from Community Store" in " ".join(readme.split())
 
 
+def test_the_readme_whats_new_block_names_the_release_and_its_date():
+    """The What's new block is replaced each release, so it must name the current one.
+
+    A block with no version or date is indistinguishable from the previous release's,
+    and the README would quietly describe the wrong release.  The version comes from
+    pyproject.toml and the date from CHANGELOG.md's heading for it, so the front page,
+    the package and the changelog move together.
+    """
+    release = _pyproject()["project"]["version"]
+    changelog = CHANGELOG.read_text(encoding="utf-8")
+    dated = re.search(
+        re.escape(f"## [{release}] - ") + r"(\d{4}-\d{2}-\d{2})", changelog
+    )
+    assert dated, f"CHANGELOG.md has no dated heading for {release}"
+    released = dated.group(1)
+
+    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    heading = "## What's new"
+    start = readme.find(heading)
+    assert start != -1, f"README.md has no `{heading}` section"
+    end = readme.find("\n## ", start + len(heading))
+    section = readme[start : end if end != -1 else len(readme)]
+
+    assert release in section, (
+        f"README.md's What's new block does not name the release {release} that "
+        "pyproject.toml declares; replace the block each release"
+    )
+    assert released in section, (
+        f"README.md's What's new block does not carry {release}'s release date "
+        f"{released} from CHANGELOG.md"
+    )
+
+
 SECURITY_POLICY = REPO_ROOT / "SECURITY.md"
 CHANGELOG = REPO_ROOT / "CHANGELOG.md"
 WORKFLOWS = REPO_ROOT / ".github" / "workflows"
