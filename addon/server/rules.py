@@ -270,15 +270,15 @@ def save_document_argument_refusal(
 ) -> _hints.Refusal | None:
     """The argument rules ``save_document`` answers before reading the document.
 
-    ``as_name`` must be a non-blank string: a blank value would otherwise reach
-    ``Document.saveAs`` with an empty name, which Fusion fills with the document's
-    default name, while mock answered the untitled refusal - so both refuse it with
-    one shared sentence instead.  ``name`` must be a string when given: a non-string
-    reached ``.strip()`` and escaped as ``UNKNOWN``, while mock already refused it.
-    A non-blank ``name`` beside ``as_name`` is a second intent - one names an untitled
-    save, the other a branch - so the call is refused rather than ranking them.  All
-    are judged from the parameters alone, which is why mock mode answers the same
-    sentence through ``_rules``.
+    ``as_name`` must be a non-blank string: a blank value would otherwise be handed
+    to ``Document.saveAs`` as the copy name (the binding says an empty name uses the
+    document's default name), while mock answered the untitled refusal - so both
+    refuse it with one shared sentence instead.  ``name`` must be a string when
+    given: a non-string reached ``.strip()`` and escaped as ``UNKNOWN``, while mock
+    already refused it.  A non-blank ``name`` beside ``as_name`` is a second intent -
+    one names an untitled save, the other a branch - so the call is refused rather
+    than ranking them.  All are judged from the parameters alone, which is why mock
+    mode answers the same sentence through ``_rules``.
     """
     if as_name is not None and (
         not isinstance(as_name, str) or not as_name.strip()
@@ -368,7 +368,7 @@ MOCK_DIVERGENCES: dict[str, str] = {
         "the document was already saved and, when as_name branches it, which folder "
         "the document already lives in; mock also always answers saved_as: true and "
         "never name_ignored, where real mode saves a saved document in place for a "
-        "name and echoes name_ignored"
+        "non-blank name and echoes name_ignored"
     ),
     "scene_info_summary": (
         "mock answers a summary of its one-body scene rather than get_scene_info's "

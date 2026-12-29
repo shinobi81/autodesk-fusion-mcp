@@ -160,9 +160,9 @@ copy `is_saved: true`, `is_modified: false`, `parent_folder` and `active_folder`
 the folder; `save_document(name="   ")` saved the copy in place (`saved_as: false`, no
 `name_ignored`), a non-blank `name` alone answered `name_ignored`, and a non-string
 `name`, `name` + `as_name` together and a blank `as_name` each refused `INVALID_INPUT`
-(nothing written); on a degraded Fusion whose `dataFile` raised `3 : Failed to get
-temporary file` after `saveAs` returned true, the reply carried `saved: true` with
-`folder: null` rather than `FUSION_REFUSED`
+(nothing written); on a degraded Fusion (before the restart) whose `dataFile` raised
+`3 : Failed to get temporary file` after `saveAs` returned true, the reply carried
+`saved: true` with `folder: null` rather than `FUSION_REFUSED`
 
 **`get_design_type`** — 2026-11-26, `2706.1.17`, #158: answered `parametric` with
 `design_type_id`
