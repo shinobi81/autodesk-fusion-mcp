@@ -2983,8 +2983,8 @@ def list_tools() -> list[dict]:
     """The ``tools/list`` entries as plain MCP wire dicts.
 
     The registry itself is plain data so the add-in's embedded MCP endpoint can serve
-    it without the package's ``mcp`` dependency; the package sidecar converts these
-    entries into ``mcp.types.Tool`` objects for the SDK.
+    it without the package's ``mcp`` dependency; the package converts these entries
+    into ``mcp.types.Tool`` objects for the SDK.
     """
     return [
         {

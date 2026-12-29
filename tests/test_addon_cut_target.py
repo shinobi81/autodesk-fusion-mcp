@@ -430,7 +430,7 @@ def test_mock_mode_echoes_the_target_body(mock_name, params):
 
 
 def test_mock_mode_refuses_a_single_loft_profile():
-    """The schema already requires two; a raw socket caller is not the schema."""
+    """The schema already requires two; a raw HTTP caller is not the schema."""
     result = mock_command("loft", {"profile_sketch_names": ["Sketch_bottom"]})
 
     assert result["ok"] is False

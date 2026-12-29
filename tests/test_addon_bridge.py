@@ -69,10 +69,10 @@ class StubBridge:
 def test_health_is_queued_where_ping_is_answered_on_the_spot():
     """The whole point of ``health``: it reaches the main thread, or it does not answer.
 
-    ``ping`` returns from the socket thread before the queue is touched, which is why a
-    wedged Fusion still says pong.  A queued ``health`` that nothing drains must *time
-    out* - and the item must still be in the queue afterwards, which is what proves the
-    command was not given the same fast path.
+    ``ping`` returns from the HTTP handler thread before the queue is touched, which is
+    why a wedged Fusion still says pong.  A queued ``health`` that nothing drains must
+    *time out* - and the item must still be in the queue afterwards, which is what
+    proves the command was not given the same fast path.
     """
     app = FakeApplication()
     handler = Handler()

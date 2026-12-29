@@ -25,8 +25,8 @@ joined on top.
   `http://127.0.0.1:9877/mcp`. No sidecar, terminal or Python at runtime: point your MCP
   client at the URL. When a shared token exists, every request must carry
   `Authorization: Bearer <token>` (loopback included).
-- **The stdio sidecar and its TCP transport were deprecated in 0.23.0** and are
-  removed in 0.24.0 — clients use the HTTP URL
+- **The stdio sidecar and its TCP transport were deprecated in 0.23.0** and removed
+  in 0.24.0 — clients use the HTTP URL
   ([docs/DEPRECATIONS.md](docs/DEPRECATIONS.md)).
 
 Older releases are in [CHANGELOG.md](CHANGELOG.md).

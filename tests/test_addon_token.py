@@ -296,7 +296,7 @@ def test_the_http_wire_refusal_names_bearer_and_does_not_leak_the_home_path(home
     assert f"{token.TOKEN_ENV} on the add-in supplies" in joined
     assert f"{token.TOKEN_FILE_ENV} overrides" in joined
     assert str(Path.home()) not in joined
-    assert "socket token" not in str(refusal)
+    assert "bearer token" in str(refusal)
     assert inspect.signature(token.http_token_refusal).parameters == {}
 
 

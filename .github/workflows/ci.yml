@@ -101,7 +101,7 @@ jobs:
       - name: Test
         run: uv run pytest -q
 
-  # The add-in install path and devcontainer wrapper are macOS-specific.
+  # The add-in install path is macOS-specific.
   macos:
     runs-on: macos-latest
 

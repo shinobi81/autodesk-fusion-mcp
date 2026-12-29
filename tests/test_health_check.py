@@ -144,7 +144,7 @@ def test_a_missing_command_says_to_reload(connection_factory, capsys):
 def test_a_token_refusal_is_exit_one_with_its_hints(connection_factory, capsys):
     """A refusal is not "nothing listening": the endpoint answered, not the token."""
     refusal = FusionError(
-        "The Fusion add-in requires a socket token",
+        "The Fusion add-in requires a bearer token",
         error_kind="UNAUTHORIZED",
         hints=["run --init-token", "both ends read the file"],
     )

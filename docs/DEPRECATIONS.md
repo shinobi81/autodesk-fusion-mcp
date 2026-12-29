@@ -47,10 +47,9 @@ uvx autodesk-fusion-mcp --mode socket
 ```
 
 An unchanged 0.22.x client keeps working against the 0.23.x add-in without printing
-this warning; the warning is what the 0.23.x package adds.  The warning text is pinned
-by `tests/test_deprecation.py` and its stderr-only placement by
-`tests/test_server_protocol.py`, so a later edit cannot drop the endpoint or the
-removal release.
+this warning; the warning is what the 0.23.x package adds. That warning text and its
+stderr-only placement were pinned in 0.23.x; both pins retired with the command in
+0.24.0.
 
 The #253 token behaviour is unchanged through 0.23.x: loopback with no token needs
 nothing, a token that exists is required on both listeners, a non-loopback TCP bind
@@ -104,5 +103,6 @@ and only accepts this endpoint's loopback/configured origins.
 
 `tests/test_deprecation.py` guards the removal: the removed files are absent, the CLI
 rejects `--mode socket` and a bare invocation with the HTTP endpoint named, and no
-tracked source or doc outside this page and `CHANGELOG.md` advertises the removed
-transport. `tests/test_server_protocol.py` pins the surviving CLI surface.
+tracked source or doc outside this page, `CHANGELOG.md` and the guard module itself
+advertises the removed transport (the CLI's own rejection line in `server.py` is the
+one allowed mention). `tests/test_server_protocol.py` pins the surviving CLI surface.

@@ -236,7 +236,7 @@ def test_an_unknown_direction_is_refused_before_fusion_is_called(bound_handler):
     """A direction the handler cannot read is refused, not built on one side.
 
     ``symmetric = direction == "symmetric"`` makes every unknown value mean one-sided,
-    so a socket caller - which is not the schema, and so never met the enum - got a
+    so a raw HTTP caller - which is not the schema, and so never met the enum - got a
     quiet solid half the size of the one it asked for, and an ``ok: true`` reply.  The
     rule classifies it, which is what the caller branches on.
     """

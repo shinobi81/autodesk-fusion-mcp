@@ -186,8 +186,9 @@ CAM_NO_GEOMETRY_NOTE = (
 def cam_strategy_refusal(params: Mapping[str, Any]) -> _hints.Refusal | None:
     """The refusal an unknown CAM strategy earns, or None when it is usable.
 
-    The schema's enum is advisory: a socket caller is not the schema, and the name goes
-    straight into ``Operations.createInput``, where Fusion answers ``Unknown strategy``
+    The schema's enum is advisory: a raw HTTP caller is not the schema, and the name
+    goes straight into ``Operations.createInput``, where Fusion answers
+    ``Unknown strategy``
     from inside the CAM product - a ``FUSION_REFUSED`` that names no fix.  Judged from
     the parameter alone, so mock mode refuses it too.
     """
@@ -209,7 +210,7 @@ def cam_geometry_refusal(params: Mapping[str, Any]) -> _hints.Refusal | None:
 
     Judged on the parameters alone, in the order a caller gets wrong first: a
     ``body_name`` with no ``face_indices`` (silently ignoring a supplied name is the
-    shape this repo keeps out of the wire), then the list's shape (a socket caller can
+    shape this repo keeps out of the wire), then the list's shape (a raw HTTP caller can
     send anything), then the strategy, and last that a name was given at all.
     """
     faces = params.get("face_indices")
@@ -555,9 +556,9 @@ def cam_stock_mode_refusal(params: Mapping[str, Any]) -> _hints.Refusal | None:
     ``stock_failed`` with no idea which values work.
     """
     mode = params.get("stock_mode", "relative_box")
-    # A table lookup hashes the key, so a list or an object - which a socket caller can
-    # send and no schema can stop - would raise TypeError out of a refusal function and
-    # reach the caller as UNKNOWN with no hints.
+    # A table lookup hashes the key, so a list or an object - which a raw HTTP caller
+    # can send and no schema can stop - would raise TypeError out of a refusal
+    # function and reach the caller as UNKNOWN with no hints.
     if not isinstance(mode, str):
         return _hints.Refusal(
             "INVALID_INPUT",
@@ -626,7 +627,7 @@ def cam_tool_refusal(params: Mapping[str, Any]) -> _hints.Refusal | None:
             )
         return None
     # The schema's ``minimum`` and ``type`` are advice to a client, not a guard: a
-    # socket caller is not the schema, and a malformed value either serialises
+    # raw HTTP caller is not the schema, and a malformed value either serialises
     # ``Infinity`` into the tool JSON or builds a zero-diameter tool - and a malformed
     # tool object is the shape with a measured crash history.  Both sides answer from
     # here, so mock mode cannot accept what Fusion would be asked to swallow.
@@ -724,7 +725,7 @@ def cam_library_tool_refusal(
 def joint_selector_refusal(params: Mapping[str, Any]) -> _hints.Refusal | None:
     """The refusal an unknown joint type, quadrant or key point earns, or None.
 
-    The schema's enum is advisory: a socket caller is not the schema, so an unknown
+    The schema's enum is advisory: a raw HTTP caller is not the schema, so an unknown
     value reaches the handler - and both joint commands index a table with it, which
     used to raise a bare ``KeyError`` classified as ``UNKNOWN``.  ``joint_type`` reached
     ``_JOINT_MOTION_SETTERS`` the same way.  Judged from the parameters alone, so mock
@@ -869,7 +870,7 @@ def operation_refusal(name: Any) -> _hints.Refusal | None:
     ``extrude``, ``revolve``, ``sweep`` and ``loft`` all judge ``operation`` before
     touching the design, and mock mode has nothing to judge it against, so one rule
     carries the sentence both sides answer.  Membership against a tuple compares and
-    does not hash, so a non-string from a socket caller reaches this refusal instead
+    does not hash, so a non-string from a raw HTTP caller reaches this refusal instead
     of raising ``TypeError``.
     """
     if name in OPERATION_NAMES:
@@ -896,7 +897,7 @@ def joint_axis_refusal(axis: Any) -> _hints.Refusal | None:
     """The refusal an unknown joint ``axis``/``second_axis`` earns, or None.
 
     The handler lowercases a string axis, so ``X`` is accepted; a non-string from a
-    socket caller is refused rather than raising ``AttributeError``/``TypeError``.
+    raw HTTP caller is refused rather than raising ``AttributeError``/``TypeError``.
     """
     key = axis.lower() if isinstance(axis, str) else axis
     if key in JOINT_AXES:
@@ -1557,7 +1558,7 @@ def point3d_refusal(params: Mapping[str, Any]) -> _hints.Refusal | None:
 def rule_type_refusal(rule_type: str) -> _hints.Refusal | None:
     """The refusal a ``ruled_surface`` ``rule_type`` earns, or None when it is usable.
 
-    The schema's enum is advisory: a socket caller is not the schema, so an unknown
+    The schema's enum is advisory: a raw HTTP caller is not the schema, so an unknown
     value reaches the handler, and a bare ``KeyError`` classified as ``UNKNOWN`` tells
     it nothing.  Judged from the parameter alone, so mock mode refuses it too instead
     of rehearsing a call Fusion rejects.
@@ -1581,7 +1582,7 @@ def offset_distance_refusal(params: Mapping[str, Any]) -> _hints.Refusal | None:
     synthetic deltas.
 
     ``True`` is refused although ``isinstance(True, int)``: a bool is not a distance,
-    and it would otherwise reach Fusion as 1 cm.  A ``null`` from a raw socket caller
+    and it would otherwise reach Fusion as 1 cm.  A ``null`` from a raw HTTP caller
     reaches the handler and is refused, where an *absent* key does not:
     ``execute_command`` binds the signature and answers for it, and through ``_send`` a
     declared property left ``null`` is dropped and the schema gate answers ``distance
@@ -1639,7 +1640,7 @@ def thickness_refusal(params: Mapping[str, Any]) -> _hints.Refusal | None:
     the wire carries int and float, and ``True`` is not a thickness), an int too large
     for a float, not finite, and zero or less.
     Each carries its own hints, so the caller is told which range or unit the value
-    missed rather than the generic fallback.  A ``null`` from a raw socket caller and a
+    missed rather than the generic fallback.  A ``null`` from a raw HTTP caller and a
     direct mock call are refused, where an *absent* key is answered by the signature
     bind or the schema gate before this rule in real mode; mock refuses the absent key
     too rather than inventing a default.
@@ -1688,14 +1689,15 @@ def direction_refusal(direction: str) -> _hints.Refusal | None:
     three spellings, so one rule answers both rather than two functions drifting apart.
 
     Judged from the parameter alone, so mock mode refuses the same value instead of
-    rehearsing a call the add-in refuses.  The schema's enum is advisory and a socket
+    rehearsing a call the add-in refuses.  The schema's enum is advisory and a raw HTTP
     caller is not the schema, which matters more here than for a name: a handler reads
     the direction by equality, so an unknown value - a capitalised one especially -
     would fall to a default side and answer ``ok: true``, which is silent wrong
     geometry.
 
-    Membership against a tuple compares and does not hash, so a list or an object from a
-    socket caller reaches this refusal instead of raising ``TypeError`` out of the rule.
+    Membership against a tuple compares and does not hash, so a list or an object from
+    a raw HTTP caller reaches this refusal instead of raising ``TypeError`` out of
+    the rule.
     """
     if direction in DIRECTION_NAMES:
         return None

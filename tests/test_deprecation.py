@@ -1,15 +1,16 @@
 """The 0.24.0 removal cannot silently come back or lose its HTTP endpoint.
 
 0.23.0 deprecated the legacy TCP socket and the socket-backed stdio sidecar for one
-minor; 0.24.0 removes them.  This module pins that removal: the files are gone, the
-CLI rejects the removed mode with the HTTP endpoint named, a bare invocation starts
-no server, and no tracked page or source still advertises the removed transport
-outside the history records that document the migration.
+minor; 0.24.0 removes them. This module pins that removal: the files are gone, the CLI
+rejects the removed mode with the HTTP endpoint named, a bare invocation starts no
+server, and no tracked page or source still advertises the removed transport outside
+the history records that document the migration.
 """
 
 from __future__ import annotations
 
 import pathlib
+import re
 import subprocess
 
 import pytest
@@ -21,7 +22,7 @@ REMOVAL = "0.24.0"
 THIS_FILE = "tests/test_deprecation.py"
 
 #: Documents that record what past releases said, and the guard itself (which has to
-#: spell the removed terms to forbid them).  Everything else is live source or docs.
+#: spell the removed terms to forbid them). Everything else is live source or docs.
 HISTORY_DOCUMENTS = {
     "CHANGELOG.md",
     "docs/DEPRECATIONS.md",
@@ -35,18 +36,28 @@ REMOVED_PATHS = (
     "tests/test_addon_socket.py",
     "devcontainer/fusion-mcp-wrapper.sh",
     "fuzz/fuzz_socket_framing.py",
+    "fuzz/_bridge.py",
 )
 
 #: Each phrase would tell a reader the removed transport is still available.
 FORBIDDEN = (
     "--mode socket",
+    "--mode=socket",
     "FusionConnection",
     "FUSION_MCP_HOST",
     "FUSION_MCP_PORT",
     "socket_server",
-    "9876",
     "legacy TCP",
 )
+
+#: The one live line allowed to name the removed flag: the CLI's own rejection
+#: message, which exists so a stale invocation says what replaced it.
+ALLOWED_REMOVAL_LINES = {
+    "src/autodesk_fusion_mcp/server.py": "--mode socket was removed in 0.24.0",
+}
+
+#: Word-bounded so an unrelated number or hash containing 9876 is not a finding.
+PORT_PATTERN = re.compile(r"\b9876\b")
 
 
 def _read(relative: str) -> str:
@@ -65,6 +76,22 @@ def _tracked_files() -> list[str]:
     return [path for path in listed.stdout.split("\0") if path]
 
 
+def _forbidden_findings(relative: str, text: str) -> list[str]:
+    """Every live line naming the removed transport, as ``path:line: phrase``."""
+    findings: list[str] = []
+    allowed = ALLOWED_REMOVAL_LINES.get(relative)
+    for number, line in enumerate(text.splitlines(), start=1):
+        lowered = line.lower()
+        for phrase in FORBIDDEN:
+            if phrase.lower() in lowered:
+                if allowed and allowed in line:
+                    continue
+                findings.append(f"{relative}:{number}: still names {phrase!r}")
+        if PORT_PATTERN.search(line):
+            findings.append(f"{relative}:{number}: still names port 9876")
+    return findings
+
+
 @pytest.mark.parametrize("relative", REMOVED_PATHS)
 def test_the_removed_transport_files_are_gone(relative: str):
     assert not (REPO_ROOT / relative).exists(), (
@@ -72,27 +99,42 @@ def test_the_removed_transport_files_are_gone(relative: str):
     )
 
 
+def test_the_guard_flags_a_live_advertisement_and_allows_only_the_cli_refusal():
+    assert _forbidden_findings("README.md", "run --mode socket to connect") != []
+    assert _forbidden_findings("README.md", "run --mode=socket to connect") != []
+    assert _forbidden_findings("README.md", "connect to 9876") != []
+    assert _forbidden_findings("uv.lock", "hash 198760") == []
+    assert (
+        _forbidden_findings("src/autodesk_fusion_mcp/server.py", "--mode socket") != []
+    )
+    assert (
+        _forbidden_findings(
+            "src/autodesk_fusion_mcp/server.py",
+            '            "--mode socket was removed in 0.24.0: the Fusion add-in',
+        )
+        == []
+    )
+    assert (
+        _forbidden_findings(
+            "README.md",
+            "--mode socket was removed in 0.24.0",
+        )
+        != []
+    )
+
+
 def test_no_tracked_source_or_doc_advertises_the_removed_transport():
     """History pages may narrate the removal; no other page may advertise it."""
     offenders: list[str] = []
     for relative in _tracked_files():
-        if relative in HISTORY_DOCUMENTS or relative == "uv.lock":
+        if relative in HISTORY_DOCUMENTS:
             continue
         path = REPO_ROOT / relative
         try:
             text = path.read_text(encoding="utf-8")
         except UnicodeDecodeError, OSError:
             continue
-        for number, line in enumerate(text.splitlines(), start=1):
-            lowered = line.lower()
-            if "removed" in lowered:
-                continue
-            for phrase in FORBIDDEN:
-                if phrase.lower() in lowered:
-                    offenders.append(
-                        f"{relative}:{number}: still names {phrase!r} outside a "
-                        "removal note"
-                    )
+        offenders.extend(_forbidden_findings(relative, text))
 
     assert offenders == [], "; ".join(offenders)
 
@@ -144,15 +186,35 @@ def test_readme_quick_start_uses_http_and_does_not_advertise_the_removed_mode():
     assert "uvx" not in client_code
 
 
-def test_socket_mode_is_rejected_with_the_http_endpoint_and_no_traceback(monkeypatch):
+def _clear_endpoint_env(monkeypatch) -> None:
+    monkeypatch.delenv("FUSION_MCP_HTTP_HOST", raising=False)
+    monkeypatch.delenv("FUSION_MCP_HTTP_PORT", raising=False)
+
+
+def _block_server_start(monkeypatch, message: str) -> None:
     from autodesk_fusion_mcp import server
 
-    monkeypatch.setattr(
-        server,
-        "build_server",
-        lambda *args, **kwargs: pytest.fail("--mode socket must not start a server"),
-    )
-    result = CliRunner().invoke(server.main, ["--mode", "socket"])
+    class NoRun:
+        def run(self, *args, **kwargs):
+            pytest.fail("must not enter the stdio loop")
+
+    monkeypatch.setattr(server, "build_server", lambda *a, **k: pytest.fail(message))
+    monkeypatch.setattr(server, "anyio", NoRun())
+
+
+@pytest.mark.parametrize(
+    "args",
+    [["--mode", "socket"], ["--mode=socket"]],
+    ids=["separate", "equals"],
+)
+def test_socket_mode_is_rejected_with_the_http_endpoint_and_no_traceback(
+    monkeypatch, args
+):
+    from autodesk_fusion_mcp import server
+
+    _clear_endpoint_env(monkeypatch)
+    _block_server_start(monkeypatch, "--mode socket must not start a server")
+    result = CliRunner().invoke(server.main, args)
 
     assert result.exit_code == 2
     assert ENDPOINT in result.output
@@ -163,16 +225,8 @@ def test_socket_mode_is_rejected_with_the_http_endpoint_and_no_traceback(monkeyp
 def test_no_mode_starts_no_server_and_names_the_http_endpoint(monkeypatch):
     from autodesk_fusion_mcp import server
 
-    monkeypatch.setattr(
-        server,
-        "build_server",
-        lambda *args, **kwargs: pytest.fail("no mode must not start a server"),
-    )
-    monkeypatch.setattr(
-        server,
-        "anyio",
-        lambda *args, **kwargs: pytest.fail("must not enter the stdio loop"),
-    )
+    _clear_endpoint_env(monkeypatch)
+    _block_server_start(monkeypatch, "no mode must not start a server")
     result = CliRunner().invoke(server.main, [])
 
     assert result.exit_code == 2
@@ -183,6 +237,8 @@ def test_no_mode_starts_no_server_and_names_the_http_endpoint(monkeypatch):
 def test_an_unknown_mode_is_rejected_with_the_http_endpoint(monkeypatch):
     from autodesk_fusion_mcp import server
 
+    _clear_endpoint_env(monkeypatch)
+    _block_server_start(monkeypatch, "unknown mode must not start a server")
     result = CliRunner().invoke(server.main, ["--mode", "bogus"])
 
     assert result.exit_code == 2
@@ -193,6 +249,7 @@ def test_an_unknown_mode_is_rejected_with_the_http_endpoint(monkeypatch):
 def test_socket_mode_rejection_uses_the_configured_http_endpoint(monkeypatch):
     from autodesk_fusion_mcp import server
 
+    _block_server_start(monkeypatch, "--mode socket must not start a server")
     monkeypatch.setenv("FUSION_MCP_HTTP_HOST", "10.0.0.5")
     monkeypatch.setenv("FUSION_MCP_HTTP_PORT", "9999")
     result = CliRunner().invoke(server.main, ["--mode", "socket"])

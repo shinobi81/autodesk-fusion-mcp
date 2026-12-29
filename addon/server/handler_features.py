@@ -259,7 +259,7 @@ class FeatureCommands(_Contract):
         Two edges equally close is ambiguous, and guessing there silently rounds
         the wrong one.
         """
-        # NaN is deliverable over the socket, and ``NaN > tolerance`` is False, so
+        # NaN is deliverable over raw HTTP, and ``NaN > tolerance`` is False, so
         # an unguarded tolerance would accept a point 9 cm from the body and round
         # whatever edge happened to be nearest.  One rule, in one place.
         tolerance = _param_units.require_finite(tolerance)
@@ -820,7 +820,7 @@ class FeatureCommands(_Contract):
         # thicken_surface, so every value no feature can build answers one sentence on
         # both sides - including a 10**400 int, which the old type guard admitted and
         # whose float conversion raised OverflowError (UNKNOWN, mock said ok).
-        # NaN and infinity are deliverable over the socket (json.loads accepts both),
+        # NaN and infinity are deliverable over raw HTTP (json.loads accepts both),
         # and Fusion answers a wall of zero or less with "3 : Some input argument is
         # invalid." (measured on 2706).  The neighbouring "2 :
         # InternalValidationError" comes from *reading* insideThickness before it is

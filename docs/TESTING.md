@@ -36,10 +36,12 @@ uv run ruff format --check src/ tests/ fuzz/ scripts/    # what CI runs (addon/ 
 uv run mypy src                          # what CI runs (src/ only; addon/ is exempt)
 ```
 
-Nothing in the suite needs Fusion, a network, or a display. Three suites shell out to
+Nothing in the suite needs Fusion, a network, or a display. Four suites shell out to
 git: `tests/test_packaging.py` runs `git ls-files` to read the tracked documents,
-`tests/test_artifact_check.py` runs `git ls-files addon`, and `tests/test_addon_zip.py`
-also initialises a temporary repository to build a zip. Some tests drive shell commands
+`tests/test_deprecation.py` runs `git ls-files` to sweep source and docs for removed
+transport terms, `tests/test_artifact_check.py` runs `git ls-files addon`, and
+`tests/test_addon_zip.py` also initialises a temporary repository to build a zip.
+Some tests drive shell commands
 through `bash`: the install tests run `scripts/install-addon.sh`, and the release
 tag-version guard test runs its extraction and refusal commands. POSIX always provides
 one, and the suite fails rather than skips without it — tests that run the shell would
