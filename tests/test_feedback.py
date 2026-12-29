@@ -640,7 +640,7 @@ class TestEditableDocumentLimit:
         "Fusion editable-document limit: 10 at once on the free/personal plan.",
         "Saves and open documents may not persist until a slot is freed.",
         "Close or delete documents in Fusion's Data Panel to free a slot.",
-        "Restarting Fusion clears a stuck state (measured on Fusion 2707.1.38).",
+        "Delete the project and restart Fusion to clear a stuck state (2707.1.38).",
     )
 
     def test_the_observed_save_failure_names_the_editable_document_limit(self):
@@ -659,6 +659,7 @@ class TestEditableDocumentLimit:
         ],
     )
     def test_clearer_limit_wording_gets_the_same_advice(self, message):
+        """Defensive candidate wordings, not observed from Fusion."""
         assert classify(message) == ("FUSION_REFUSED", list(self.HINTS))
 
     def test_unrelated_temporary_file_errors_keep_their_generic_classification(self):

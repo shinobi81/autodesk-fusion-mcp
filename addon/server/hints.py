@@ -699,8 +699,8 @@ _RULES: list[tuple[str, str, list[str]]] = [
         # "Changes to Autodesk Fusion for personal use").  The observed phrase
         # is matched exactly (not a broad "temporary file" pattern, which would
         # swallow unrelated errors); the clearer limit wordings are defensive
-        # matches for Fusion's documented editable-document-limit wording (the
-        # limit was not reproduced in this probe).  Sits below the specific
+        # matches for plausible Fusion wording; none was observed live, and the
+        # limit state was not reproduced to elicit it.  Sits below the specific
         # rules above so InternalValidationError and the other numbered refusals
         # keep their own advice, and above the generic numbered fallback so this
         # message gets the causes and moves.
@@ -713,7 +713,7 @@ _RULES: list[tuple[str, str, list[str]]] = [
             "Fusion editable-document limit: 10 at once on the free/personal plan.",
             "Saves and open documents may not persist until a slot is freed.",
             "Close or delete documents in Fusion's Data Panel to free a slot.",
-            "Restarting Fusion clears a stuck state (measured on Fusion 2707.1.38).",
+            "Delete the project and restart Fusion to clear a stuck state (2707.1.38).",
         ],
     ),
     (

@@ -355,13 +355,14 @@ Seven measured behaviours, worth reading instead of guessing:
   fresh probe documents accumulated, `Document.saveAs` returned true and renamed the
   active document, then reading `doc.dataFile` raised
   `3 : Failed to get temporary file`; `doc.isSaved` read false, `doc.isModified` true,
-  and the copy never appeared in the folder. Fusion's free/personal plan allows 10
-  editable documents at once; deleting the probe project and restarting Fusion cleared
-  it, and the next fresh probe saved source and copy with `is_modified: false`.
-  `addon/server/hints.py` classifies this as `FUSION_REFUSED` with the limit and recovery
-  steps. Live probes reuse documents instead of accumulating open ones — at most one
-  source plus one copy per probe — and close or delete documents in the Data Panel when
-  the limit is hit.
+  and the copy never appeared in the folder. Fusion's personal-use plan allows 10
+  editable documents at once (Autodesk's support article "Changes to Autodesk Fusion
+  for personal use"); deleting the probe project and restarting Fusion cleared it, and
+  the next fresh probe saved source and copy with `is_modified: false`.
+  `addon/server/hints.py` classifies this as `FUSION_REFUSED` with the limit and
+  recovery steps. Live probes reuse documents instead of accumulating open ones — at
+  most one source plus one copy per probe — and close or delete documents in the
+  Data Panel when the limit is hit.
 
 Read the deltas before rendering. `body_count_delta: 0, mass_g_delta: 0` means the
 operation moved nothing **by those two measures** — read the bbox before concluding it did
