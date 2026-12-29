@@ -96,18 +96,16 @@ def _view_dirs() -> set[str]:
 
 
 def test_the_mutation_list_has_one_source():
-    """One literal, two import sites.
+    """One literal, imported once.
 
     The old guard compared two hand-written literals.  There is one literal now —
     the add-in's module, which the package imports by path — so what is left to
-    assert is that both import sites reach it.  The content is pinned by
+    assert is that mock mode still points at it.  The content is pinned by
     ``test_the_mutation_set_is_exactly_these_commands``.
     """
     from autodesk_fusion_mcp import _mutation_commands, mock
-    from autodesk_fusion_mcp.connection import _MUTATION_COMMANDS
 
     assert mock._MUTATION_MOCKS is _mutation_commands.MUTATION_COMMANDS
-    assert _MUTATION_COMMANDS is mock._MUTATION_MOCKS
 
 
 def test_every_mutation_command_is_a_command():

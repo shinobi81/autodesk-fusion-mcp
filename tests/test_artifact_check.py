@@ -866,7 +866,6 @@ def test_the_repository_tracks_every_add_on_file():
         "server/reporting.py",
         "server/rules.py",
         "server/schema_gate.py",
-        "server/socket_server.py",
         "server/token.py",
         "server/tools.py",
     }

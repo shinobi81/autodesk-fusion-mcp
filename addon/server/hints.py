@@ -557,8 +557,8 @@ _RULES: list[tuple[str, str, list[str]]] = [
         ],
     ),
     (
-        # A thickness Fusion cannot honour.  The schema says minimum 0.001, but the
-        # socket takes what a client sends, and json.loads accepts NaN and Infinity.
+        # A thickness Fusion cannot honour.  The schema says minimum 0.001, but NaN
+        # and Infinity slip the minimum because json.loads accepts both.
         # ``thickness_refusal`` supplies explicit hints on the active path; this rule
         # still classifies a legacy string (tests/test_feedback pins one) for both
         # features, so the wording must not name only a shell.
@@ -740,9 +740,8 @@ _RULES: list[tuple[str, str, list[str]]] = [
 #: ``UNAUTHORIZED``.  ``FUSION_REFUSED`` is the easy one to drop - the first draft of
 #: this plan did, and the guard's ``kind in _KNOWN_KINDS`` assertion would have failed
 #: on every ``FUSION_REFUSED`` refusal until someone noticed.  ``UNAUTHORIZED`` never
-#: comes from ``_RULES`` at all: it is typed by the socket handshake, the HTTP bearer
-#: gate and the add-in's start-up refusals (``addon/server/token.py``), which no regex
-#: sees.
+#: comes from ``_RULES`` at all: it is typed by the HTTP bearer gate and the add-in's
+#: start-up refusals (``addon/server/token.py``), which no regex sees.
 _KNOWN_KINDS: frozenset[str] = frozenset(
     {
         "AXIS_OUT_OF_PLANE",

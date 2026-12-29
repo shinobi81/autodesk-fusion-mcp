@@ -73,8 +73,9 @@ The tables are not column-padded, so a row can be edited without touching its ne
 
 <details><summary>Record</summary>
 
-**`ping`** — 2026-11-26, `2706.1.17`, #158: answered `{status: pong}` — from the socket
-fast path, never from the handler
+**`ping`** — 2026-11-26, `2706.1.17`, #158: answered `{status: pong}` — from the 0.23.x
+socket fast path, never from the handler (historical; that transport was removed in
+0.24.0)
 
 **`health`** — 2026-11-28, `2706.1.17`, #164: answered `app_version` `2706.1.17`,
 `active_document` and `queue_depth: 0` from the main thread after the add-in was

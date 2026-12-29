@@ -242,7 +242,7 @@ class SketchCommands(_Contract):
         value it forbids first for MCP callers, and the checks below are the
         direct-wire defence D12 requires.
         """
-        # The gate refuses these first for MCP callers, and a client on :9876 can
+        # The gate refuses these first for MCP callers, and a direct handler caller can
         # reach this method without it: count=-5 would report added: -5, and
         # axis="q" would put every circle on one point.
         if count < 1:

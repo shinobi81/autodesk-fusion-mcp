@@ -1,4 +1,4 @@
-"""The secret in front of the add-in's listeners: where it lives, refusals, writing it.
+"""The secret in front of the add-in's HTTP endpoint: where it lives, refusals, writing.
 
 One shared secret for one trusted LAN (#253, #303).  The module under test is
 canonical in the add-in (`addon/server/token.py`) and adopted by the package
@@ -7,8 +7,7 @@ the filename, the two environment variables, the comparison and the refusal fact
 
 The comparison is the security-relevant part, and the reasons it is a function rather
 than an ``==`` at the call site are all covered here: ``hmac.compare_digest`` raises on
-a value that is not a string and on a non-ASCII one, and the socket accepts anything a
-client can frame.
+a value that is not a string and on a non-ASCII one, and a request can carry anything.
 """
 
 from __future__ import annotations
@@ -22,7 +21,6 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 
-from addon.server import hints as addon_hints
 from addon.server import token
 from autodesk_fusion_mcp.server import main
 
@@ -146,77 +144,14 @@ def test_an_unreadable_file_is_reported_and_reads_as_not_configured(home, caplog
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "host", ["127.0.0.1", "127.0.0.2", "localhost", "::1", "LOCALHOST"]
-)
-def test_loopback_needs_no_token(home, host):
-    """No existing single-machine install changes behaviour.
-
-    ``127.0.0.2`` is in the parametrize because the whole of ``127.0.0.0/8`` is
-    loopback: a set of literals would have refused to start a bind that worked before.
-    """
-    assert token.bind_token(host) == (None, None)
-
-
 @pytest.mark.parametrize("host", ["0.0.0.0", "10.0.0.1", "example.com", ""])
 def test_a_name_that_is_not_local_is_not_loopback(home, host):
     assert token.is_loopback(host) is False
 
 
-@pytest.mark.parametrize("host", ["0.0.0.0", "192.168.1.42", "fusion-box"])
-def test_a_non_loopback_bind_without_a_token_is_refused(home, host):
-    configured, refusal = token.bind_token(host)
-
-    assert configured is None
-    assert refusal is not None
-    assert refusal.error_kind == "UNAUTHORIZED"
-    assert host in str(refusal)
-    assert "--init-token" in str(refusal)
-    assert refusal.hints, "a refusal with no hints is the failure mode this tree bans"
-
-
-@pytest.mark.parametrize("host", ["0.0.0.0", "192.168.1.42"])
-def test_a_non_loopback_bind_with_a_token_starts_and_requires_it(home, host):
-    _write(home / token.TOKEN_FILENAME, _HEX)
-
-    assert token.bind_token(host) == (_HEX, None)
-
-
-def test_a_loopback_bind_with_a_token_requires_it(home):
-    """The file is the operator's statement that a secret exists, loopback or not."""
-    _write(home / token.TOKEN_FILENAME, _HEX)
-
-    assert token.bind_token("127.0.0.1") == (_HEX, None)
-
-
-def test_bind_token_can_be_judged_from_a_mapping(home):
-    """The seam for tests: the policy judged from its arguments, no env read."""
-    environ = {token.TOKEN_ENV: "  " + _HEX + "\n"}
-
-    assert token.bind_token("0.0.0.0", environ) == (_HEX, None)
-
-    refused_token, refusal = token.bind_token("0.0.0.0", {})
-    assert refused_token is None
-    assert refusal is not None, "no token past loopback is a refusal, not a warning"
-    assert str(refusal) == str(token.bind_refusal("0.0.0.0"))
-
-    assert token.bind_token("127.0.0.1", {}) == (None, None)
-
-
-def test_the_start_up_refusal_names_the_path_the_variable_and_the_way_out(
-    home, monkeypatch, tmp_path
-):
-    monkeypatch.setenv(token.TOKEN_FILE_ENV, str(tmp_path / "t"))
-
-    refusal = token.bind_refusal("0.0.0.0")
-
-    joined = " ".join((str(refusal), *refusal.hints))
-    assert str(tmp_path / "t") in joined
-    assert token.TOKEN_FILE_ENV in joined
-    assert "FUSION_MCP_HOST" in joined
-
-
-@pytest.mark.parametrize("host", ["127.0.0.1", "127.0.0.2", "localhost", "::1"])
+@pytest.mark.parametrize(
+    "host", ["127.0.0.1", "127.0.0.2", "localhost", "LOCALHOST", "::1"]
+)
 def test_http_loopback_without_a_token_needs_none(home, host):
     assert token.http_bind_token(host) == (None, None)
 
@@ -261,12 +196,10 @@ def test_http_bind_token_can_be_judged_from_a_mapping(home):
     assert token.http_bind_token("127.0.0.1", {}) == (None, None)
 
 
-def test_bind_policy_resolves_both_surfaces_from_one_token(home):
+def test_bind_policy_resolves_the_http_surface_from_one_token(home):
     assert token.bind_policy("127.0.0.1", None) == (None, None)
     assert token.bind_policy("0.0.0.0", _HEX) == (_HEX, None)
     assert token.bind_policy("127.0.0.1", _HEX) == (_HEX, None)
-    assert token.bind_policy("127.0.0.1", None, http=True) == (None, None)
-    assert token.bind_policy("0.0.0.0", _HEX, http=True) == (_HEX, None)
 
     for blank in ("", "   "):
         assert token.bind_policy("127.0.0.1", blank) == (None, None)
@@ -274,21 +207,9 @@ def test_bind_policy_resolves_both_surfaces_from_one_token(home):
         assert configured is None
         assert refusal is not None
         assert refusal.error_kind == "UNAUTHORIZED"
-        assert refusal.hints == token.bind_refusal("0.0.0.0").hints
-        configured, refusal = token.bind_policy("0.0.0.0", blank, http=True)
-        assert configured is None
-        assert refusal is not None
-        assert refusal.error_kind == "UNAUTHORIZED"
         assert refusal.hints == token.http_bind_refusal("0.0.0.0").hints
 
     configured, refusal = token.bind_policy("0.0.0.0", None)
-    assert configured is None
-    assert refusal is not None
-    assert str(refusal) == str(token.bind_refusal("0.0.0.0"))
-    assert refusal.error_kind == token.bind_refusal("0.0.0.0").error_kind
-    assert refusal.hints == token.bind_refusal("0.0.0.0").hints
-
-    configured, refusal = token.bind_policy("0.0.0.0", None, http=True)
     assert configured is None
     assert refusal is not None
     assert str(refusal) == str(token.http_bind_refusal("0.0.0.0"))
@@ -367,30 +288,6 @@ def test_a_token_is_compared_in_constant_time():
 # ---------------------------------------------------------------------------
 
 
-def test_the_wire_refusal_names_the_file_the_variable_and_the_flag(home, monkeypatch):
-    monkeypatch.setenv(token.TOKEN_FILE_ENV, str(Path("~").expanduser() / "t"))
-
-    refusal = token.token_refusal()
-
-    assert refusal.error_kind == "UNAUTHORIZED"
-    assert refusal.error_kind in addon_hints._KNOWN_KINDS
-    joined = " ".join((str(refusal), *refusal.hints))
-    assert "--init-token" in joined
-    assert token.TOKEN_FILE_ENV in joined
-    assert f"{token.TOKEN_ENV} overrides" in joined
-    assert str(Path.home()) not in joined
-
-
-def test_the_wire_refusal_takes_no_fault_to_distinguish():
-    """One sentence for every fault, so a probe learns nothing it did not know.
-
-    What makes that structural is the signature: there is no argument a caller could
-    use to ask for this fault or that one.  Asserting two calls agree would pass for
-    any implementation, including one that took a flag and ignored it here.
-    """
-    assert inspect.signature(token.token_refusal).parameters == {}
-
-
 def test_the_http_wire_refusal_names_bearer_and_does_not_leak_the_home_path(home):
     refusal = token.http_token_refusal()
     joined = " ".join((str(refusal), *refusal.hints))
@@ -401,7 +298,7 @@ def test_the_http_wire_refusal_names_bearer_and_does_not_leak_the_home_path(home
     assert f"{token.TOKEN_ENV} on the add-in supplies" in joined
     assert f"{token.TOKEN_FILE_ENV} overrides" in joined
     assert str(Path.home()) not in joined
-    assert "socket token" not in str(refusal)
+    assert "bearer token" in str(refusal)
     assert inspect.signature(token.http_token_refusal).parameters == {}
 
 
@@ -636,52 +533,47 @@ class _RecordingUI:
         self.boxes.append(text)
 
 
-#: What the recording constructor returns, so a construction is visible in the
-#: add-in's own global: ``None`` would leave ``_server`` None either way.
-_BUILT = object()
-
-
-def test_run_refuses_a_public_bind_without_a_token(
+def test_run_refuses_a_public_http_bind_without_a_token(
     monkeypatch, tmp_path, clean_logging
 ):
-    """The refusal the operator sees, driven through ``run()`` rather than read.
+    """The HTTP refusal the operator sees, driven through ``run()`` rather than read.
 
     ``run()`` is importable outside Fusion by design, and the fake API supplies
     ``userInterface``, so this branch is behaviour and not a source shape.  It pins the
     three things that matter: the message box carries the sentence naming the flag, no
-    server is constructed (a refused start holds no port), and the add-in records no
-    server at all.
+    HTTP server is constructed (a refused start holds no port), and the add-in records
+    no server at all.
 
     ``run()`` writes its own globals, so they are ``monkeypatch``'d first and restored
     whatever it leaves behind; ``clean_logging`` owns the handlers and the level
     ``configure()`` installs.
     """
     from addon import AutodeskFusionMCP as addin
-    from addon.server import fusion_api, socket_server
+    from addon.server import fusion_api, http_server
     from tests.fakes.runtime import fake_runtime
 
     ui = _RecordingUI()
     built: list[dict] = []
     monkeypatch.setattr("addon.server.LOG_PATH", str(tmp_path / "log"))
-    monkeypatch.setenv("FUSION_MCP_HOST", "0.0.0.0")
+    monkeypatch.setenv("FUSION_MCP_HTTP_HOST", "0.0.0.0")
     monkeypatch.delenv(token.TOKEN_ENV, raising=False)
     monkeypatch.setenv(token.TOKEN_FILE_ENV, str(tmp_path / "absent"))
-    for name in ("_app", "_ui", "_log", "_server", "_bridge", "_handler"):
+    for name in ("_app", "_ui", "_log", "_http_server", "_bridge", "_handler"):
         monkeypatch.setattr(addin, name, None)
     # A constructor that records instead of binding: the assertion is that it never
     # runs, which no listener on this machine could show.
     monkeypatch.setattr(
-        socket_server,
-        "AutodeskFusionMCPServer",
-        lambda *args, **kwargs: built.append(kwargs) or _BUILT,
+        http_server,
+        "StreamableHTTPServer",
+        lambda *args, **kwargs: built.append(kwargs) or object(),
     )
 
     with fake_runtime():
         fusion_api.core.Application.get().userInterface = ui
         addin.run(None)
 
-    assert built == [], "a refused start must not construct a server"
-    assert addin._server is None, "a construction would have left the sentinel here"
+    assert built == [], "a refused start must not construct an HTTP server"
+    assert addin._http_server is None
     assert len(ui.boxes) == 1, ui.boxes
     assert "--init-token" in ui.boxes[0]
     assert token.TOKEN_FILE_ENV in ui.boxes[0]

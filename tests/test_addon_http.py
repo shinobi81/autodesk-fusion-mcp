@@ -1052,38 +1052,13 @@ def test_concurrent_http_requests_are_served_by_the_threading_server(http_server
 # ---------------------------------------------------------------------------
 
 
-class _RecordingTCPServer:
-    def __init__(self, *args, **kwargs):
-        self.args = args
-        self.kwargs = kwargs
-        self.started = False
-        self.stopped = False
-
-    def start(self):
-        self.started = True
-        return True
-
-    def stop(self):
-        self.stopped = True
-
-
 def _run_addin(monkeypatch, tmp_path, clean_logging, env, http_factory=None, ui=None):
     from addon import AutodeskFusionMCP as addin
-    from addon.server import fusion_api, socket_server
+    from addon.server import fusion_api
     from tests.fakes.runtime import fake_runtime
 
-    built_tcp: list[_RecordingTCPServer] = []
-
-    def make_tcp(*args, **kwargs):
-        server = _RecordingTCPServer(*args, **kwargs)
-        built_tcp.append(server)
-        return server
-
     monkeypatch.setattr("addon.server.LOG_PATH", str(tmp_path / "log"))
-    monkeypatch.setattr(socket_server, "AutodeskFusionMCPServer", make_tcp)
     for name in (
-        "FUSION_MCP_HOST",
-        "FUSION_MCP_PORT",
         "FUSION_MCP_HTTP_HOST",
         "FUSION_MCP_HTTP_PORT",
     ):
@@ -1096,7 +1071,6 @@ def _run_addin(monkeypatch, tmp_path, clean_logging, env, http_factory=None, ui=
         "_app",
         "_ui",
         "_log",
-        "_server",
         "_http_server",
         "_bridge",
         "_handler",
@@ -1110,11 +1084,11 @@ def _run_addin(monkeypatch, tmp_path, clean_logging, env, http_factory=None, ui=
         if ui is not None:
             fusion_api.core.Application.get().userInterface = ui
         addin.run(None)
-    return addin, built_tcp
+    return addin
 
 
 def test_run_starts_the_http_endpoint_on_the_defaults(
-    monkeypatch, tmp_path, clean_logging
+    monkeypatch, tmp_path, clean_logging, caplog
 ):
     built = []
 
@@ -1135,21 +1109,19 @@ def test_run_starts_the_http_endpoint_on_the_defaults(
         def stop(self):
             self.stopped = True
 
-    addin, tcp = _run_addin(
-        monkeypatch, tmp_path, clean_logging, {}, http_factory=FakeHTTP
-    )
+    addin = _run_addin(monkeypatch, tmp_path, clean_logging, {}, http_factory=FakeHTTP)
 
-    assert len(tcp) == 1 and tcp[0].started is True
     assert len(built) == 1
     assert built[0].host == DEFAULT_HTTP_HOST
     assert built[0].port == DEFAULT_HTTP_PORT
     assert built[0].token is None
     assert built[0].started is True
     assert addin._http_server is built[0]
+    assert not hasattr(addin, "_server"), "only the HTTP endpoint is started"
+    assert "Loopback bind - no HTTP token required" in caplog.text
 
     addin.stop(None)
     assert built[0].stopped is True
-    assert tcp[0].stopped is True
     assert addin._http_server is None
 
 
@@ -1171,7 +1143,7 @@ def test_run_reads_the_http_env_and_tolerates_a_bad_port(
         def stop(self):
             pass
 
-    addin, _ = _run_addin(
+    addin = _run_addin(
         monkeypatch,
         tmp_path,
         clean_logging,
@@ -1183,7 +1155,7 @@ def test_run_reads_the_http_env_and_tolerates_a_bad_port(
     addin.stop(None)
 
 
-def test_a_non_loopback_http_host_keeps_startup_and_tcp_and_names_init_token(
+def test_a_non_loopback_http_host_disables_http_and_names_init_token(
     monkeypatch, tmp_path, clean_logging, caplog
 ):
     class _UI:
@@ -1194,7 +1166,7 @@ def test_a_non_loopback_http_host_keeps_startup_and_tcp_and_names_init_token(
             self.boxes.append(text)
 
     ui = _UI()
-    addin, tcp = _run_addin(
+    addin = _run_addin(
         monkeypatch,
         tmp_path,
         clean_logging,
@@ -1203,14 +1175,13 @@ def test_a_non_loopback_http_host_keeps_startup_and_tcp_and_names_init_token(
     )
 
     assert addin._http_server is None
-    assert len(tcp) == 1 and tcp[0].started is True
     assert "--init-token" in caplog.text
     assert addon_token.TOKEN_FILE_ENV in caplog.text
+    assert "Loopback bind" not in caplog.text
     assert len(ui.boxes) == 1
     assert "--init-token" in ui.boxes[0]
     assert addon_token.TOKEN_FILE_ENV in ui.boxes[0]
     addin.stop(None)
-    assert tcp[0].stopped is True
 
 
 # ---------------------------------------------------------------------------
@@ -2087,7 +2058,7 @@ def test_a_raising_http_factory_does_not_break_addin_startup(
     def broken_factory(*args, **kwargs):
         raise RuntimeError("http factory exploded")
 
-    addin, tcp = _run_addin(
+    addin = _run_addin(
         monkeypatch,
         tmp_path,
         clean_logging,
@@ -2095,10 +2066,9 @@ def test_a_raising_http_factory_does_not_break_addin_startup(
         http_factory=broken_factory,
     )
     assert addin._http_server is None
-    assert len(tcp) == 1 and tcp[0].started is True
     assert "failed to start" in caplog.text
+    assert "Loopback bind" not in caplog.text
     addin.stop(None)
-    assert tcp[0].stopped is True
 
 
 def test_prompts_get_internal_error_is_a_jsonrpc_error(http_server, monkeypatch):
@@ -2666,7 +2636,7 @@ def test_token_value_never_appears_in_refusal_logs(token_server, caplog):
     assert wrong not in body
 
 
-def test_run_passes_a_configured_token_to_both_listeners_without_logging_it(
+def test_run_passes_a_configured_token_to_the_http_listener_without_logging_it(
     monkeypatch, tmp_path, clean_logging, caplog
 ):
     token_file = tmp_path / "token"
@@ -2690,7 +2660,7 @@ def test_run_passes_a_configured_token_to_both_listeners_without_logging_it(
             self.stopped = True
 
     with caplog.at_level("DEBUG"):
-        addin, tcp = _run_addin(
+        addin = _run_addin(
             monkeypatch,
             tmp_path,
             clean_logging,
@@ -2699,9 +2669,7 @@ def test_run_passes_a_configured_token_to_both_listeners_without_logging_it(
         )
 
     assert built[0].token == _TOKEN
-    assert tcp[0].kwargs["token"] == _TOKEN
     assert built[0].started is True
-    assert tcp[0].started is True
     assert _TOKEN not in caplog.text
     addin.stop(None)
 
@@ -2728,7 +2696,7 @@ def test_run_non_loopback_http_with_a_token_starts_with_bearer(
         def stop(self):
             pass
 
-    addin, tcp = _run_addin(
+    addin = _run_addin(
         monkeypatch,
         tmp_path,
         clean_logging,
@@ -2741,8 +2709,6 @@ def test_run_non_loopback_http_with_a_token_starts_with_bearer(
     assert built[0].host == "0.0.0.0"
     assert built[0].token == _TOKEN
     assert built[0].started is True
-    assert tcp[0].started is True
-    assert tcp[0].kwargs["token"] == _TOKEN
     assert _TOKEN not in caplog.text
     addin.stop(None)
 
@@ -2753,7 +2719,7 @@ def test_run_non_loopback_http_refusal_survives_a_ui_without_message_box(
     class SilentUI:
         pass
 
-    addin, tcp = _run_addin(
+    addin = _run_addin(
         monkeypatch,
         tmp_path,
         clean_logging,
@@ -2761,12 +2727,11 @@ def test_run_non_loopback_http_refusal_survives_a_ui_without_message_box(
         ui=SilentUI(),
     )
     assert addin._http_server is None
-    assert len(tcp) == 1 and tcp[0].started is True
     assert "--init-token" in caplog.text
     addin.stop(None)
 
 
-def test_run_http_start_failure_keeps_tcp_and_logs_disabled(
+def test_run_http_start_failure_logs_disabled(
     monkeypatch, tmp_path, clean_logging, caplog
 ):
     built = []
@@ -2782,7 +2747,7 @@ def test_run_http_start_failure_keeps_tcp_and_logs_disabled(
         def stop(self):
             pass
 
-    addin, tcp = _run_addin(
+    addin = _run_addin(
         monkeypatch,
         tmp_path,
         clean_logging,
@@ -2791,12 +2756,12 @@ def test_run_http_start_failure_keeps_tcp_and_logs_disabled(
     )
     assert built and built[0].token is None
     assert addin._http_server is None
-    assert len(tcp) == 1 and tcp[0].started is True
-    assert "TCP socket continues" in caplog.text
+    assert "Streamable HTTP MCP endpoint disabled" in caplog.text
+    assert "Loopback bind" not in caplog.text
     addin.stop(None)
 
 
-def test_run_uses_fusion_mcp_token_env_for_both_listeners(
+def test_run_uses_fusion_mcp_token_env_for_the_http_listener(
     monkeypatch, tmp_path, clean_logging, caplog
 ):
     built = []
@@ -2814,7 +2779,7 @@ def test_run_uses_fusion_mcp_token_env_for_both_listeners(
             pass
 
     with caplog.at_level("DEBUG"):
-        addin, tcp = _run_addin(
+        addin = _run_addin(
             monkeypatch,
             tmp_path,
             clean_logging,
@@ -2822,7 +2787,6 @@ def test_run_uses_fusion_mcp_token_env_for_both_listeners(
             http_factory=FakeHTTP,
         )
     assert built[0].token == _TOKEN
-    assert tcp[0].kwargs["token"] == _TOKEN
     assert _TOKEN not in caplog.text
     addin.stop(None)
 
@@ -2850,7 +2814,7 @@ def test_run_reads_the_token_once_at_startup(monkeypatch, tmp_path, clean_loggin
         def stop(self):
             pass
 
-    addin, _ = _run_addin(
+    addin = _run_addin(
         monkeypatch,
         tmp_path,
         clean_logging,

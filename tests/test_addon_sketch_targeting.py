@@ -126,7 +126,7 @@ def test_mock_mode_keeps_its_default_without_a_name(method, kwargs):
 # ── the guards behind the gate ──────────────────────────────────────────────────
 # The schema gate refuses these values before an MCP call reaches the add-in, and
 # `test_schema_gate.py` pins that. Spec D12 keeps the add-in's own checks behind it
-# anyway, because a client can talk to `:9876` directly — and without a test here,
+# anyway, because a direct handler caller can reach it — and without a test here,
 # deleting the guards again would leave a green suite and a direct-wire caller with
 # `ok: true` and geometry on the wrong point.
 

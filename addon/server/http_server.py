@@ -4,8 +4,8 @@ Stdlib only: Fusion's embedded interpreter cannot import the package's ``mcp`` o
 ``jsonschema`` wheels, so this module owns the JSON-RPC/HTTP subset and drives the
 canonical tool registry, schema gate, surface formatting and reporting modules.  Every
 non-``ping`` tool command except ``report_issue`` (served in-process) is dispatched
-through :class:`EventBridge` to Fusion's main thread, exactly as the TCP socket does;
-list, discover and prompt metadata is answered on the HTTP handler thread as well.
+through :class:`EventBridge` to Fusion's main thread; list, discover and prompt
+metadata is answered on the HTTP handler thread as well.
 
 The endpoint serves both protocol eras on one path (``/mcp``):
 
@@ -19,10 +19,9 @@ configured (``FUSION_MCP_TOKEN``, or the token file, default
 ``~/.autodesk-fusion-mcp-token`` with ``FUSION_MCP_TOKEN_FILE`` overriding the path),
 every HTTP request must present it as
 ``Authorization: Bearer <token>``; anything else gets a typed ``401`` refusal before
-dispatch, on loopback too, matching the TCP socket.  Loopback with no token is
-unchanged and needs no header.  A non-loopback ``FUSION_MCP_HTTP_HOST`` without a
-token logs a refusal naming ``--init-token`` and disables this listener without
-touching startup or the legacy TCP socket.
+dispatch, on loopback too.  Loopback with no token is unchanged and needs no header.
+A non-loopback ``FUSION_MCP_HTTP_HOST`` without a token logs a refusal naming
+``--init-token`` and disables this listener without failing add-in startup.
 
 JSON responses give no stream to observe a client disconnect while a handler waits
 on the bridge; a disconnect is noticed only when the response write fails, after the
@@ -32,8 +31,7 @@ mutations are never retried by this server.
 Request bodies require ``Content-Type: application/json`` and a single
 ``Content-Length`` of at most 16 MiB; chunked request framing is not supported.  Tool
 failures (unknown tool, schema refusal, execution error) stay ``CallToolResult``
-``isError`` results, matching the stdio sidecar's parity contract rather than JSON-RPC
-``-32602``.
+``isError`` results rather than JSON-RPC ``-32602``.
 """
 
 from __future__ import annotations
@@ -61,8 +59,6 @@ from . import tools as _tools
 
 log = get_logger("http")
 
-#: The HTTP endpoint's own environment variables, separate from the TCP socket's
-#: ``FUSION_MCP_HOST`` / ``FUSION_MCP_PORT``.
 HTTP_HOST_ENV = "FUSION_MCP_HTTP_HOST"
 HTTP_PORT_ENV = "FUSION_MCP_HTTP_PORT"
 
@@ -141,8 +137,7 @@ _B64_SENTINEL = re.compile(r"^=\?base64\?(?P<payload>.*)\?=$")
 _CANONICAL_DECIMAL = re.compile(r"^-?[0-9]+(\.[0-9]+)?$")
 
 
-#: The HTTP start-up refusal, named for the surface so it cannot be confused with the
-#: socket refusal in ``token.py``; ``bind_refusal`` is the #300 test alias.
+#: The HTTP start-up refusal; ``bind_refusal`` is the #300 test alias.
 http_bind_refusal = _token.http_bind_refusal
 bind_refusal = http_bind_refusal
 
@@ -263,8 +258,8 @@ class StreamableHTTPServer:
         self.port = port
         self.path = path
         #: The shared secret this listener requires, or None when the gate is off.
-        #: Captured at construction like the socket server's, so a rotated token
-        #: needs an add-in restart and a caller cannot silently outrun ``run()``.
+        #: Captured at construction, so a rotated token needs an add-in restart and
+        #: a caller cannot silently outrun ``run()``.
         #: A blank string is no token, matching ``http_bind_token``.
         self.token = token.strip() if isinstance(token, str) and token.strip() else None
         self._bridge = event_bridge

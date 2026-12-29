@@ -3,8 +3,8 @@
 ``addon/server`` owns the tool registry, the schema gate, the reply formatter, the
 resource/template and prompt definitions, and ``reporting``.  The package imports each
 file by path through ``_canonical.py``; these tests hold the canonical modules to the
-behaviour the stdio sidecar has always had, and compare the stdlib gate against the
-``jsonschema`` implementation it replaced.
+behaviour the package's mock stdio server has always had, and compare the stdlib gate
+against the ``jsonschema`` implementation it replaced.
 """
 
 from __future__ import annotations
@@ -359,7 +359,7 @@ class TestSchemaGateKeywords:
 
 
 class TestCanonicalResultFormatting:
-    def test_success_formatting_is_shared_and_matches_the_sidecar(self):
+    def test_success_formatting_is_shared_and_matches_the_package_server(self):
         result = {
             "ok": True,
             "body_name": "Body1",
@@ -384,9 +384,9 @@ class TestCanonicalResultFormatting:
         assert "body_name: Body1" in text
         assert "(Δ+1)" in text
 
-        sidecar = server._format_result("extrude", result)
-        assert isinstance(sidecar, list)
-        blocks = cast(list[types.ContentBlock], sidecar)
+        package_server = server._format_result("extrude", result)
+        assert isinstance(package_server, list)
+        blocks = cast(list[types.ContentBlock], package_server)
         block = blocks[0]
         assert isinstance(block, types.TextContent)
         assert block.text == text
@@ -407,9 +407,11 @@ class TestCanonicalResultFormatting:
         assert "close the loop" in text
         assert "Traceback (...)" in text
 
-        sidecar = cast(types.CallToolResult, server._format_result("extrude", result))
-        assert sidecar.is_error is True
-        block = sidecar.content[0]
+        package_server = cast(
+            types.CallToolResult, server._format_result("extrude", result)
+        )
+        assert package_server.is_error is True
+        block = package_server.content[0]
         assert isinstance(block, types.TextContent)
         assert block.text == text
 
@@ -503,7 +505,7 @@ class TestReportingCanonicalParity:
         monkeypatch.setattr(canonical, "MANIFEST_PATH", bad)
         assert reporting.package_version() == "unknown"
 
-    def test_report_issue_parity_between_sidecar_and_add_in_module(self):
+    def test_report_issue_parity_between_package_server_and_add_in_module(self):
         addon_reporting = importlib.import_module("addon.server.reporting")
         package_reporting = reporting
         canonical_pkg = _canonical.load("reporting")
@@ -532,13 +534,13 @@ class TestReportingCanonicalParity:
             )
             return {key: draft[key] for key in keys if key in draft}
 
-        # Sidecar path: _send intercepts report_issue and answers both phases.
+        # Package server path: _send intercepts report_issue and answers both phases.
         seed(package_reporting)
-        sidecar_draft = server._send("mock", "report_issue", {})
-        sidecar_confirmed = server._send(
+        package_server_draft = server._send("mock", "report_issue", {})
+        package_server_confirmed = server._send(
             "mock",
             "report_issue",
-            {"confirmed": True, "draft_id": sidecar_draft["draft_id"]},
+            {"confirmed": True, "draft_id": package_server_draft["draft_id"]},
         )
 
         # Canonical package module: same draft and confirmation payloads.
@@ -546,20 +548,20 @@ class TestReportingCanonicalParity:
         canonical_draft = canonical_pkg.handle(
             {}, mode="mock", repo=package_reporting.DEFAULT_REPO
         )
-        assert comparable(sidecar_draft) == comparable(canonical_draft)
+        assert comparable(package_server_draft) == comparable(canonical_draft)
         canonical_confirmed = canonical_pkg.handle(
             {"confirmed": True, "draft_id": canonical_draft["draft_id"]},
             mode="mock",
             repo=package_reporting.DEFAULT_REPO,
         )
-        assert sidecar_confirmed == canonical_confirmed
+        assert package_server_confirmed == canonical_confirmed
 
         # The add-in's file imported under addon.server answers the same draft.
         seed(addon_reporting)
         addon_draft = addon_reporting.handle(
             {}, mode="mock", repo=package_reporting.DEFAULT_REPO
         )
-        assert comparable(addon_draft) == comparable(sidecar_draft)
+        assert comparable(addon_draft) == comparable(package_server_draft)
 
         for module in (package_reporting, canonical_pkg, addon_reporting):
             module.reset_session()

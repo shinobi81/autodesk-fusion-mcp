@@ -1,7 +1,7 @@
 """``report_issue``: a journal, a scrubber, a draft and best-effort filing.
 
-The module is canonical in the add-in: the embedded MCP endpoint and the temporary
-stdio sidecar both import this file, so a report made through either sees the same
+The module is canonical in the add-in: the embedded MCP endpoint and the package's
+mock/stdio server both reach this file, so a report made through either sees the same
 journal, scrubber and filing path.  Nothing here touches Fusion's API, and it imports
 only the standard library.
 
@@ -136,9 +136,9 @@ def record(
     """
     # A journal entry is never worth failing a tool call over. This runs on the hot path
     # of every routed call, outside any `try`: a raise here would reach `call_tool`'s
-    # generic handler and answer "make sure Fusion is running" — plus a dropped
-    # connection — for a call that had already succeeded. A reply whose `hints` is not
-    # a list is such a raise (`list(7)`), and so is anything else unforeseen below.
+    # generic handler and turn a call that had already succeeded into an error result. A
+    # reply whose `hints` is not a list is such a raise (`list(7)`), and so is anything
+    # else unforeseen below.
     try:
         stored = {key: value for key, value in params.items() if key != "image_base64"}
         app_version = str(result.get("app_version") or "") if result is not None else ""
@@ -706,9 +706,9 @@ def file_issue(
 
     Each credential gets one attempt and only one: a ``gh create`` that failed must not
     be retried through the token, since a network error is not a reason to file the same
-    issue twice. ``run`` and ``post`` are the seams — no test shells out or opens a
-    socket. The token comes from this process's environment, the same place ``_repo``
-    reads the repository from, so one call cannot mix two environments.
+    issue twice. ``run`` and ``post`` are the seams — no test shells out or reaches
+    the network. The token comes from this process's environment, the same place
+    ``_repo`` reads the repository from, so one call cannot mix two environments.
     """
     run = _run if run is None else run
     post = _post if post is None else post
@@ -841,7 +841,7 @@ def _print_draft(params: dict[str, Any], *, repo: str) -> dict[str, Any]:
 def handle(
     params: dict[str, Any],
     *,
-    mode: str = "socket",
+    mode: str = "http",
     run: Callable[[list[str]], RunResult] | None = None,
     post: Callable[[str, dict[str, Any], str], PostResult] | None = None,
     repo: str | None = None,
@@ -861,7 +861,7 @@ def handle(
 
     ``mode`` changes only the last step. Mock mode answers the filing itself, with
     ``via: "mock"``, so the whole flow is rehearsable without a repository; it never
-    reaches ``file_issue`` and never opens a socket.
+    reaches ``file_issue`` and never reaches the network.
     """
     repo = repo or _repo()
 

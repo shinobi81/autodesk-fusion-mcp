@@ -5,7 +5,7 @@ import re
 
 import pytest
 
-from autodesk_fusion_mcp import connection, hints, reporting, server
+from autodesk_fusion_mcp import hints, reporting, server
 from autodesk_fusion_mcp.server import _send
 
 
@@ -38,32 +38,7 @@ def _minimal_args(tool: dict) -> dict:
 
 
 class TestSendRouting:
-    """_send must route to mock when mode='mock' and to TCP otherwise."""
-
-    def test_the_health_command_gets_its_own_short_bound(self, monkeypatch):
-        """The generic 45 s with two retries is longer than a supervisor waits for the
-        thread that is supposed to answer, so `_send` routes `health` through the
-        client's own method."""
-        seen: dict = {}
-
-        class _Stub:
-            def __init__(self):
-                self.reply = {"ok": True, "app_version": "x", "queue_depth": None}
-
-            def health(self, timeout=5.0):
-                seen["health"] = timeout
-                return self.reply
-
-            def send_command(self, *args, **kwargs):
-                raise AssertionError("health must not go through send_command")
-
-        stub = _Stub()
-        monkeypatch.setattr(server, "get_connection", lambda **_: stub)
-
-        assert server._send("socket", "health", {}) is stub.reply
-        assert seen["health"] == connection._HEALTH_TIMEOUT, (
-            "health must use its own bound, not the generic 45 s"
-        )
+    """_send routes to mock mode and refuses any other mode."""
 
     def test_mock_mode_returns_mock_result(self):
         result = _send("mock", "ping")
@@ -130,25 +105,13 @@ class TestSendRouting:
                 f"Tool {tool['name']} missing mode=mock in mock response"
             )
 
-    def test_socket_mode_calls_connection(self):
-        """Socket mode should use the TCP connection, not mock."""
-        # We verify socket mode by checking it does NOT include
-        # the mock marker in the response.  If the real add-in is
-        # not running this will raise; if it is running the result
-        # won't have mode=mock.
-        # The module-level ``connection`` import, not a second one: CodeQL's
-        # py/import-and-import-from reads the local alias as a duplicate of it, and
-        # it is the same module object either way.
-        saved = connection._connection
-        connection._connection = None
-        try:
-            result = _send("socket", "ping", None)
-            # If we got here, Fusion is actually running — verify not mock
-            assert result.get("mode") != "mock"
-        except ConnectionError, OSError:
-            pass  # Expected when no Fusion add-in is running
-        finally:
-            connection._connection = saved
+    def test_an_unknown_mode_is_refused_rather_than_silently_mocked(self):
+        reporting.reset_session()
+        with pytest.raises(ValueError, match="no live stdio server mode"):
+            _send("bogus", "ping", None)
+
+        assert reporting.journal()[-1]["error_kind"] == "INTERNAL_ERROR"
+        reporting.reset_session()
 
 
 class TestSendJournals:
@@ -192,25 +155,24 @@ class TestSendJournals:
         assert reporting.journal()[-1]["ok"] is False
         assert reporting.journal()[-1]["error_kind"] == "INVALID_INPUT"
 
-    def test_an_add_in_error_is_journaled_with_its_traceback_and_still_raised(
+    def test_a_routed_error_is_journaled_with_its_traceback_and_still_raised(
         self, monkeypatch
     ):
-        from autodesk_fusion_mcp.connection import FusionError
+        from autodesk_fusion_mcp.errors import FusionError
 
-        class _Broken:
-            def send_command(self, *args, **kwargs):
-                raise FusionError(
-                    "boom",
-                    "REGEN_FAILED",
-                    ["try again"],
-                    "Traceback (most recent call last):\n  boom",
-                )
+        def _broken(*args, **kwargs):
+            raise FusionError(
+                "boom",
+                "REGEN_FAILED",
+                ["try again"],
+                "Traceback (most recent call last):\n  boom",
+            )
 
-        monkeypatch.setattr(server, "get_connection", lambda **_: _Broken())
+        monkeypatch.setattr(server, "_deliver", _broken)
         reporting.reset_session()
 
         with pytest.raises(FusionError):
-            _send("socket", "ping", None)
+            _send("mock", "ping", None)
 
         entry = reporting.journal()[-1]
         assert entry["ok"] is False
@@ -244,24 +206,17 @@ class TestSendJournals:
         assert reporting.journal()[-1]["tool"] == "ping"
         assert reporting.journal()[-1]["error_kind"] == "INVALID_INPUT"
 
-    def test_a_raising_report_issue_answers_data_without_resetting_the_connection(
+    def test_a_raising_report_issue_answers_data_without_touching_a_route(
         self, monkeypatch
     ):
-        """``report_issue`` never touches Fusion, so its failures are not socket ones.
-
-        A raise here used to reach ``call_tool``'s generic handler, which answers
-        "make sure Fusion is running" and calls ``reset_connection()`` — advice for
-        a dead add-in, and a dropped connection for a path that never opened one.
-        """
+        """``report_issue`` never touches Fusion, so its failures are data."""
 
         def _raise(*_args, **_kwargs):
             raise RuntimeError("draft assembly failed")
 
-        reset_calls: list[int] = []
         monkeypatch.setattr(reporting, "handle", _raise)
-        monkeypatch.setattr(server, "reset_connection", lambda: reset_calls.append(1))
         monkeypatch.setattr(
-            server, "get_connection", lambda **_: pytest.fail("must not dial Fusion")
+            server, "_deliver", lambda *args, **kwargs: pytest.fail("must not route")
         )
         reporting.reset_session()
 
@@ -274,7 +229,6 @@ class TestSendJournals:
             "the hint tells the human to report the traceback, so it carries one"
         )
         assert result["hints"] == list(hints._KIND_HINTS["INTERNAL_ERROR"])
-        assert reset_calls == []
         assert reporting.journal() == []
 
     def test_a_bare_exception_still_names_its_type(self, monkeypatch):
@@ -542,7 +496,7 @@ class TestStructuredErrors:
     def test_a_structured_error_renders_the_traceback(self):
         import mcp.types as mcp_types
 
-        from autodesk_fusion_mcp.connection import FusionError
+        from autodesk_fusion_mcp.errors import FusionError
         from autodesk_fusion_mcp.server import _fusion_error_result
 
         result = _fusion_error_result(
@@ -563,16 +517,6 @@ class TestStructuredErrors:
         text = block.text
         assert "traceback:" in text
         assert "  boom" in text
-
-
-class TestPortOption:
-    """Verify the --port option propagates."""
-
-    def test_send_mock_ignores_port(self):
-        """Mock mode works regardless of port value."""
-        result = _send("mock", "ping", None, port=12345)
-        assert result["mode"] == "mock"
-        assert result["status"] == "pong"
 
 
 class TestResourceTemplateReads:

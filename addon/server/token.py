@@ -1,13 +1,11 @@
-"""The one shared secret in front of the add-in's listeners, and the file it lives in.
+"""The one shared secret in front of the add-in's HTTP endpoint, and its file.
 
-The TCP socket and the Streamable HTTP endpoint accept any client that can reach them,
-which is harmless while they bind loopback and is an unauthenticated write path into
-the user's design as soon as a host names anything else (#253, #303).  So a
-non-loopback bind requires a token: the add-in refuses to start a TCP bind without one
-and disables an HTTP bind without one, the socket refuses every connection whose first
-frame is not it, the HTTP endpoint refuses every request without
-``Authorization: Bearer <token>``, and the MCP server presents the socket token once
-per connection.
+The endpoint accepts any client that can reach it, which is harmless while it binds
+loopback and is an unauthenticated write path into the user's design as soon as a host
+names anything else (#253, #303).  So a non-loopback bind requires a token: the add-in
+disables an HTTP bind without one, the HTTP endpoint refuses every request without
+``Authorization: Bearer <token>``, and the package's HTTP client presents the token on
+every request.
 
 This file is canonical — the addon is installed into Fusion's AddIns folder at deploy
 time and cannot import from the MCP server package, so
@@ -17,11 +15,11 @@ variables, the comparison and the refusals exist once, so the two ends cannot di
 about where the secret is.
 
 I/O is here on purpose: ``rules.py`` is pure because the handler calls it on Fusion's
-main thread, while this module is touched at start-up and at connect time.  The policy
-functions are still judged without a socket: :func:`presented_ok` from its two
-arguments, :func:`bind_policy` from a host and an already-read token, and
-:func:`bind_token` / :func:`http_bind_token` from the host and either the mapping they
-are handed or the environment they read.
+main thread, while this module is touched at start-up and at request time.  The policy
+functions are judged from plain arguments: :func:`presented_ok` from its two values,
+:func:`bind_policy` from a host and an already-read token, and
+:func:`http_bind_token` from the host and either the mapping it is handed or the
+environment it reads.
 """
 
 from __future__ import annotations
@@ -142,20 +140,19 @@ def _configured_token(environ: Mapping[str, str] | None) -> str | None:
 
 
 def bind_policy(
-    host: str, token: str | None, *, http: bool = False
+    host: str, token: str | None
 ) -> tuple[str | None, _hints.Refusal | None]:
-    """The token this bind must require, or the refusal it earns instead.
+    """The token this HTTP bind must require, or the refusal it earns instead.
 
     Returns ``(token, None)`` when the bind may start, and ``(None, refusal)`` when it
     may not.  Three outcomes, and the middle one keeps existing installs working:
 
     - loopback and no token → ``(None, None)``: the gate is off, exactly as before.
     - any host with a token → ``(token, None)``: the gate requires that token.
-    - non-loopback and no token → ``(None, refusal)``: the TCP listener does not start
-      and the HTTP listener disables itself.
+    - non-loopback and no token → ``(None, refusal)``: the HTTP listener disables
+      itself.
 
-    *token* is the already-resolved secret, so one startup read serves both listeners.
-    *http* selects the HTTP refusal text; the policy and secret are the same.
+    *token* is the already-resolved secret, so one startup read serves the endpoint.
     """
     if isinstance(token, str):
         token = token.strip()
@@ -163,18 +160,7 @@ def bind_policy(
         return token, None
     if is_loopback(host):
         return None, None
-    return None, http_bind_refusal(host) if http else bind_refusal(host)
-
-
-def bind_token(
-    host: str, environ: Mapping[str, str] | None = None
-) -> tuple[str | None, _hints.Refusal | None]:
-    """The token the TCP socket bind requires, or the refusal it earns.
-
-    *environ* is a seam for the start-up tests; production reads the process environment
-    through :func:`read_token`.
-    """
-    return bind_policy(host, _configured_token(environ))
+    return None, http_bind_refusal(host)
 
 
 def http_bind_token(
@@ -182,10 +168,10 @@ def http_bind_token(
 ) -> tuple[str | None, _hints.Refusal | None]:
     """The token a Streamable HTTP bind requires, or the refusal it earns.
 
-    The policy and the secret are the socket's (:func:`bind_token`); only the refusal
-    text differs, because the operator's way out is the HTTP endpoint's own variable.
+    *environ* is a seam for the start-up tests; production reads the process environment
+    through :func:`read_token`.
     """
-    return bind_policy(host, _configured_token(environ), http=True)
+    return bind_policy(host, _configured_token(environ))
 
 
 def presented_ok(presented: object, expected: str) -> bool:
@@ -193,9 +179,9 @@ def presented_ok(presented: object, expected: str) -> bool:
 
     A function rather than an ``==`` at the call site for two reasons: the comparison
     is the part an edit could weaken, and ``hmac.compare_digest`` raises ``TypeError``
-    on a value that is not a string and on a non-ASCII one — while the socket accepts
-    whatever a client can frame, so a list or a ``ü`` must be a *refusal*, not an
-    ``UNKNOWN`` with a traceback.
+    on a value that is not a string and on a non-ASCII one — while a request may carry
+    anything, so a list or a ``ü`` must be a *refusal*, not an ``UNKNOWN`` with a
+    traceback.
     """
     if not isinstance(presented, str) or not isinstance(expected, str):
         return False
@@ -203,26 +189,6 @@ def presented_ok(presented: object, expected: str) -> bool:
         return hmac.compare_digest(presented, expected)
     except TypeError:
         return False
-
-
-def bind_refusal(host: str) -> _hints.Refusal:
-    """The start-up refusal a non-loopback bind without a token earns.
-
-    Its message names the flag, because the operator reads it in a message box rather
-    than in the log: ``--init-token`` is the one action that clears it.
-    """
-    return _hints.Refusal(
-        "UNAUTHORIZED",
-        f"Refusing to listen on {host} without a socket token - run "
-        "`autodesk-fusion-mcp --init-token`, then restart the add-in",
-        hints=(
-            f"It is written to {token_path()} ({TOKEN_FILE_ENV} overrides the path).",
-            f"The add-in and the MCP server both read that file; {TOKEN_ENV} overrides "
-            "it with the value.",
-            "Or leave FUSION_MCP_HOST unset to serve loopback only, which needs no "
-            "token.",
-        ),
-    )
 
 
 def http_bind_refusal(host: str) -> _hints.Refusal:
@@ -238,7 +204,6 @@ def http_bind_refusal(host: str) -> _hints.Refusal:
             "overrides the file with the value.",
             "Or leave FUSION_MCP_HTTP_HOST unset to serve loopback only, which needs "
             "no token.",
-            "The legacy TCP socket keeps its own FUSION_MCP_HOST bind and token check.",
         ),
     )
 
@@ -246,9 +211,9 @@ def http_bind_refusal(host: str) -> _hints.Refusal:
 def http_token_refusal() -> _hints.Refusal:
     """The HTTP 401 refusal for a missing or wrong bearer token.
 
-    Same ``UNAUTHORIZED`` family as :func:`token_refusal`, with transport-appropriate
-    wording and no absolute home path in the hints: a 401 reaches unauthenticated
-    clients over the LAN, and the username/path is not theirs to learn.
+    An ``UNAUTHORIZED`` refusal with transport-appropriate wording and no absolute
+    home path in the hints: a 401 reaches unauthenticated clients over the LAN, and
+    the username/path is not theirs to learn.
     """
     return _hints.Refusal(
         "UNAUTHORIZED",
@@ -262,28 +227,6 @@ def http_token_refusal() -> _hints.Refusal:
             "overrides the path.",
             "The token file lives in the add-in user's home directory unless "
             f"{TOKEN_FILE_ENV} points elsewhere.",
-        ),
-    )
-
-
-def token_refusal() -> _hints.Refusal:
-    """The wire refusal an unauthenticated connection earns, whatever its fault.
-
-    One sentence for a missing token, a wrong one and one of the wrong length: a probe
-    learns only what the operator already knows - that a token is required - and the
-    hints point at the one file both ends read.  Built with no argument, so there is no
-    fault flag a later edit could leak.
-    """
-    return _hints.Refusal(
-        "UNAUTHORIZED",
-        "The Fusion add-in requires a socket token and this connection did not "
-        "present it",
-        hints=(
-            "Create it once with `autodesk-fusion-mcp --init-token`, then restart the "
-            "add-in.",
-            "The token file lives in the add-in user's home directory unless "
-            f"{TOKEN_FILE_ENV} points elsewhere.",
-            f"{TOKEN_ENV} overrides the file with the value, for containers.",
         ),
     )
 
@@ -336,7 +279,7 @@ def write_token(
     # folder's ACL there and "(mode 600)" would be a promise the platform never made.
     where = "" if os.name == "nt" else f" (mode {TOKEN_MODE:o})"
     return 0, (
-        f"Wrote {target}{where}.  The add-in and the MCP server read it; HTTP clients "
-        "send the value as `Authorization: Bearer <token>`.  Restart the add-in to "
-        "load it."
+        f"Wrote {target}{where}.  The add-in and the HTTP client read it; send "
+        "the value as `Authorization: Bearer <token>`.  Restart the add-in to load "
+        "it."
     )

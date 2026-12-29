@@ -335,7 +335,7 @@ def test_a_script_that_does_not_parse_is_still_refused_as_a_script_error(
 
 
 def _result(handler, command: str, **params):
-    """Run *command* through the dispatch envelope, as the socket does."""
+    """Run *command* through the dispatch envelope, as the HTTP bridge does."""
     return handler.execute_command({"type": command, "params": params})["result"]
 
 

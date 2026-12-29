@@ -239,7 +239,7 @@ class HandlerBase:
             "cam_post_process",
             # health
             "ping",
-            # Queued like every other command - never on the socket thread's fast path,
+            # Queued like every other command - never on the HTTP thread's fast path,
             # which is the whole point: an answer here proves the main thread ran.
             "health",
             # design type safety
@@ -275,7 +275,7 @@ class HandlerBase:
         snap_before = self._snapshot() if is_mutation else None
 
         try:
-            # A client can reach :9876 directly and skip the server's schema gate
+            # A direct handler caller can bypass the schema gate
             # (spec D12), so the handler's own signature is the last check: an
             # argument the tool does not declare - or a missing one - must arrive
             # as a typed refusal, not a bare TypeError that classifies as UNKNOWN.

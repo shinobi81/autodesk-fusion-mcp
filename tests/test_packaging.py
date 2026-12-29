@@ -449,7 +449,7 @@ def _install_snippet(version: str) -> str:
     return (
         "uvx --from "
         f"'git+https://github.com/shinobi81/autodesk-fusion-mcp@v{version}' "
-        "autodesk-fusion-mcp --mode socket"
+        "autodesk-fusion-mcp --install-addon"
     )
 
 

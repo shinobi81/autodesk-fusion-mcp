@@ -1,5 +1,5 @@
 """
-EventBridge — dispatches work from socket threads to Fusion's main thread.
+EventBridge — dispatches work from request threads to Fusion's main thread.
 
 Uses adsk.core.CustomEvent + a thread-safe queue so all Fusion API calls
 happen on the main thread.  A 200 ms backup timer fires the custom event
@@ -55,8 +55,9 @@ RELOAD_ORDER = (
     # too - otherwise an edit to the tool JSON keeps serving the loaded copy.
     "cam_tool",
     # The canonical MCP surface: tools/schema_gate/mcp_surface/reporting are read by the
-    # embedded HTTP endpoint, and tools/schema_gate also by the package sidecar.  The
-    # embedded HTTP server module itself is not reloaded - it needs an add-in restart.
+    # embedded HTTP endpoint, and tools/schema_gate also by the package's mock mode.
+    # The embedded HTTP server module itself is not reloaded - it needs an add-in
+    # restart.
     "tools",
     "schema_gate",
     "mcp_surface",
@@ -66,7 +67,7 @@ RELOAD_ORDER = (
 
 
 class WorkItem:
-    """One unit of work submitted from a socket thread."""
+    """One unit of work submitted from a request thread."""
 
     __slots__ = ("cancelled", "command", "done", "error", "result")
 
@@ -78,7 +79,7 @@ class WorkItem:
         #: body let mypy infer ``None`` and skip the check entirely.
         self.error: str | None = None
         self.done = threading.Event()
-        # Set when the waiting socket thread gave up (timeout).  A
+        # Set when the waiting request thread gave up (timeout).  A
         # cancelled item is skipped by drain_queue so a timed-out command
         # never executes late — the client has already reported failure.
         self.cancelled = False
@@ -147,9 +148,9 @@ def _handler_class(base):
 
 class EventBridge:
     """
-    Bridge between daemon socket threads and Fusion's main thread.
+    Bridge between daemon request threads and Fusion's main thread.
 
-    Socket thread calls ``submit(command)`` which blocks (up to *timeout*
+    Request thread calls ``submit(command)`` which blocks (up to *timeout*
     seconds) until the main thread has executed the command and stored the
     result.
     """
@@ -179,7 +180,7 @@ class EventBridge:
         log.info("EventBridge initialised (custom event: %s)", CUSTOM_EVENT_ID)
 
     # ------------------------------------------------------------------
-    # Called from socket (daemon) threads
+    # Called from request (daemon) threads
     # ------------------------------------------------------------------
 
     def submit(self, command: dict, timeout: float = 30.0) -> dict:
@@ -311,7 +312,7 @@ class EventBridge:
 
     def stop(self):
         self._timer_running = False
-        # Release any queued items so blocked socket threads wake up
+        # Release any queued items so blocked request threads wake up
         # immediately instead of waiting out their full timeout against
         # a dead bridge.
         while True:

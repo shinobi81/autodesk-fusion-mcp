@@ -169,7 +169,7 @@ class SurfaceCommands(_Contract):
         # profile for Ruled Surface Feature", despite the SDK's wording ("defines the
         # sketch geometry or edges").  A sheet body's free edge is the only source.
         profile = root.createBRepEdgeProfile(edge, True)
-        # The schema's enum is advisory: a socket caller is not the schema, and mock
+        # The schema's enum is advisory: a direct caller is not the schema, and mock
         # mode applies the same check, so both sides refuse the same value.
         refusal = _rules.rule_type_refusal(rule_type)
         if refusal is not None:

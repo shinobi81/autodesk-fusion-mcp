@@ -57,7 +57,7 @@ CASES = [
         "Unknown direction",
     ),
     # ``extrude`` shares that tuple, and its enum is the only refusal an MCP caller
-    # sees; the asserted fragment is the opening of the sentence a socket caller gets
+    # sees; the asserted fragment is the opening of the sentence a direct caller gets
     # in full.  ``test_every_declared_enum_matches_the_set_the_add_in_refuses`` pins
     # both enums to the one tuple.
     ("extrude", {"height": 1.0, "direction": "both"}, "Unknown direction"),
@@ -155,18 +155,6 @@ def test_send_refuses_before_mock_runs():
     assert result["ok"] is False
     assert result["error_kind"] == "INVALID_INPUT"
     assert "mode" not in result
-
-
-def test_send_refuses_before_connecting(monkeypatch):
-    """Socket mode is gated too: the refusal never opens a connection."""
-
-    def _explode(*_args, **_kwargs):
-        raise AssertionError("the gate must refuse before get_connection")
-
-    monkeypatch.setattr(server, "get_connection", _explode)
-    result = server._send("socket", "export_stl", {})
-    assert result["ok"] is False
-    assert result["error_kind"] == "INVALID_INPUT"
 
 
 class TestGateMessage:

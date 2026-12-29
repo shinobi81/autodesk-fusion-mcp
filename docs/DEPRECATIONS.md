@@ -3,8 +3,21 @@
 This page records the one-minor compatibility window agreed in
 [#255](https://github.com/shinobi81/autodesk-fusion-mcp/issues/255) and the
 [streamable HTTP design](https://github.com/shinobi81/autodesk-fusion-mcp/pull/304):
-0.23.0 introduces the embedded Streamable HTTP endpoint as the default transport and
+0.23.0 introduced the embedded Streamable HTTP endpoint as the default transport and
 **0.24.0** removes the legacy TCP socket and the socket-backed stdio sidecar.
+
+## 0.24.0: the legacy transport is removed
+
+0.24.0 completes the window. The add-in starts only its embedded Streamable HTTP
+endpoint on `http://127.0.0.1:9877/mcp`; no TCP socket is opened on `9876`. The package
+CLI has no live server mode: `--mode mock`, `--install-addon`, `--init-token` and
+`--help` remain, `--mode socket` is rejected with a usage message naming the HTTP
+endpoint, and running the CLI with no mode starts no server. Clients use the HTTP URL;
+set `FUSION_MCP_HTTP_HOST` / `FUSION_MCP_HTTP_PORT` on the add-in to move it, and
+send `Authorization: Bearer <token>` whenever a token is configured (required for any
+non-loopback bind).
+
+Everything below is the 0.23.x history this removal completes.
 
 ## 0.23.0: embedded Streamable HTTP default, TCP deprecated
 
@@ -34,10 +47,9 @@ uvx autodesk-fusion-mcp --mode socket
 ```
 
 An unchanged 0.22.x client keeps working against the 0.23.x add-in without printing
-this warning; the warning is what the 0.23.x package adds.  The warning text is pinned
-by `tests/test_deprecation.py` and its stderr-only placement by
-`tests/test_server_protocol.py`, so a later edit cannot drop the endpoint or the
-removal release.
+this warning; the warning is what the 0.23.x package adds. That warning text and its
+stderr-only placement were pinned in 0.23.x; both pins retired with the command in
+0.24.0.
 
 The #253 token behaviour is unchanged through 0.23.x: loopback with no token needs
 nothing, a token that exists is required on both listeners, a non-loopback TCP bind
@@ -47,7 +59,7 @@ typed `UNAUTHORIZED` envelope.  On HTTP the same token is presented as
 with a typed `UNAUTHORIZED` refusal before dispatch.  HTTP also validates `Origin`
 and only accepts this endpoint's loopback/configured origins.
 
-## Migrating from 0.22.x
+## Migrating from 0.22.x to 0.23.0 (historical)
 
 1. Update the add-in (Community Store or `uvx ... --install-addon` at the 0.23.0 tag)
    and restart it.  In the TEXT COMMANDS window it logs the HTTP endpoint on
@@ -69,29 +81,28 @@ and only accepts this endpoint's loopback/configured origins.
 
 ## What happens to the TCP-dependent tooling
 
-| Path | In 0.23.x | Fate in 0.24.0 |
+| Path | In 0.23.x | In 0.24.0 |
 | --- | --- | --- |
 | `src/autodesk_fusion_mcp/http_client.py` (`HttpConnection`) | New HTTP client for scripts and monitoring | Stays |
-| `src/autodesk_fusion_mcp/server.py` | Stdio server for `--mode mock` (stays) and the deprecated `--mode socket` branch | Mock stays; socket branch and warning removed in 0.24.0 |
-| `src/autodesk_fusion_mcp/connection.py` (`FusionConnection`) | Used only by the deprecated `--mode socket` sidecar | Removed with the TCP socket and sidecar |
+| `src/autodesk_fusion_mcp/server.py` | Stdio server for `--mode mock` (stays) and the deprecated `--mode socket` branch | Mock stays; socket branch and warning removed |
+| `src/autodesk_fusion_mcp/connection.py` (`FusionConnection`) | Used only by the deprecated `--mode socket` sidecar | Removed |
 | `scripts/health_check.py` | Polls `health` through the HTTP endpoint | Stays; same exit-code contract |
 | `scripts/reload_addin.py` | Reloads through HTTP: `execute_code` reads the loaded path, one `execute_code` call finds the bridge and invokes `reload_handler` on the main thread, then `execute_code` verifies it | Stays; `reload_handler` remains an internal main-thread command |
 | `scripts/check_fusion_api.py` | Runs the `adsk` audit through HTTP `execute_code` | Stays |
 | `scripts/install-addon.sh` | Prints the HTTP endpoint and notes the TCP deprecation | Stays |
 | `devcontainer/fusion-mcp-bridge.ps1` | Defaults to the HTTP port `9877` | Stays |
 | `devcontainer/fusion-mcp-wrapper.sh` | Legacy TCP relay/wrapper for 0.23.x clients; warns on stderr | Removed; point the client at `http://host.docker.internal:9877/mcp` |
-| `addon/server/socket_server.py`, `socket_server` reload note | Still listening for 0.23.x compatibility | Removed with TCP in 0.24.0 |
-| `fuzz/fuzz_socket_framing.py` (and its cases in `tests/test_fuzz_targets.py`) | Fuzz the 0.23.x socket framing and token gate | Removed with the socket in 0.24.0; the other three targets' tests stay |
-| `docs/TESTING.md` | Describes HTTP scripts and the deprecated socket | Socket-wording removed with the socket |
-| `--mode socket` | Works with stderr `DeprecationWarning` | Removed |
+| `addon/server/socket_server.py`, `socket_server` reload note | Still listening for 0.23.x compatibility | Removed |
+| `fuzz/fuzz_socket_framing.py` (and its cases in `tests/test_fuzz_targets.py`) | Fuzz the 0.23.x socket framing and token gate | Removed; the other three targets' tests stay |
+| `docs/TESTING.md` | Describes HTTP scripts and the deprecated socket | Socket-wording removed |
+| `--mode socket` | Works with stderr `DeprecationWarning` | Removed; rejected naming the HTTP endpoint |
 | `--mode mock` | Opt-in stdio development fixture | Stays opt-in |
 | `--install-addon`, `--init-token`, `--help` | Work | Stay |
 
 ## Guard
 
-`tests/test_deprecation.py` pins the warning text and the docs: it checks that the
-text names `http://127.0.0.1:9877/mcp` and `0.24.0`, and that
-README/ARCHITECTURE/AGENTS/this page keep the HTTP default and the removal note
-rather than re-advertising the sidecar as the default.  `tests/test_server_protocol.py`
-pins that `--mode socket` writes the warning to stderr only and keeps stdout
-protocol-clean.
+`tests/test_deprecation.py` guards the removal: the removed files are absent, the CLI
+rejects `--mode socket` and a bare invocation with the HTTP endpoint named, and no
+tracked source or doc outside this page, `CHANGELOG.md` and the guard module itself
+advertises the removed transport (the CLI's own rejection line in `server.py` is the
+one allowed mention). `tests/test_server_protocol.py` pins the surviving CLI surface.

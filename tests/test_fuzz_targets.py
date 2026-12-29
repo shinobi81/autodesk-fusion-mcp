@@ -1,6 +1,4 @@
-import errno
 import pathlib
-import socket
 import struct
 import sys
 
@@ -17,7 +15,6 @@ from fuzz import fuzz_hints_classify  # noqa: E402
 from fuzz.fuzz_hints_classify import check, classify  # noqa: E402
 from fuzz.fuzz_hole_geometry import check as check_geom  # noqa: E402
 from fuzz.fuzz_parameter_units import check as check_units  # noqa: E402
-from fuzz.fuzz_socket_framing import check as check_frames  # noqa: E402
 
 
 def test_classify_survives_hostile_text():
@@ -118,111 +115,3 @@ def test_a_non_finite_coordinate_is_not_asserted_against():
     # these three inputs red, and nothing else in this file would.
     for x, y in ((float("inf"), 0.0), (float("-inf"), 0.0), (0.0, float("nan"))):
         check_geom(struct.pack("<5d", 1.0, 0.0, x, y, 0.0))
-
-
-def test_an_http_request_dispatches_nothing():
-    check_frames(b'GET / HTTP/1.1\r\nHost: x\r\n\r\n{"type": "execute_code"}\n')
-
-
-def test_a_peer_that_closed_first_is_still_end_of_input(monkeypatch):
-    """macOS answers ENOTCONN when the peer closed before we signal EOF.
-
-    The HTTP payload makes the handler reply and close its end at once, and on
-    darwin `shutdown(SHUT_WR)` then raises
-    `OSError: [Errno 57] Socket is not connected` out of the target - on one run and
-    not the next, which is how it reads as a flake until it is reproduced. Windows
-    returns quietly from the same call (measured), so no run here reaches it without
-    being told what the other platform does.
-
-    A peer that is already gone has already ended the stream, which is the only
-    thing shutdown was for, so the error is end-of-input rather than a finding: the
-    target owes a verdict, not a traceback. The verdict is still asserted, because
-    `check_frames` *is* `check` - the reply the handler sent before closing is read
-    out of the buffer afterwards.
-    """
-    real_shutdown = socket.socket.shutdown
-    signalled: list[int] = []
-
-    def enotconn(sock, how):
-        # Only the end-of-input signal is redone; the force-out path after
-        # `join` keeps its real shutdown, so this test cannot mask it.
-        if how != socket.SHUT_WR:
-            return real_shutdown(sock, how)
-        signalled.append(how)
-        raise OSError(errno.ENOTCONN, "Socket is not connected")
-
-    monkeypatch.setattr(socket.socket, "shutdown", enotconn)
-
-    check_frames(b'GET / HTTP/1.1\r\nHost: x\r\n\r\n{"type": "execute_code"}\n')
-
-    # Without this the test would keep passing if the target stopped signalling
-    # end-of-input altogether - a green run proving nothing, since the stub would
-    # simply never fire.  Two signals for the two connections the target opens: the
-    # ungated pass and the token-armed one, since this payload cannot carry the token.
-    assert signalled == [socket.SHUT_WR, socket.SHUT_WR]
-
-
-def test_a_payload_that_opens_with_the_handshake_is_exempt_from_the_gate_check():
-    """The token-armed pass has one true branch, and it needs a test or it is dead.
-
-    A payload that *leads* with the armed handshake is accepted by the gate, so the
-    target must not assert that nothing reached the bridge.  Both spellings the add-in
-    accepts: the exact frame, and the same frame with a key it ignores.
-    """
-    check_frames(b'{"type": "auth", "token": "' + b"a" * 64 + b'"}\n{"type": "ping"}\n')
-    check_frames(
-        b'{"type": "auth", "token": "' + b"a" * 64 + b'", "x": 1}\n{"type": "ping"}\n'
-    )
-
-
-def test_a_partial_frame_that_parses_is_dispatched_once():
-    # No trailing newline, but the handler's raw-JSON fallback dispatches the
-    # residual buffer when it parses, so this is a frame, not a refusal.
-    check_frames(b'{"type": "ping"}')
-
-
-def test_a_bad_line_after_a_good_one_stops_dispatch():
-    check_frames(b'{"type": "ping"}\nnot json\n{"type": "ping"}\n')
-
-
-def test_clean_frames_all_dispatch():
-    check_frames(b'{"type": "ping"}\n{"type": "get_scene_info"}\n')
-
-
-def test_an_empty_payload_is_not_an_error():
-    # atheris feeds b"" first: no complete line, so no dispatch and no reply.
-    check_frames(b"")
-
-
-def test_blank_lines_are_not_frames():
-    for data in (b"\n\n\n", b"   \n  \n"):
-        check_frames(data)
-
-
-def test_a_frame_without_a_trailing_newline_is_still_a_frame():
-    # Same fallback arm, with a bare number: json.loads accepts a top-level
-    # scalar, so b"123" reaches the bridge too.
-    check_frames(b"123")
-
-
-def test_a_line_is_stripped_before_it_is_parsed():
-    # \x0c is not JSON whitespace but bytes.strip() removes it, so the handler
-    # dispatches this line: a target parsing the raw line would call it bad.
-    check_frames(b"\x0c{}\x0c\n")
-
-
-def test_a_truncated_residual_dispatches_nothing():
-    # No newline, so this is a residual rather than a line, and it does not
-    # parse: the handler's no-newline fallback ignores an incomplete buffer and
-    # closes silently. Nothing is dispatched and no reply is owed -- calling it
-    # a bad line instead would demand an "Invalid JSON" reply that never comes.
-    check_frames(b'{"type": "ping"')
-
-
-def test_a_line_that_is_not_text_dispatches_nothing():
-    # json.loads fails on UTF-8 before it ever tries JSON, so these bytes are
-    # refused. Whether a reply follows is undecided -- the handler currently
-    # closes silently -- and the target must stay green either way, so only the
-    # dispatch side is pinned here.
-    check_frames(b"\x80 not text\n")
-    check_frames(b'{"type": "ping"}\n\x80 not text\n')

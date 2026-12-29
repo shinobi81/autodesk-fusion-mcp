@@ -145,7 +145,7 @@ class TestRequireFinite:
     """A non-finite value has to be refused before it reaches Fusion.
 
     ``json.loads`` accepts the non-standard ``Infinity`` and ``NaN`` literals,
-    so a socket client can deliver one; written through, it becomes the
+    so a direct caller can deliver one; written through, it becomes the
     expression ``"inf mm"``, which Fusion rejects as an opaque API error.
     """
 

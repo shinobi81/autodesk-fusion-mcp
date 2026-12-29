@@ -1,4 +1,4 @@
-"""Structured error type shared by both of the package's transports."""
+"""Structured error type shared by the HTTP client and the MCP server layer."""
 
 from __future__ import annotations
 

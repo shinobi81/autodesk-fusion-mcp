@@ -348,8 +348,8 @@ def test_mock_accepts_the_two_it_documents():
 def test_shell_refuses_a_thickness_fusion_cannot_honour(bound_handler, thickness):
     """A wall thickness of zero, negative, NaN or infinity never reaches Fusion.
 
-    The schema says ``minimum: 0.001``, but the socket takes anything a client
-    sends - ``json.loads`` accepts ``NaN`` and ``Infinity`` - and Fusion answers a
+    The schema says ``minimum: 0.001``, but a direct caller bypasses the gate -
+    ``json.loads`` accepts ``NaN`` and ``Infinity`` - and Fusion answers a
     wall it cannot honour with ``3 : Some input argument is invalid.``, which used to
     arrive as UNKNOWN with no hints.  Refusing here names the field,
     and the hints give the unit.
