@@ -157,18 +157,6 @@ def test_send_refuses_before_mock_runs():
     assert "mode" not in result
 
 
-def test_send_refuses_before_connecting(monkeypatch):
-    """Socket mode is gated too: the refusal never opens a connection."""
-
-    def _explode(*_args, **_kwargs):
-        raise AssertionError("the gate must refuse before get_connection")
-
-    monkeypatch.setattr(server, "get_connection", _explode)
-    result = server._send("socket", "export_stl", {})
-    assert result["ok"] is False
-    assert result["error_kind"] == "INVALID_INPUT"
-
-
 class TestGateMessage:
     """The constraint shapes the schema declares, in the add-in's voice."""
 

@@ -1194,7 +1194,7 @@ class TestHandle:
 
         result = reporting.handle(
             {"confirmed": True, "draft_id": draft["draft_id"]},
-            mode="socket",
+            mode="http",
             repo="shinji/repo",
             run=_no_run,
             post=_no_post,
@@ -1234,7 +1234,7 @@ class TestHandle:
 
         result = reporting.handle(
             {"confirmed": True, "draft_id": draft["draft_id"]},
-            mode="socket",
+            mode="http",
             repo="shinji/repo",
             run=run,
             post=_no_post,
@@ -1267,7 +1267,7 @@ class TestHandle:
 
         result = reporting.handle(
             {"confirmed": True, "draft_id": draft["draft_id"]},
-            mode="socket",
+            mode="http",
             repo="shinji/repo",
             run=_no_run,
             post=post,
@@ -1287,7 +1287,7 @@ class TestHandle:
 
         result = reporting.handle(
             {"confirmed": True, "draft_id": draft["draft_id"]},
-            mode="socket",
+            mode="http",
             repo="shinji/repo",
             run=_no_run,
             post=lambda *args: (201, {"number": 5}),

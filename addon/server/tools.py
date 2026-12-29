@@ -2776,7 +2776,7 @@ TOOLS: list[dict] = [
         (
             "Health check that runs on Fusion's main thread: the app version, the open "
             "document and how many commands are queued. Answers only when the main "
-            "thread is actually executing work - ping answers from the socket thread, "
+            "thread is actually executing work - ping answers from the HTTP handler, "
             "so a wedged Fusion still replies to it."
         ),
     ),
@@ -2923,7 +2923,7 @@ TOOLS: list[dict] = [
 #: Tools each transport answers itself, so no CommandHandler command carries them:
 #: ``report_issue`` files a GitHub issue and never touches Fusion.
 #: ``tests/test_addon_sync.py`` subtracts this set from the handler-drift guards and
-#: checks that both the stdio sidecar's ``_send`` and the embedded HTTP endpoint
+#: checks that both mock mode's ``_send`` and the embedded HTTP endpoint
 #: intercept every name in it.
 SERVER_LOCAL_TOOLS: frozenset[str] = frozenset({"report_issue"})
 
@@ -2968,7 +2968,7 @@ _IDEMPOTENT = _READ_ONLY | {
 for _t in TOOLS:
     _name = _t["name"]
     # One loop rather than 107 schema edits: the gate validates every tool against
-    # this dict, and a client that skips the gate to reach :9876 directly must not
+    # this dict, and a raw HTTP caller that skips the gate must not
     # be the only caller an undeclared argument slips past.  A tool's inputSchema
     # lists every argument it accepts, so anything else is refused by name.
     _t["inputSchema"]["additionalProperties"] = False

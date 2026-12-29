@@ -7,16 +7,14 @@ automation. Two pieces:
 
 1. **Fusion add-in** — runs inside Fusion and serves the embedded Streamable HTTP MCP
    endpoint on `http://127.0.0.1:9877/mcp`; executes commands on the main thread
-2. **MCP server package** (this repo) — `--mode mock` dev fixture, plus the deprecated
-   socket-backed stdio sidecar kept through 0.23.x and removed in 0.24.0
+2. **MCP server package** (this repo) — `--install-addon`, `--init-token`, the
+   `--mode mock` development fixture, and the HTTP client used by scripts; the stdio
+   socket sidecar was removed in 0.24.0
 
 ```text
 MCP client ──Streamable HTTP :9877/mcp──> Fusion Add-in ──CustomEvent──> Main Thread
   (Claude Code,                            <──JSON──                 <──result──
    Codex, Cursor, …)
-
-Deprecated 0.23.x only:
-MCP client ──stdio──> MCP Server ──TCP :9876──> Fusion Add-in
 ```
 
 Fusion's API is not thread-safe, so the add-in dispatches every call to the main thread
@@ -98,11 +96,10 @@ backlog only shrinks: a row nobody can demonstrate is not a tool to merge.
    paragraph is what it answered — nothing derives a cell, so the row and the record stay
    in step only because you wrote both
 
-The MCP server forwards tool calls 1:1 — there is no mapping layer to touch — with one
-documented exception: a tool with its own client-side bound (`health`) needs its own
-short bound in each transport (the embedded HTTP endpoint's `_submit` uses 5 s, and the
-deprecated stdio sidecar has a `FusionConnection.health` method and a branch in
-`server._send`), or an MCP caller gets the generic 45 s and its retries.
+The add-in forwards tool calls 1:1 — there is no mapping layer to touch — with one
+documented exception: `health` has its own short bound (the embedded HTTP endpoint's
+`_submit` uses 5 s instead of the generic 30 s), because its whole point is proving
+the main thread answers.
 
 ## Conventions
 
@@ -114,21 +111,19 @@ deprecated stdio sidecar has a `FusionConnection.health` method and a branch in
   candidate, never answered for whichever came first.
 - **All lengths are centimetres** — Fusion's internal unit. Not millimetres.
 - Wire format is stateless Streamable HTTP JSON-RPC at `http://127.0.0.1:9877/mcp`
-  (default); legacy newline-delimited JSON over TCP `:9876` is deprecated through
-  0.23.x and removed in 0.24.0. `ping` never touches the Fusion API.
+  (default). The legacy stdio sidecar was removed in 0.24.0, and the CLI has no live
+  server mode: `--mode mock` is the opt-in fixture and bare invocation starts no
+  server. `ping` never touches the Fusion API.
 - **A bind other than loopback requires the shared token**; a loopback address
   (`127.0.0.0/8`, `::1`) or `localhost` requires none unless a token is configured, in
-  which case both ends must present it. One secret for the TCP socket and the
-  Streamable HTTP endpoint, both ends: `autodesk-fusion-mcp --init-token` writes 64 hex
-  characters to `~/.autodesk-fusion-mcp-token` (mode `0o600`) with
-  `FUSION_MCP_TOKEN_FILE` overriding the path and `FUSION_MCP_TOKEN` the value. The
-  add-in refuses to start a non-loopback TCP bind without one, and disables a
-  non-loopback HTTP listener without one; the first socket frame must be
-  `{"type": "auth", "token": ...}` and every HTTP request must carry
-  `Authorization: Bearer <token>` (compared with `hmac.compare_digest`), with anything
-  else refused by an `UNAUTHORIZED` envelope/typed 401 before dispatch. The filename,
-  the two variables, the comparison and the refusal factories live once, in
-  `addon/server/token.py`, which `src/autodesk_fusion_mcp/_token.py` imports by path.
+  which case every request must present it. `autodesk-fusion-mcp --init-token` writes
+  64 hex characters to `~/.autodesk-fusion-mcp-token` (mode `0o600`) with
+  `FUSION_MCP_TOKEN_FILE` overriding the path and `FUSION_MCP_TOKEN` the value. A
+  non-loopback `FUSION_MCP_HTTP_HOST` disables the HTTP listener without one, and
+  every HTTP request must carry `Authorization: Bearer <token>` (compared with
+  `hmac.compare_digest`), with anything else refused by a typed 401 before dispatch.
+  The filename, the two variables, the comparison and the refusal factories live once,
+  in `addon/server/token.py`, which `src/autodesk_fusion_mcp/_token.py` imports by path.
 - Errors are data (`ok: false`, `error_kind`, `hints`), never raised across the wire. A
   new failure mode gets a rule in `addon/server/hints.py` — the canonical table, which
   `src/autodesk_fusion_mcp/hints.py` imports by path rather than copying.
@@ -288,10 +283,9 @@ Eight of these say what the caller's next move is:
   library, the Data Panel), once.
 - `SCRIPT_ERROR` — fix the script `execute_code` was handed.
 - `INTERNAL_ERROR` — a bug in the add-in; report it.
-- `UNAUTHORIZED` — the add-in requires the token and this connection/request did not
-  present it (HTTP: `Authorization: Bearer <token>`): run
-  `autodesk-fusion-mcp --init-token` (once), then restart the add-in. Nothing was
-  dispatched, so no design state changed.
+- `UNAUTHORIZED` — the add-in requires the token and this request did not present it
+  (`Authorization: Bearer <token>`): run `autodesk-fusion-mcp --init-token` (once),
+  then restart the add-in. Nothing was dispatched, so no design state changed.
 
 Seven measured behaviours, worth reading instead of guessing:
 

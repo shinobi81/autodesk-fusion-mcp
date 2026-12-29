@@ -269,7 +269,7 @@ def _joint_design(body_counts=(1, 1)) -> FakeDesign:
 
 
 def _result(handler, command: str, **params):
-    """Run *command* through the dispatch envelope, as the socket does."""
+    """Run *command* through the dispatch envelope, as the HTTP bridge does."""
     return handler.execute_command({"type": command, "params": params})["result"]
 
 

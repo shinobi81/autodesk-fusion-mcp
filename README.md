@@ -25,8 +25,8 @@ joined on top.
   `http://127.0.0.1:9877/mcp`. No sidecar, terminal or Python at runtime: point your MCP
   client at the URL. When a shared token exists, every request must carry
   `Authorization: Bearer <token>` (loopback included).
-- **The TCP socket and the stdio sidecar are deprecated** through 0.23.x and
-  removed in 0.24.0 — move clients to the HTTP URL before then
+- **The stdio sidecar and its TCP transport were deprecated in 0.23.0** and are
+  removed in 0.24.0 — clients use the HTTP URL
   ([docs/DEPRECATIONS.md](docs/DEPRECATIONS.md)).
 
 Older releases are in [CHANGELOG.md](CHANGELOG.md).
@@ -143,9 +143,8 @@ claude mcp add --transport http autodesk-fusion-mcp http://127.0.0.1:9877/mcp
 
 </details>
 
-A legacy stdio client still configured against the old TCP sidecar keeps working
-against a 0.23.x add-in, but that path is deprecated and removed in 0.24.0; move every
-client to the HTTP URL ([docs/DEPRECATIONS.md](docs/DEPRECATIONS.md)).
+A client still configured for the pre-0.23 stdio sidecar must use the HTTP URL; that
+sidecar was removed in 0.24.0 ([docs/DEPRECATIONS.md](docs/DEPRECATIONS.md)).
 
 ### Across machines (LAN)
 
@@ -154,17 +153,12 @@ The default listener is the embedded Streamable HTTP endpoint
 Fusion and the MCP client are on different hosts, bind it on the **Fusion host**
 before Fusion starts — for example `FUSION_MCP_HTTP_HOST=0.0.0.0` or the LAN IP — and
 point the client at `http://192.168.1.42:9877/mcp` with the shared token below. The
-token gates non-loopback HTTP since #303, so the LAN setup does not need the legacy
-TCP socket.
+token gates non-loopback HTTP since #303, so the LAN setup uses the HTTP endpoint and
+that shared token.
 
-The legacy TCP listener (`FUSION_MCP_HOST` / `FUSION_MCP_PORT`, default
-`127.0.0.1:9876`) remains through 0.23.x for a 0.22.x sidecar and is removed in 0.24.0;
-those variables are the TCP client's and do not configure the HTTP endpoint. See
-[docs/DEPRECATIONS.md](docs/DEPRECATIONS.md).
-
-**Any bind other than loopback requires the shared token.** Both listeners use the same
-file and environment variables — there is no second secret. Create it once, on either
-host, then copy the file (or the value) to the other one:
+**Any bind other than loopback requires the shared token.** The endpoint uses one file
+and one pair of environment variables. Create it once, on either host, then copy the
+file (or the value) to the other one:
 
 ```bash
 autodesk-fusion-mcp --init-token        # ~/.autodesk-fusion-mcp-token, mode 0600
@@ -176,14 +170,12 @@ ACL.
 The add-in and this package's HTTP client read the same file, so a packaged setup has
 nothing to configure per command. An arbitrary HTTP client does not read the file:
 configure it with the URL and `Authorization: Bearer <token>`, taking the value from
-the file (or `FUSION_MCP_TOKEN` on the add-in). A non-loopback TCP bind without a token
-refuses to start the add-in; a non-loopback `FUSION_MCP_HTTP_HOST` without one disables
-only the HTTP listener (logged and shown in a message box, naming `--init-token`) while
-add-in startup and TCP continue. When a token exists, the HTTP endpoint requires
-`Authorization: Bearer <token>` on every request before any dispatch (loopback
+the file (or `FUSION_MCP_TOKEN` on the add-in). A non-loopback `FUSION_MCP_HTTP_HOST`
+without a token disables the HTTP listener (logged and shown in a message box, naming
+`--init-token`) while add-in startup continues. When a token exists, the endpoint
+requires `Authorization: Bearer <token>` on every request before any dispatch (loopback
 included); a missing or wrong token gets HTTP `401` and a typed `UNAUTHORIZED` refusal.
-The legacy TCP socket waits for its first-frame handshake with the same token. HTTP
-also keeps `Origin` validation: a request bearing a foreign `Origin` gets `403` once
+HTTP also keeps `Origin` validation: a request bearing a foreign `Origin` gets `403` once
 authenticated, and a missing `Origin` (the normal CLI case) is allowed. Allowed origins
 are the configured host plus `127.0.0.1` and `localhost` at the listener port, so a
 browser client on a LAN bind needs `FUSION_MCP_HTTP_HOST` named to that LAN IP rather
@@ -191,15 +183,15 @@ than `0.0.0.0` for an `Origin` to match. Two environment variables override the 
 `FUSION_MCP_TOKEN_FILE` points somewhere else, and `FUSION_MCP_TOKEN` supplies the
 value itself (containers). `--init-token` refuses to replace an existing token without
 `--force`, and the add-in reads the token once at start-up, so **restart it** after
-rotating. Reloading the add-in is not enough: the socket server, HTTP server and token
-module are not in the reload set, and a rotated value would leave clients presenting a
-token the running server does not hold.
+rotating. Reloading the add-in is not enough: the bridge, HTTP server and token module
+are not in the reload set, and a rotated value would leave clients presenting a token
+the running server does not hold.
 
 Loopback **requires** no token: any loopback address (`127.0.0.0/8`, `::1`) and the name
-`localhost`. A token that exists is required even there, on both listeners, so deleting
-the file, unsetting `FUSION_MCP_TOKEN` (and `FUSION_MCP_TOKEN_FILE`) and restarting is
-how you switch back — both listeners speak the address family a literal host names, so
-`::1` binds IPv6 and `127.0.0.1` IPv4. Neither listener logs or echoes the token value.
+`localhost`. A token that exists is required even there, so deleting the file,
+unsetting `FUSION_MCP_TOKEN` (and `FUSION_MCP_TOKEN_FILE`) and restarting is how you
+switch back — the endpoint speaks the address family a literal host names, so `::1`
+binds IPv6 and `127.0.0.1` IPv4. The endpoint never logs or echoes the token value.
 Still a trusted-LAN design — one shared secret, no TLS — so never bind `0.0.0.0` on a
 host reachable from the internet.
 
@@ -257,8 +249,8 @@ itself.
   thing: which call to run after each family and which reply field settles it.
 - **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** — the main-thread boundary, the
   error envelope, and the semantics that are easy to get wrong.
-- **[docs/DEPRECATIONS.md](docs/DEPRECATIONS.md)** — the 0.23.x HTTP default, the
-  deprecated TCP path and the 0.24.0 removal.
+- **[docs/DEPRECATIONS.md](docs/DEPRECATIONS.md)** — the 0.23.x HTTP default and the
+  0.24.0 removal of the stdio sidecar.
 - **[CHANGELOG.md](CHANGELOG.md)** — what changed between tags.
 
 CI runs these gates on every pull request, and a local change should run them too:
@@ -321,11 +313,10 @@ onto the main thread through a CustomEvent work queue; listener threads block on
 per-call event until the main thread finishes. That is why one operation per tool call
 is a rule, not a preference.
 
-The legacy TCP socket on `127.0.0.1:9876` and the stdio `--mode socket` sidecar
-(`MCP client ←stdio→ sidecar ←TCP 127.0.0.1:9876→ Fusion add-in`) remain through
-0.23.x as a deprecated compatibility path and are removed in 0.24.0. See
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and
-[docs/DEPRECATIONS.md](docs/DEPRECATIONS.md).
+0.24.0 removed the deprecated stdio sidecar and its TCP transport, so the HTTP URL
+above is the only live transport. The migration history and the tooling fate are in
+[docs/DEPRECATIONS.md](docs/DEPRECATIONS.md); the design is in
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Behaviour you should know
 
@@ -333,9 +324,9 @@ The legacy TCP socket on `127.0.0.1:9876` and the stdio `--mode socket` sidecar
 - **One operation per tool call.** Batching crashes the add-in: it is one main-thread work
   item at a time.
 - **Timeouts.** The bridge gives up at 30 s and cancels the queued command, answering a
-  structured `TIMEOUT`; the package's own HTTP and TCP clients wait 45 s on ordinary
-  calls (`health` and `ping` have their own 5 s bounds) so that reply arrives before
-  they give up. **Mutations are never auto-retried** — call
+  structured `TIMEOUT`; the package's HTTP client waits 45 s on ordinary calls
+  (`health` and `ping` have their own 5 s bounds) so that reply arrives before it gives
+  up. **Mutations are never auto-retried** — call
   `get_scene_info` to see whether anything applied before retrying.
 - **`undo` steps the timeline marker back** one feature (synchronous, so it reports
   `verified: true`). The feature stays in the timeline, rolled back rather than
@@ -362,7 +353,8 @@ The legacy TCP socket on `127.0.0.1:9876` and the stdio `--mode socket` sidecar
 - **Structured errors:** `ok: false` with a stable `error_kind` (e.g. `BODY_NOT_FOUND`,
   `PROFILE_NOT_CLOSED`, `NOT_ENTITLED`, `TIMEOUT`), `hints`, and a traceback.
 - **Mock mode:** `--mode mock` returns plausible data with no Fusion running as an
-  opt-in stdio development/rehearsal fixture; it stays after 0.24.0.
+  opt-in stdio development/rehearsal fixture. Running the CLI with no mode starts no
+  server and exits with a usage message naming the HTTP endpoint.
 
 ## Troubleshooting
 
@@ -370,13 +362,12 @@ The legacy TCP socket on `127.0.0.1:9876` and the stdio `--mode socket` sidecar
 | --- | --- |
 | Client cannot reach `http://127.0.0.1:9877/mcp` / `Connection refused` | The add-in isn't running, or its HTTP listener is disabled (for example a non-loopback `FUSION_MCP_HTTP_HOST` without a token). Shift+S → Add-Ins → Run and check `~/autodeskfusionmcp.log`. |
 | HTTP `401` / `UNAUTHORIZED` | A shared token exists, so every HTTP request needs `Authorization: Bearer <token>` on the `http://127.0.0.1:9877/mcp` endpoint (loopback included). Create it with `autodesk-fusion-mcp --init-token` or remove the token file and restart the add-in. |
-| `DeprecationWarning: --mode socket …` on stderr | Expected when the 0.23.x package runs `--mode socket` (an unchanged 0.22.x client keeps working without it). Move the client to the HTTP URL; `--mode socket` and TCP are removed in 0.24.0. |
 | Every call times out | Fusion's main thread is blocked — a modal dialog, or a long computation. |
 | `create_sketch` geometry is offset | You passed `z` to a draw tool; it is ignored. Use `create_sketch(z_offset=…)`. |
 | `NOT_ENTITLED` on `auto_constrain` | Fusion refuses that API for your account. Retrying will not help. |
 | `save_document` answers `saved: true` with `folder: null`, or Fusion raises `3 : Failed to get temporary file` | Fusion's editable-document limit (10 at once on a free/personal plan, per Autodesk's support article *Changes to Autodesk Fusion for personal use*; save failure measured on 2707.1.38): `saveAs` returns true and renames the document, then reading `dataFile` raises, `isSaved` reads false, `isModified` true, and the copy is not persisted. Close or delete documents in Fusion's Data Panel; deleting the project that holds them and restarting Fusion clears a stuck state. Under the guard added in #314, `save_document` answers `saved: true` with `folder: null` instead of raising on the folder lookup. Saving a copy of an already-saved document with `as_name` in that state is refused `WORKSPACE_UNAVAILABLE` before saving. |
-| `os error 32` during `uv sync` | A running MCP stdio server holds `.venv/Scripts/autodesk-fusion-mcp.exe`. Stop it first. |
-| A client shows none of the tools at all | For the HTTP endpoint, check the client URL is `http://127.0.0.1:9877/mcp`. For the deprecated stdio sidecar, the client could not spawn the server. Since 0.16.0 the console script is `autodesk-fusion-mcp`: a `mcp.json` still naming `fusion360-mcp-server` fails silently. Point `command` at the new exe, or use the HTTP URL. <!-- keep: former name --> |
+| `os error 32` during `uv sync` | A running `--mode mock` stdio fixture holds `.venv/Scripts/autodesk-fusion-mcp.exe`. Stop it first. |
+| A client shows none of the tools at all | Check the client URL is `http://127.0.0.1:9877/mcp`. A config still spawning a stdio command does not reach the add-in; since 0.16.0 the console script is `autodesk-fusion-mcp`, and an `mcp.json` still naming `fusion360-mcp-server` fails silently. Use the HTTP URL instead. <!-- keep: former name --> |
 | Direct push to `main` refused | Working as intended — this repo requires a reviewed PR. |
 
 ## Development

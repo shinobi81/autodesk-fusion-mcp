@@ -322,7 +322,7 @@ def test_an_unknown_rule_type_is_refused_as_a_refusal(bound_handler):
 def test_an_undeclared_argument_is_refused_by_the_dispatch(bound_handler):
     """Live: ``create_box(name=...)`` raised ``TypeError`` and the wire said UNKNOWN.
 
-    A client can reach :9876 directly and skip the server's schema gate (D12), so
+    A raw HTTP client can skip the server's schema gate (D12), so
     ``execute_command`` binds the handler's own signature and refuses the mismatch
     as INVALID_INPUT, naming the argument.
     """

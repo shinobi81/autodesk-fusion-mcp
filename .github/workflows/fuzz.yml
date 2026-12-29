@@ -67,7 +67,3 @@ jobs:
 
       - name: Fuzz hole_geometry
         run: uv run --no-sync python -m fuzz.fuzz_hole_geometry -max_total_time=60 -rss_limit_mb=2048
-
-      # 30s, not 60: every iteration allocates a socket pair and a thread.
-      - name: Fuzz socket framing
-        run: uv run --no-sync python -m fuzz.fuzz_socket_framing -max_total_time=30 -rss_limit_mb=2048

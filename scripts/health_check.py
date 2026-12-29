@@ -2,8 +2,7 @@
 """Poll Fusion's main thread and report; never pretend to fix it.
 
 Uses the add-in's embedded Streamable HTTP endpoint (``FUSION_MCP_HTTP_HOST`` /
-``FUSION_MCP_HTTP_PORT``, default ``http://127.0.0.1:9877/mcp``); the legacy TCP socket
-and ``--mode socket`` are deprecated through 0.23.x and removed in 0.24.0.
+``FUSION_MCP_HTTP_PORT``, default ``http://127.0.0.1:9877/mcp``).
 ``ping`` is answered by the HTTP handler thread before a command is queued, so a
 Fusion blocked on a modal dialog still answers ``pong``.  ``health`` is a normal queued
 command: its reply proves the *main thread* executed something, and it carries the app

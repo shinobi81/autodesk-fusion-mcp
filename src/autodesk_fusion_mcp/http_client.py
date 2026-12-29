@@ -1,8 +1,7 @@
 """Client for the add-in's embedded Streamable HTTP MCP endpoint.
 
 The add-in serves MCP over ``POST /mcp`` on ``FUSION_MCP_HTTP_HOST`` /
-``FUSION_MCP_HTTP_PORT`` (default ``127.0.0.1:9877``), separate from the deprecated
-TCP socket's ``FUSION_MCP_HOST`` / ``FUSION_MCP_PORT``.  This module is the package's
+``FUSION_MCP_HTTP_PORT`` (default ``127.0.0.1:9877``).  This module is the package's
 counterpart for scripts and monitoring: it speaks the stateless legacy protocol
 version (``2025-11-25``) with direct JSON-RPC requests and sends
 ``Authorization: Bearer <token>`` whenever the shared token is configured, through the

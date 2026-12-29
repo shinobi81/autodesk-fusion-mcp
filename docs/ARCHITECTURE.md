@@ -37,50 +37,30 @@ explains most of the system's design:
   the item is cancelled and the client gets a structured `TIMEOUT`.
 - **mutations are never retried** — the client cannot know whether the cancelled item
   ran.
-- **a non-loopback bind requires a token** — both listeners expose those tools, so a
-  machine that binds past loopback has to prove it holds a secret. On HTTP every
-  request must present `Authorization: Bearer <token>` and a missing or wrong one gets
-  a typed `401` before dispatch. On the legacy socket the first frame of every
-  connection is `{"type": "auth", "token": ...}`, answered by the socket thread and
-  never queued; anything else gets one `UNAUTHORIZED` envelope and a close. A loopback
-  address or `localhost` requires none, which keeps a single-machine install unchanged;
-  a token that exists is required there too.
-
-## Deprecated compatibility path: TCP socket and stdio sidecar (0.23.x)
-
-Through 0.23.x the add-in **also** starts the legacy TCP socket on `127.0.0.1:9876`
-(`FUSION_MCP_HOST` / `FUSION_MCP_PORT`, unchanged) and the package keeps the
-socket-backed stdio sidecar:
-
-```text
-MCP client ──stdio──▶ src/autodesk_fusion_mcp/server.py ──TCP 127.0.0.1:9876──▶ addon/server/socket_server.py
-```
-
-- `autodesk-fusion-mcp --mode socket` still works and keeps the #253 token behaviour
-  unchanged, but prints a deprecation warning on **stderr only** naming
-  `http://127.0.0.1:9877/mcp` and the **0.24.0** removal. stdout stays the MCP stdio
-  channel.
-- `FusionConnection` / `connection.py` serve only this compatibility path; the dev
-  scripts (`scripts/health_check.py`, `scripts/reload_addin.py`,
-  `scripts/check_fusion_api.py`) use `http_client.py` instead.
-- `--mode mock` is an opt-in stdio development/rehearsal fixture and stays after
-  0.24.0. `--install-addon` and `--init-token` also stay.
-- **0.24.0** removes TCP, `--mode socket`, the socket-backed stdio sidecar,
-  `FusionConnection` and `addon/server/socket_server.py`. Before then every client must
-  use the HTTP URL; see [DEPRECATIONS.md](DEPRECATIONS.md).
+- **a non-loopback bind requires a token** — the endpoint exposes those tools, so a
+  machine that binds past loopback has to prove it holds a secret. Every request must
+  present `Authorization: Bearer <token>` and a missing or wrong one gets a typed
+  `401` before dispatch. A loopback address or `localhost` requires none, which keeps
+  a single-machine install unchanged; a token that exists is required there too.
 
 ## Streamable HTTP endpoint in the add-in
 
-The endpoint is the 0.23.0 default and the canonical MCP surface is shared with the
-legacy sidecar. Every non-`ping` tool command except `report_issue` (served in-process)
-is dispatched through the same `EventBridge` queue; `ping` keeps the bridge's fast path,
-and list/discover/prompt metadata is answered on the HTTP handler thread. The endpoint
-uses the same shared token as the TCP socket (#303): when a token exists every request
-requires `Authorization: Bearer <token>`, loopback included, and a missing or wrong
-token gets `401` with a typed `UNAUTHORIZED` refusal before dispatch. A non-loopback
+The endpoint is the only live transport and carries the canonical MCP surface. Every
+non-`ping` tool command except `report_issue` (served in-process) is dispatched through
+the same `EventBridge` queue; `ping` keeps the bridge's fast path, and
+list/discover/prompt metadata is answered on the HTTP handler thread. The endpoint
+uses the shared token (#303): when a token exists every request requires
+`Authorization: Bearer <token>`, loopback included, and a missing or wrong token gets
+`401` with a typed `UNAUTHORIZED` refusal before dispatch. A non-loopback
 `FUSION_MCP_HTTP_HOST` without a token logs a refusal naming `--init-token`, shows it
-in a message box, and disables the HTTP listener without affecting startup or the
-legacy TCP socket. Loopback with no token needs no header, unchanged.
+in a message box, and disables the HTTP listener without failing startup. Loopback
+with no token needs no header, unchanged.
+
+The package CLI has no live stdio server mode: `--mode mock` is the opt-in development
+fixture, `--install-addon` and `--init-token` are one-shot commands, and a bare
+invocation exits with a usage message naming the endpoint. 0.24.0 removed the
+stdio sidecar and TCP compatibility path; [DEPRECATIONS.md](DEPRECATIONS.md) keeps the
+migration history.
 
 The endpoint serves modern `2026-07-28` requests and legacy handshake clients on the
 same path:
@@ -136,10 +116,9 @@ Rules applied to every version:
 
 | Path | Role |
 | --- | --- |
-| `src/autodesk_fusion_mcp/server.py` | stdio MCP server: `--mode mock` (stays) and the deprecated `--mode socket` branch that wires the canonical surface to the TCP connection and emits the stderr-only warning |
-| `src/autodesk_fusion_mcp/connection.py` | deprecated TCP client, newline-delimited JSON, per-command timeouts; removed with TCP in 0.24.0 |
+| `src/autodesk_fusion_mcp/server.py` | CLI plus the opt-in `--mode mock` stdio server; no live server mode and no TCP client |
 | `src/autodesk_fusion_mcp/http_client.py` | client for the embedded HTTP endpoint used by the health/reload/audit scripts; bearer token and typed errors |
-| `src/autodesk_fusion_mcp/errors.py` | shared structured `FusionError` used by both transports |
+| `src/autodesk_fusion_mcp/errors.py` | shared structured `FusionError` used by the HTTP client and the add-in's error envelope |
 | `src/autodesk_fusion_mcp/tools.py` | package name for the add-in's canonical registry, plus its `mcp.types.Tool` conversion |
 | `src/autodesk_fusion_mcp/reporting.py` | package name for the add-in's canonical `report_issue` module |
 | `src/autodesk_fusion_mcp/_schema_gate.py` | package name for the add-in's stdlib JSON-Schema gate |
@@ -150,7 +129,6 @@ Rules applied to every version:
 | `src/autodesk_fusion_mcp/_token.py` | the shared token: filename, environment variables, comparison and refusals (imported the same way) |
 | `src/autodesk_fusion_mcp/mock.py` | `--mode mock` responses, so the envelope is testable without Fusion |
 | `src/autodesk_fusion_mcp/_canonical.py` | finds the add-in's `server/` directory and imports the canonical modules above through a private namespace package |
-| `addon/server/socket_server.py` | deprecated TCP listener, per-client threads, framing, malformed-input handling, the token handshake; removed in 0.24.0 |
 | `addon/server/http_server.py` | the default transport: stateless Streamable HTTP MCP endpoint (dual-era JSON-RPC, bearer auth, Origin/Accept/header rules, bridge dispatch) |
 | `addon/server/token.py` | the shared token: filename, env names, constant-time comparison and the refusal factories (imported the same way) |
 | `addon/server/event_bridge.py` | CustomEvent bridge and the work queue |
@@ -169,9 +147,9 @@ finds the add-in's `server/` directory and imports the canonical modules through
 beside the package inside a wheel, beside `src/` in a checkout. They are one object,
 not a copy, and `tests/test_shared_tables.py` fails if the two ever become two objects.
 `token.py`, `tools.py`, `schema_gate.py`, `mcp_surface.py` and `reporting.py` are
-imported that way for the same reason: both transports must agree on the tool
-contract, the refusal wording, the payload shape and the report journal, and only one
-copy can guarantee that.
+imported that way for the same reason: the HTTP endpoint and mock mode must agree on
+the tool contract, the refusal wording, the payload shape and the report journal, and
+only one copy can guarantee that.
 
 ## The error envelope
 

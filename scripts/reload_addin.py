@@ -24,18 +24,17 @@ afterwards.  ``--check`` changes nothing and stops on the same mismatch.
 
 The script speaks to the add-in's embedded Streamable HTTP endpoint
 (``FUSION_MCP_HTTP_HOST`` / ``FUSION_MCP_HTTP_PORT``, default
-``http://127.0.0.1:9877/mcp``), not the deprecated TCP socket.  ``reload_handler`` is
-an internal main-thread command rather than an MCP tool, so the reload is sent as one
-``execute_code`` call that locates the running add-in's bridge and invokes
-``reload_handler`` on Fusion's main thread.
+``http://127.0.0.1:9877/mcp``).  ``reload_handler`` is an internal main-thread command
+rather than an MCP tool, so the reload is sent as one ``execute_code`` call that
+locates the running add-in's bridge and invokes ``reload_handler`` on Fusion's main
+thread.
 
 ``reload_handler`` re-executes ``RELOAD_ORDER``: the sibling modules a handler module
 imports at module scope, the canonical MCP surface modules (``tools``, ``schema_gate``,
 ``mcp_surface``, ``reporting``), then ``COMMAND_MODULES``, that list being base first
 and ``command_handler`` last.  It does **not** reload ``event_bridge``,
-``socket_server``, ``http_server`` or ``token`` (nor the entry module
-``AutodeskFusionMCP.py``): a change in any of them still needs the add-in stopped and
-restarted.
+``http_server`` or ``token`` (nor the entry module ``AutodeskFusionMCP.py``): a
+change in any of them still needs the add-in stopped and restarted.
 """
 
 from __future__ import annotations
@@ -293,7 +292,7 @@ def main(argv: list[str] | None = None) -> int:
                 return 1
             print(f"reloaded: {', '.join(RELOAD_ORDER)}")
             print(
-                "  not reloaded: event_bridge, socket_server, http_server, token "
+                "  not reloaded: event_bridge, http_server, token "
                 "(restart the add-in for those, and for a new token)"
             )
             # Read again: the comparison is against the class the reload produced, not
@@ -328,8 +327,7 @@ def main(argv: list[str] | None = None) -> int:
         print(
             "\nThe running class is not these files. Reload with "
             "`uv run python scripts/reload_addin.py`, or restart the add-in if the "
-            "change is in event_bridge.py, socket_server.py, http_server.py or "
-            "token.py.",
+            "change is in event_bridge.py, http_server.py or token.py.",
             file=sys.stderr,
         )
         return 1

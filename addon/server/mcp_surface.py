@@ -1,4 +1,4 @@
-"""MCP payload definitions shared by the embedded endpoint and the stdio sidecar.
+"""MCP payload definitions shared by the embedded endpoint and mock stdio mode.
 
 Stdlib only: everything here runs inside Fusion's interpreter as well as the package.
 Results are plain MCP wire dictionaries (``content``/``isError``, resource and prompt

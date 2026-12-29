@@ -30,13 +30,11 @@ user's design or machine are prioritised.
 - **Loopback is trusted by design; any other bind requires the shared token.** On
   `127.0.0.1` any local process can call any tool, including `execute_code`, which runs
   arbitrary Python inside Fusion — a deliberate local-trust model, documented in
-  `AGENTS.md`. The default transport is the add-in's embedded Streamable HTTP endpoint
-  on `127.0.0.1:9877/mcp`; the legacy TCP socket on `127.0.0.1:9876` and `--mode
-  socket` are deprecated through 0.23.x and removed in 0.24.0. A bind other than
-  loopback (`FUSION_MCP_HOST=0.0.0.0`, `FUSION_MCP_HTTP_HOST=0.0.0.0` or a LAN address)
-  needs a token created by `autodesk-fusion-mcp --init-token`: the TCP socket refuses
-  to start without one, and the HTTP listener disables itself without one. With one,
-  every TCP connection must present the handshake and every HTTP request must present
+  `AGENTS.md`. The transport is the add-in's embedded Streamable HTTP endpoint on
+  `127.0.0.1:9877/mcp`; the legacy stdio sidecar and its TCP socket were removed in
+  0.24.0. A bind other than loopback (`FUSION_MCP_HTTP_HOST=0.0.0.0` or a LAN address)
+  needs a token created by `autodesk-fusion-mcp --init-token`, and the HTTP listener
+  disables itself without one. With one, every HTTP request must present
   `Authorization: Bearer <token>` before a command is dispatched. It is one shared
   secret: no TLS, no per-client identity, no rate limiting. A listener found reachable
   from another machine *without* a token is the vulnerability — report that deployment,

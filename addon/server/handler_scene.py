@@ -821,7 +821,7 @@ class SceneCommands(_Contract):
         """Answer from the main thread: the app's version, the open document, the queue.
 
         Runs only through the work queue, so a reply proves the main thread executed
-        something - unlike ``ping``, which the socket thread answers without touching
+        something - unlike ``ping``, which the HTTP handler answers without touching
         Fusion.  No document is not a failure: "answering, and nothing is open" is a
         different fact from "wedged".
         """

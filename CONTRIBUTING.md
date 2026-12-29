@@ -11,9 +11,8 @@ Two pieces:
    HTTP MCP endpoint (`http://127.0.0.1:9877/mcp`) and executes commands on the main
    thread through a CustomEvent bridge.
 2. **MCP server package** (`src/autodesk_fusion_mcp/`) — ships `--install-addon`,
-   `--init-token`, the `--mode mock` development fixture, the HTTP client used by dev
-   scripts, and the deprecated stdio socket sidecar kept through 0.23.x and removed in
-   0.24.0.
+   `--init-token`, the `--mode mock` development fixture, and the HTTP client used by
+   dev scripts. 0.24.0 removed the deprecated stdio socket sidecar.
 
 A change usually touches both, plus a mock handler and tests. See
 [docs/DEPRECATIONS.md](docs/DEPRECATIONS.md) for the 0.23.x migration window.
@@ -34,9 +33,7 @@ Optional, for live testing against Fusion:
 
 1. Fusion → **Utilities → Add-Ins → Add** → point at `addon/AutodeskFusionMCP.manifest`
 2. Run it; the add-in serves the embedded endpoint at `http://127.0.0.1:9877/mcp`
-3. `uv run python scripts/health_check.py` should report `ok` (the deprecated
-   `uv run autodesk-fusion-mcp --mode socket` sidecar also still works in 0.23.x and
-   warns on stderr)
+3. `uv run python scripts/health_check.py` should report `ok`
 
 **Windows note:** `uv run` rebuilds the package when `pyproject.toml` changes, and Windows
 will not let it replace `.venv/Scripts/autodesk-fusion-mcp.exe` while a running MCP server

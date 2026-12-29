@@ -36,17 +36,6 @@ Windows Firewall inbound rule scoped to the Docker subnet only. Both rules persi
 across reboots. There is no relay process or wrapper script in the devcontainer for
 the default HTTP setup.
 
-### Legacy TCP setup (0.23.x only)
-
-A client still using the deprecated 0.22.x stdio sidecar can point at
-`devcontainer/fusion-mcp-wrapper.sh` and run the bridge script with `-Port 9876`.
-The wrapper starts a TCP relay for `localhost:9876` and execs
-`uvx autodesk-fusion-mcp --mode socket`; it warns on stderr because the TCP socket,
-`--mode socket` and the wrapper are removed in 0.24.0. Migrate to the HTTP URL above
-before then ([../docs/DEPRECATIONS.md](../docs/DEPRECATIONS.md)). Remove old TCP
-portproxy/firewall rules with `.\devcontainer\fusion-mcp-bridge.ps1 -Port 9876 -Remove`
-(the default `-Remove` now targets 9877).
-
 ## Setup
 
 ### 1. Install the Fusion add-in (Windows)
@@ -157,8 +146,7 @@ and carries `status: pong`, you're connected end-to-end.
 - **Docker Desktop** on Windows (populates `host.docker.internal`)
 - The Fusion add-in installed and running on Windows, with its Streamable HTTP endpoint
   on `127.0.0.1:9877`
-- No `uv`, Python or wrapper script is needed in the container for the HTTP setup; the
-  legacy TCP wrapper (0.23.x only) still needs `uv` and Python 3.14+.
+- No `uv`, Python or wrapper script is needed in the container for the HTTP setup.
 
 ## Troubleshooting
 
@@ -169,7 +157,6 @@ and carries `status: pong`, you're connected end-to-end.
 | HTTP `401` | Token configured; client did not send it | Configure `Authorization: Bearer <token>` or remove the token file and restart the add-in |
 | Client shows no tools | Client URL not `http://host.docker.internal:9877/mcp` | Fix the client URL |
 | Bridge script: no Docker adapters found | Docker Desktop not running, or unusual network setup | Check `Get-NetIPAddress` shows a 172.16–31.x adapter |
-| `DeprecationWarning: devcontainer TCP wrapper` | Old stdio wrapper configured | Move the client to the HTTP URL; wrapper removed in 0.24.0 |
 
 ## Why not bind the add-in to 0.0.0.0?
 

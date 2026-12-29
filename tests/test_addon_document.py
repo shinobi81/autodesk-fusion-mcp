@@ -166,7 +166,7 @@ def test_an_unsupported_design_type_is_refused_with_a_kind(bound_handler):
     """The guard behind the gate: only an MCP caller is refused before this point.
 
     Spec D12 keeps the add-in's own checks behind the schema gate, because a client
-    can talk to ``:9876`` directly.  Without a test here the guard could be deleted
+    can call over raw HTTP.  Without a test here the guard could be deleted
     again and no suite would notice — the direct-wire caller would be told
     ``{"value": null, "ok": true}`` for a switch that never happened.
     """
