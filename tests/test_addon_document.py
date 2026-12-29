@@ -27,6 +27,8 @@ are handed to the fake by the test and are marked where they are asserted.
 
 from __future__ import annotations
 
+from typing import cast
+
 import pytest
 
 from addon.server import fusion_api
@@ -755,16 +757,15 @@ def test_as_name_on_a_saved_document_with_no_data_file_is_refused(bound_handler)
 def test_as_name_refuses_when_the_saved_documents_parent_folder_raises(bound_handler):
     """Reading parentFolder is guarded: a Fusion error is a typed refusal."""
 
-    class _RaisingDataFile(FakeDataFile):
-        def __init__(self):
-            pass
+    class _RaisingDataFile:
+        """Duck-typed DataFile stub: only parentFolder is read, and it raises."""
 
         @property
         def parentFolder(self):
             raise RuntimeError("3 : the data folder is not available")
 
     document = FakeDocument("Plate", is_saved=True)
-    document.dataFile = _RaisingDataFile()
+    document.dataFile = cast(FakeDataFile, _RaisingDataFile())
     handler = _saving_handler(bound_handler, document)
 
     with pytest.raises(addon_hints.Refusal) as raised:
