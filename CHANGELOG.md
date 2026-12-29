@@ -10,11 +10,12 @@ and published; they are the fork history.
 ## [0.24.0] - 2026-12-29
 
 A **minor**: #315 adds the `create_base_flange` tool (the minor row's "a tool added"
-case), and #323 removes the legacy TCP socket, `FusionConnection` and the socket's
-`--mode socket`/`--host`/`--port` CLI arguments, the transport 0.23.0 deprecated for
-one minor - a caller has to change. #314 (an optional `as_name` argument added;
-save-document refusals and `dataFile` reads fixed, with a whitespace-only `name` no
-longer echoed as `name_ignored` - a fix, not a contract break) and #319 (the
+case), and #323 removes the legacy TCP socket, `FusionConnection` and the
+`--mode socket`/`--host`/`--port` CLI arguments that went with it; 0.23.0 deprecated
+that transport for one minor - a caller has to change. #314 (an optional `as_name`
+argument added; save-document refusals and `dataFile` reads fixed, with a
+whitespace-only `name` no longer echoed as `name_ignored` - a fix, not a contract
+break) and #319 (the
 editable-document-limit failure now gets its own `FUSION_REFUSED` hints instead of
 the generic numbered fallback) are patches; #321 (corrects the `undo` description
 and mutation reason, no behaviour change) would be at most a patch. #313 (README
