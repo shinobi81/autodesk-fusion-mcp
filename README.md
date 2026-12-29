@@ -12,7 +12,7 @@ with failures returned as structured data instead of exceptions.
 
 ![render_view frames of a part built through the server](docs/images/demo.gif)
 
-Three real `render_view` frames from Fusion 2707.1.38, a part built through the
+Real `render_view` frames from Fusion 2707.1.38 showing a part built through the
 server's tools (not a screen recording of a prompt): a 10×6 cm plate extruded 1.5 cm,
 its four vertical edges filleted at 1 cm, then a 3 cm-diameter boss extruded 2 cm and
 joined on top.
@@ -35,7 +35,7 @@ Older releases are in [CHANGELOG.md](CHANGELOG.md). This block is replaced each 
 
 The add-in is the only half at runtime: install it once, then point your MCP client at
 `http://127.0.0.1:9877/mcp`. Community Store installs and updates it inside Fusion
-without a shell; `uvx` installs the pinned tag.
+without a shell; Option B installs the add-in from the pinned tag with `uvx`.
 
 ### Option A: Community Store (installs and updates inside Fusion)
 
@@ -330,8 +330,9 @@ The legacy TCP socket on `127.0.0.1:9876` and the stdio `--mode socket` sidecar
 - **One operation per tool call.** Batching crashes the add-in: it is one main-thread work
   item at a time.
 - **Timeouts.** The bridge gives up at 30 s and cancels the queued command, answering a
-  structured `TIMEOUT`; the package's own HTTP and TCP clients wait 45 s so that reply
-  arrives before they give up. **Mutations are never auto-retried** — call
+  structured `TIMEOUT`; the package's own HTTP and TCP clients wait 45 s on ordinary
+  calls (`health` and `ping` have their own 5 s bounds) so that reply arrives before
+  they give up. **Mutations are never auto-retried** — call
   `get_scene_info` to see whether anything applied before retrying.
 - **`undo` steps the timeline marker back** one feature (synchronous, so it reports
   `verified: true`). The feature stays in the timeline, rolled back rather than

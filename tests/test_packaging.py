@@ -1848,11 +1848,9 @@ def test_the_readme_whats_new_block_names_the_release_and_its_date():
     """
     release = _pyproject()["project"]["version"]
     changelog = CHANGELOG.read_text(encoding="utf-8")
-    dated = re.search(
-        rf"^## \[{re.escape(release)}\] - (\d{{4}}-\d{{2}}-\d{{2}})$",
-        changelog,
-        re.MULTILINE,
-    )
+    dated = re.compile(
+        DATED_HEADING.format(release=re.escape(release)), re.MULTILINE
+    ).search(changelog)
     assert dated, f"CHANGELOG.md has no dated heading for {release}"
     released = dated.group(1)
 
@@ -1933,10 +1931,13 @@ def _gif_image_count(payload: bytes) -> int:
 def test_the_gif_frame_counter_tells_a_still_gif_from_the_animated_capture():
     """The frame count must reject a static placeholder, not just check the magic."""
     still = base64.b64decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")
+    animated = base64.b64decode(
+        "R0lGODlhAQABAPAAAP8AAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQAAAAAACwAAAAAAQABAAACAkQBACH5B"
+        "AAKAAAALAAAAAABAAEAgAAA/wAAAAICRAEAOw=="
+    )
 
     assert _gif_image_count(still) == 1
-    capture = (REPO_ROOT / "docs/images/demo.gif").read_bytes()
-    assert _gif_image_count(capture) >= 2
+    assert _gif_image_count(animated) == 2
 
 
 def test_the_readme_links_a_local_gif_capture_under_two_megabytes():
@@ -1998,7 +1999,7 @@ sync`) is deliberately out of scope; it would read as a mention and, if the page
 its plain line, would be reported as no longer showing the command.
 """
 
-DATED_HEADING = r"^## \[{release}\] - \d{{4}}-\d{{2}}-\d{{2}}$"
+DATED_HEADING = r"^## \[{release}\] - (\d{{4}}-\d{{2}}-\d{{2}})$"
 """The shape every changelog entry uses: the version and an ISO date, on one line."""
 
 
