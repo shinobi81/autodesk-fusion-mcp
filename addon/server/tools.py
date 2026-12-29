@@ -592,10 +592,12 @@ TOOLS: list[dict] = [
         (
             "Step the design back one operation. Parametric designs move the "
             "timeline marker back one step (synchronous and verified; the "
-            "feature stays in the timeline, suppressed, and returns if you roll "
-            "forward). Direct designs issue Fusion's asynchronous undo command "
-            "and report undone: 'issued', verified: false — confirm with "
-            "get_scene_info. Reports undone: false when there is nothing to undo."
+            "feature stays in the timeline, rolled back rather than suppressed — "
+            "applied: false, is_suppressed: false — and returns when "
+            "set_timeline_position rolls the marker forward). Direct designs "
+            "issue Fusion's asynchronous undo command and report undone: "
+            "'issued', verified: false — confirm with get_scene_info. Reports "
+            "undone: false when there is nothing to undo."
         ),
     ),
     # ── code execution ───────────────────────────────────────────────
