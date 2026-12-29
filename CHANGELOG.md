@@ -7,11 +7,11 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 Versions before 0.3.0 use the shared date 2026-11-01, the day this project was tagged
 and published; they are the fork history.
 
-## [0.23.0] - 2026-12-28
+## [0.23.0] - 2026-12-29
 
 A **minor**: #307 makes the add-in serve MCP itself over a stateless Streamable HTTP
-endpoint - a new caller-facing capability beside the unchanged TCP one, the "a tool
-added" row - #309 requires `Authorization: Bearer <token>` on requests to it
+endpoint - a new caller-facing capability beside the unchanged TCP one (the minor
+row's "a tool added" case); #309 requires `Authorization: Bearer <token>` on it
 whenever the shared token exists (loopback included), and #310 opens a one-minor
 deprecation window for the TCP socket and `--mode socket` while moving the repo's
 `scripts/` from TCP to HTTP. #306 (the MCP surface made canonical in the add-in) has
@@ -49,10 +49,10 @@ tooling), #297, #299 and #305 (tests), and #298, #304 and #308 (docs) would be
   HTTP listener (logged, and a message box naming `--init-token`), while startup and
   the legacy TCP listener continue.
 - **The Community Store zip in every release** (#254, #295). `release.yml` builds
-  `AutodeskFusionMCP-v<tag>.zip` from `git ls-files addon` under the manifest's stem,
-  refuses a tag that does not name the manifest version, checks the zip against the
-  same tracked-file list as the wheel and sdist, and attests it alongside them - the
-  five release assets.
+  `AutodeskFusionMCP-vX.Y.Z.zip` from `git ls-files addon` under the manifest's
+  stem, refuses a tag that does not name the manifest version, checks the zip
+  against the same tracked-file list as the wheel and sdist, and attests it alongside
+  them - the five release assets.
 - **`docs/DEPRECATIONS.md`** records the one-minor migration window (#255, #302,
   #310): the HTTP default, the deprecated socket, per-path tooling fate and
   migration steps.
@@ -75,9 +75,10 @@ tooling), #297, #299 and #305 (tests), and #298, #304 and #308 (docs) would be
   `--mode socket` and prints a stderr-only `DeprecationWarning` naming
   `http://127.0.0.1:9877/mcp` and the 0.24.0 removal; `--mode mock` remains an opt-in
   development fixture. TCP, `--mode socket`, `FusionConnection` and the devcontainer
-  TCP wrapper are removed in 0.24.0. README, ARCHITECTURE, AGENTS, SECURITY, SUPPORT,
+  TCP wrapper are removed in 0.24.0. README, ARCHITECTURE, AGENTS, SECURITY,
   TESTING, the devcontainer bridge (defaults to HTTP `9877`), `install-addon.sh` and
-  `llms.txt` now describe the HTTP endpoint as the default.
+  `llms.txt` now describe the HTTP endpoint as the default; SUPPORT covers both
+  listeners.
 
 ### Fixed
 
@@ -90,13 +91,14 @@ tooling), #297, #299 and #305 (tests), and #298, #304 and #308 (docs) would be
 
 - **The `addon` fakes derive a bounding box** (#185, #299): `FakeRoot` derives
   `boundingBox` from its own bodies and every occurrence tree beside the
-  `physicalProperties` it already derived, so `_snapshot` and `_orient_camera`'s
-  centroid/distance arithmetic run through the fake root.
+  `physicalProperties` it already derived, so `_snapshot`'s bbox and
+  `_orient_camera`'s centroid/distance arithmetic run through the fake root.
 - **`handler_export` coverage** reaches its last two blocks (#187, #305):
   `_scene_center_and_radius` with bodies inside occurrences and `_orient_camera`
   with no design open.
-- **Unjudgeable raise pins are keyed on file and reason** (#206, #297) so a moved or
-  duplicated raise is reported rather than masked.
+- **Unjudgeable raise pins are keyed on file and reason** (#206, #297) so a
+  duplicate raise, or one moved to another file, is reported rather than masked,
+  while an edit above a pinned site does not rewrite the pin.
 - **`docs/TOOLS.md` records resolved body names** for `set_color`, `move_body`,
   `export_stl` and `export_step` (#215, #298), with a fresh `export_step` live
   envelope measured on 2707.1.38.
