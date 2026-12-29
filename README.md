@@ -23,7 +23,7 @@ joined on top.
 
 - **The add-in serves MCP itself** over a stateless Streamable HTTP endpoint at
   `http://127.0.0.1:9877/mcp`. No sidecar, terminal or Python at runtime: point your MCP
-  client at the URL. When a shared token exists, every request carries
+  client at the URL. When a shared token exists, every request must carry
   `Authorization: Bearer <token>` (loopback included).
 - **The TCP socket and the stdio sidecar are deprecated** through 0.23.x and
   removed in 0.24.0 — move clients to the HTTP URL before then
@@ -35,7 +35,7 @@ Older releases are in [CHANGELOG.md](CHANGELOG.md). This block is replaced each 
 
 The add-in is the only half at runtime: install it once, then point your MCP client at
 `http://127.0.0.1:9877/mcp`. Community Store installs and updates it inside Fusion
-without a shell; `uvx` installs the pinned tag from the release.
+without a shell; `uvx` installs the pinned tag.
 
 ### Option A: Community Store (installs and updates inside Fusion)
 
@@ -46,15 +46,15 @@ without a shell; `uvx` installs the pinned tag from the release.
 3. Open **AutodeskFusionMCP** and choose **Install**, then **Run** (enable **Run on
    Startup**). The release's `AutodeskFusionMCP-vX.Y.Z.zip` holds one top-level folder
    named `AutodeskFusionMCP`; that is the folder Fusion loads, so let the Store install
-   it rather than renaming an unpacked archive. Community Store checks for updates at
-   Fusion startup and every 30 minutes and installs a new release's zip.
+   it rather than renaming an unpacked archive. Community Store checks for updates
+   periodically and installs a new release's zip.
 4. Point your MCP client at `http://127.0.0.1:9877/mcp` as in
    [Your MCP client](#your-mcp-client).
 
 ### Option B: uvx (a pinned tag)
 
 ```bash
-# 1. Copy the add-in into Fusion's AddIns folder — from the release, no clone
+# 1. Copy the add-in into Fusion's AddIns folder — from the pinned tag, no clone
 uvx --from 'git+https://github.com/shinobi81/autodesk-fusion-mcp@v0.23.0' autodesk-fusion-mcp --install-addon
 
 # 2. In Fusion: Shift+S → Add-Ins → AutodeskFusionMCP → Run
@@ -65,11 +65,11 @@ uvx --from 'git+https://github.com/shinobi81/autodesk-fusion-mcp@v0.23.0' autode
 #    http://127.0.0.1:9877/mcp
 ```
 
-`uvx` installs the add-in from the wheel of the tag you pin and does not update by
-itself: re-run step 1 from a newer tag to upgrade. Option A updates from Community Store
-instead. Pass `--addin-dir PATH` to install the add-in somewhere else; the add-in serves
-the endpoint on `FUSION_MCP_HTTP_HOST` / `FUSION_MCP_HTTP_PORT` (default `127.0.0.1` /
-`9877`).
+`uvx` installs the add-in from the source at the tag you pin and does not update
+by itself: re-run step 1 from a newer tag to upgrade. Option A updates from Community
+Store instead. Pass `--addin-dir PATH` to install the add-in somewhere else; the add-in
+serves the endpoint on `FUSION_MCP_HTTP_HOST` / `FUSION_MCP_HTTP_PORT` (default
+`127.0.0.1` / `9877`).
 
 Each release publishes the wheel, the sdist, the Community Store zip
 (`AutodeskFusionMCP-vX.Y.Z.zip`), an
@@ -82,14 +82,14 @@ cheaper liveness check; `health` is the one to paste into a bug report.
 
 Requirements: Autodesk Fusion and any MCP client (Claude Code, Codex, Cursor, VS Code,
 …). Python 3.14+ and [uv](https://docs.astral.sh/uv/) are needed only for the one-time
-Option B add-in install from the wheel (or for development); Community Store and the
-runtime endpoint need neither.
+Option B add-in install from the pinned tag (or for development); Community Store and
+the runtime endpoint need neither.
 
 > **Beta.** Pre-1.0: tool behaviour can change between tags. From 0.16.0 this project
-> publishes to PyPI as `autodesk-fusion-mcp`, so `uvx autodesk-fusion-mcp` installs the
-> newest release; pin a tag as in Option B when a run has to be reproducible. The
-> package that used to carry this project's name there is the *upstream* project's
-> 0.1.0, which pins `mcp>=1.0` with no upper bound and breaks under mcp 2.x.
+> publishes to PyPI as `autodesk-fusion-mcp`, so the newest release can be installed
+> with `uvx`; pin a tag as in Option B when a run has to be reproducible. The package
+> that used to carry this project's name there is the *upstream* project's 0.1.0,
+> which pins `mcp>=1.0` with no upper bound and breaks under mcp 2.x.
 >
 > **Upgrading from a release before 0.16.0?** The add-in's folder **and** its id
 > changed with this rename, so Fusion loads the new one as a separate add-in. Delete
@@ -270,8 +270,8 @@ npx --yes markdownlint-cli2 "**/*.md" "#.venv" "#node_modules"
 ```
 
 `tests/test_packaging.py` also guards the claims the repo makes about itself: install
-pins, the tool count, the add-in manifest, the release artifacts and this page's
-What's new block.
+pins, the tool count, the add-in manifest, the release artifacts, and this page's
+What's new block and capture.
 
 ## What it can do
 
@@ -329,16 +329,17 @@ The legacy TCP socket on `127.0.0.1:9876` and the stdio `--mode socket` sidecar
 - **Units are centimetres** — Fusion's internal unit. A "10 mm" wall is `1.0`.
 - **One operation per tool call.** Batching crashes the add-in: it is one main-thread work
   item at a time.
-- **Timeouts.** The bridge gives up at 30 s and cancels the queued command; the client waits
-  45 s so you get a structured `TIMEOUT`. **Mutations are never auto-retried** — call
+- **Timeouts.** The bridge gives up at 30 s and cancels the queued command, answering a
+  structured `TIMEOUT`; the package's own HTTP and TCP clients wait 45 s so that reply
+  arrives before they give up. **Mutations are never auto-retried** — call
   `get_scene_info` to see whether anything applied before retrying.
 - **`undo` steps the timeline marker back** one feature (synchronous, so it reports
   `verified: true`). The feature stays in the timeline, rolled back rather than
   suppressed (`applied: false`, `is_suppressed: false`), so rolling the marker forward
-  restores it — and a feature created while rolled back is inserted at the marker, kept
-  rather than discarded. Direct-mode designs have no timeline, so `undo` issues Fusion's
-  async command and reports `undone: "issued", verified: false` — confirm with
-  `get_scene_info`.
+  restores it — and a feature created while rolled back is inserted at the marker, with
+  the later features kept rather than discarded. Direct-mode designs have no timeline,
+  so `undo` issues Fusion's async command and reports
+  `undone: "issued", verified: false` — confirm with `get_scene_info`.
 - **Sketch draw tools ignore `z`.** Sketch curves live in the sketch plane; a `z` you pass
   is dropped and reported as `ignored_z`. Move the plane instead:
   `create_sketch(z_offset=...)`.
@@ -347,9 +348,9 @@ The legacy TCP socket on `127.0.0.1:9876` and the stdio `--mode socket` sidecar
 ## MCP features
 
 - **Tools** with annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`). Per
-the [MCP Tools spec](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)
-these are untrusted hints unless you trust the server — a read-only hint is not proof a
-call is safe.
+  the [MCP Tools spec](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)
+  these are untrusted hints unless you trust the server — a read-only hint is not proof
+  a call is safe.
 - **Resources:** `autodesk-fusion-mcp://status`, `autodesk-fusion-mcp://design`,
   `autodesk-fusion-mcp://parameters`, plus templates `autodesk-fusion-mcp://body/{name}`
   and `autodesk-fusion-mcp://component/{name}`.
@@ -396,7 +397,7 @@ put the development link back. To copy by hand instead of linking:
 cp -r addon ~/Library/Application\ Support/Autodesk/Autodesk\ Fusion\ 360/API/AddIns/AutodeskFusionMCP
 
 # Windows (PowerShell)
-Copy-Item -Recurse addon "$env:APPDATA\Autodesk\Autodesk Fusion\API\AddIns\AutodeskFusionMCP"
+Copy-Item -Recurse addon "$env:APPDATA/Autodesk/Autodesk Fusion 360/API/AddIns/AutodeskFusionMCP"
 ```
 
 Start with **[CONTRIBUTING.md](CONTRIBUTING.md)**; architecture and tool conventions are

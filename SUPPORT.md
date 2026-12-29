@@ -42,8 +42,9 @@ without doing what it says — then everything else.
 
 ## Not supported
 
-- Autodesk Fusion itself. Report those to Autodesk. - The published PyPI 0.1.0,
-  which predates every fix here and breaks under mcp 2.x. Install a tag. - Running the
-  add-in's HTTP or legacy TCP endpoint across an untrusted network: it carries one
-  shared secret and no TLS, so it is a trusted-LAN design (see
+- Autodesk Fusion itself. Report those to Autodesk.
+- The upstream project's 0.1.0 package, which predates every fix here and breaks under
+  mcp 2.x; install `autodesk-fusion-mcp` from PyPI or a tag.
+- Running the add-in's HTTP or legacy TCP endpoint across an untrusted network: it
+  carries one shared secret and no TLS, so it is a trusted-LAN design (see
   [SECURITY.md](SECURITY.md)).
