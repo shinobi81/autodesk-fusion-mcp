@@ -632,15 +632,15 @@ class TestEditableDocumentLimit:
     fresh probe documents accumulated, ``saveAs`` returned true and renamed the
     active document, then reading ``doc.dataFile`` raised
     ``3 : Failed to get temporary file``; ``isSaved`` read false, ``isModified``
-    true and the copy never persisted. Closing/deleting documents or restarting
-    Fusion cleared it.
+    true and the copy never persisted. Deleting the project that held the
+    documents and restarting Fusion cleared it.
     """
 
     HINTS = (
         "Fusion editable-document limit: 10 at once on the free/personal plan.",
         "Saves and open documents may not persist until a slot is freed.",
         "Close or delete documents in Fusion's Data Panel to free a slot.",
-        "Delete the project and restart Fusion to clear a stuck state (2707.1.38).",
+        "Delete the project that holds them, then restart Fusion (2707.1.38).",
     )
 
     def test_the_observed_save_failure_names_the_editable_document_limit(self):

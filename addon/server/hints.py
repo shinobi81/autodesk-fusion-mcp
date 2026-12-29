@@ -713,7 +713,7 @@ _RULES: list[tuple[str, str, list[str]]] = [
             "Fusion editable-document limit: 10 at once on the free/personal plan.",
             "Saves and open documents may not persist until a slot is freed.",
             "Close or delete documents in Fusion's Data Panel to free a slot.",
-            "Delete the project and restart Fusion to clear a stuck state (2707.1.38).",
+            "Delete the project that holds them, then restart Fusion (2707.1.38).",
         ],
     ),
     (
