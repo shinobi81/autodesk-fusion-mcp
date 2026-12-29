@@ -110,7 +110,7 @@ def run(context) -> None:
         if _http_server is not None:
             display_host = f"[{http_host}]" if ":" in http_host else http_host
             _log.info(
-                "[MCP] Streamable HTTP MCP endpoint on http://%s:%s/mcp",
+                "Streamable HTTP MCP endpoint on http://%s:%s/mcp",
                 display_host,
                 _http_server.port,
             )

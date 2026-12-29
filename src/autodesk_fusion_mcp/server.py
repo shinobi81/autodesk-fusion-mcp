@@ -128,7 +128,7 @@ def _send(mode: str, command_type: str, params: dict | None = None) -> dict:
         raise
     except Exception as exc:
         reporting.record(
-            command_type, params, error_kind="NO_CONNECTION", error_message=str(exc)
+            command_type, params, error_kind="INTERNAL_ERROR", error_message=str(exc)
         )
         raise
     reporting.record(command_type, params, result=result)

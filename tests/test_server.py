@@ -106,8 +106,12 @@ class TestSendRouting:
             )
 
     def test_an_unknown_mode_is_refused_rather_than_silently_mocked(self):
+        reporting.reset_session()
         with pytest.raises(ValueError, match="no live stdio server mode"):
             _send("bogus", "ping", None)
+
+        assert reporting.journal()[-1]["error_kind"] == "INTERNAL_ERROR"
+        reporting.reset_session()
 
 
 class TestSendJournals:

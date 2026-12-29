@@ -5,10 +5,10 @@ conventions live in [AGENTS.md](../AGENTS.md); the catalogue is [TOOLS.md](TOOLS
 
 ## Embedded Streamable HTTP, one thread boundary
 
-The default transport is the stdlib-only stateless MCP Streamable HTTP endpoint inside
-the add-in, on `http://127.0.0.1:9877/mcp` (`FUSION_MCP_HTTP_HOST` /
-`FUSION_MCP_HTTP_PORT`). There is no sidecar process in the default path: the MCP
-client talks HTTP directly to Fusion's add-in.
+The transport is the stdlib-only stateless MCP Streamable HTTP endpoint inside the
+add-in, on `http://127.0.0.1:9877/mcp` (`FUSION_MCP_HTTP_HOST` /
+`FUSION_MCP_HTTP_PORT`). There is no sidecar process: the MCP client talks HTTP
+directly to Fusion's add-in.
 
 ```text
 MCP client            Fusion
@@ -129,7 +129,7 @@ Rules applied to every version:
 | `src/autodesk_fusion_mcp/_token.py` | the shared token: filename, environment variables, comparison and refusals (imported the same way) |
 | `src/autodesk_fusion_mcp/mock.py` | `--mode mock` responses, so the envelope is testable without Fusion |
 | `src/autodesk_fusion_mcp/_canonical.py` | finds the add-in's `server/` directory and imports the canonical modules above through a private namespace package |
-| `addon/server/http_server.py` | the default transport: stateless Streamable HTTP MCP endpoint (dual-era JSON-RPC, bearer auth, Origin/Accept/header rules, bridge dispatch) |
+| `addon/server/http_server.py` | the transport: stateless Streamable HTTP MCP endpoint (dual-era JSON-RPC, bearer auth, Origin/Accept/header rules, bridge dispatch) |
 | `addon/server/token.py` | the shared token: filename, env names, constant-time comparison and the refusal factories (imported the same way) |
 | `addon/server/event_bridge.py` | CustomEvent bridge and the work queue |
 | `addon/server/command_handler.py` | the composed `CommandHandler`: `HandlerBase` plus one class per domain, declaring no command itself |

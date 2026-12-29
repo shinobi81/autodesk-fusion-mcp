@@ -557,8 +557,8 @@ _RULES: list[tuple[str, str, list[str]]] = [
         ],
     ),
     (
-        # A thickness Fusion cannot honour.  The schema says minimum 0.001, but raw
-        # HTTP takes what a client sends, and json.loads accepts NaN and Infinity.
+        # A thickness Fusion cannot honour.  The schema says minimum 0.001, but NaN
+        # and Infinity slip the minimum because json.loads accepts both.
         # ``thickness_refusal`` supplies explicit hints on the active path; this rule
         # still classifies a legacy string (tests/test_feedback pins one) for both
         # features, so the wording must not name only a shell.

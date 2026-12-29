@@ -244,8 +244,8 @@ def cam_geometry_refusal(params: Mapping[str, Any]) -> _hints.Refusal | None:
             )
     if not isinstance(strategy, str):
         # Judged, not merely guarded: ``strategy not in CAM_GEOMETRY_PARAMETERS`` raises
-        # ``TypeError: unhashable type`` for a list before any dict lookup, so a raw
-        # HTTP payload reaching here directly would arrive as ``UNKNOWN`` with no hints.
+        # ``TypeError: unhashable type`` for a list before any dict lookup, so a direct
+        # handler call reaching here would arrive as ``UNKNOWN`` with no hints.
         return _hints.Refusal(
             "INVALID_INPUT",
             f"strategy must be a string, not {type(strategy).__name__} - "

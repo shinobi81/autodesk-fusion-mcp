@@ -2920,7 +2920,7 @@ TOOLS: list[dict] = [
     ),
 ]
 
-#: Tools each transport answers itself, so no CommandHandler command carries them:
+#: Tools the server answers itself, so no CommandHandler command carries them:
 #: ``report_issue`` files a GitHub issue and never touches Fusion.
 #: ``tests/test_addon_sync.py`` subtracts this set from the handler-drift guards and
 #: checks that both mock mode's ``_send`` and the embedded HTTP endpoint
