@@ -10,14 +10,14 @@ and published; they are the fork history.
 ## [0.23.0] - 2026-12-28
 
 A **minor**: #307 makes the add-in serve MCP itself over a stateless Streamable HTTP
-endpoint, #309 requires `Authorization: Bearer <token>` on requests to it whenever
-the shared token exists (loopback included), and #310 opens a one-minor deprecation
-window for the TCP socket and `--mode socket` while moving the package's scripts
-from TCP to HTTP. The new endpoint's required credential and the moved script
-defaults are what a caller can see move; #306 (the MCP surface made canonical in
-the add-in) has no contract break and would be a patch, while #295 and #296
-(release-workflow tooling), #297, #299 and #305 (tests), and #298, #304 and #308
-(docs) would be `none`.
+endpoint - a new caller-facing capability beside the unchanged TCP one, the "a tool
+added" row - #309 requires `Authorization: Bearer <token>` on requests to it
+whenever the shared token exists (loopback included), and #310 opens a one-minor
+deprecation window for the TCP socket and `--mode socket` while moving the repo's
+`scripts/` from TCP to HTTP. #306 (the MCP surface made canonical in the add-in) has
+no contract break and would be a patch, while #295 and #296 (release-workflow
+tooling), #297, #299 and #305 (tests), and #298, #304 and #308 (docs) would be
+`none`.
 
 ### Added
 
@@ -29,8 +29,9 @@ the add-in) has no contract break and would be a patch, while #295 and #296
   bodies at 16 MiB, refuses batches and `GET`/`DELETE` (405), and keeps no sessions.
   Every non-`ping` tool command except `report_issue` dispatches through the existing
   EventBridge main-thread queue; metadata (lists, `server/discover`), prompts and
-  `report_issue` answer in process, `resources/read` dispatches `ping`'s fast path
-  or `get_scene_info`/`get_parameters`/`get_object_info` through the queue, and
+  `report_issue` answer in process, `ping` (including `resources/read` of the status
+  resource) uses the bridge fast path, the other `resources/read` commands dispatch
+  `get_scene_info`/`get_parameters`/`get_object_info` through the queue, and
   `health` keeps the 5 s bound.
 - **`HttpConnection`**, the package's client for the embedded endpoint (#302, #310).
   `src/autodesk_fusion_mcp/http_client.py` speaks the `2025-11-25` JSON-RPC request
