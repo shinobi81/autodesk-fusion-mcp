@@ -133,7 +133,7 @@ it), and the leaf is accepted as a qualifier while no other occurrence shares it
 | Tool | Use cases | AutodeskFusion version | Description |
 | ---- | ---- | ---- | ---- |
 | `new_document` | ✅ created an active parametric design document | 2706.1.17 | Create a design document and make it active — the way in from a cold start; a document made in Fusion's UI is not the same thing and rejects `addNewComponent` |
-| `save_document` | ✅ refused an untitled document with no name (nothing written)<br>✅ branched a saved document to a named copy in its own folder; active document became the copy (2707.1.38) (#314) | 2707.1.38 | Save the active document in place, an untitled one by `name` into Fusion's active data folder, or as a named copy with `as_name` (a saved document's copy goes into its own folder, an untitled one's into the active folder; the active document becomes the copy and the original is untouched — no local-file save exists in this API); answers `saved`, `name`, `folder`, `saved_as` and `is_modified`; a `name` passed for an already-saved document without `as_name` is ignored and echoed as `name_ignored` |
+| `save_document` | ✅ refused an untitled document with no name (nothing written)<br>✅ branched a saved document to a named copy in its own folder; active document became the copy (2707.1.38) (#314)<br>❌ `name` + `as_name` together, a blank `as_name` or a non-string `name` — refused `INVALID_INPUT` (2707.1.38) (#314) | 2707.1.38 | Save the active document in place, an untitled one by `name` into Fusion's active data folder, or as a named copy with `as_name` (a saved document's copy goes into its own folder, an untitled one's into the active folder; the active document becomes the copy and the original is untouched — no local-file save exists in this API); answers `saved`, `name`, `folder`, `saved_as` and `is_modified`; a non-blank `name` passed for an already-saved document without `as_name` is ignored and echoed as `name_ignored` |
 | `get_design_type` | ✅ answered `parametric` with `design_type_id` | 2706.1.17 | Check if the design is parametric or direct |
 | `set_design_type` | ✅ switched parametric -> direct -> parametric | 2706.1.17 | Switch design type (parametric/direct recovery) |
 
@@ -148,17 +148,21 @@ true`, `is_modified: false`), then — after `create_box` modified it, `isSaved:
 True`/`isModified: True` — saved in place (`saved_as: false`, `is_modified: false`, read
 back as `True False`); `checkpoint=True` reported `saved_before: true` on `execute_code`
 and `cam_create_operation`; saving an *unmodified* document twice answered `saved: true`
-both times with no version added. 2026-12-29, `2707.1.38`, #314: `as_name` on an
-untitled document saved it into the active folder (`name: "Issue211 Probe Source r1"`,
-`saved_as: true`, `is_modified: false`); after a second `create_box` modified it,
-`as_name: "Issue211 Probe Copy r1"` branched the saved document into its own folder
-`Black Rose Wars` (`saved_as: true`, `is_modified: false`, no `name_ignored`), and
-`health` reported `active_document: "Issue211 Probe Copy r1"`; the copy held both bodies
-(`bodies_count: 2`) and a read-only `execute_code` listed both `Issue211 Probe Copy r1`
-and `Issue211 Probe Source r1` in the folder, the original untouched; `save_document()`
-then saved the copy in place (`saved_as: false`) and a legacy `name` on the saved copy
-answered `name_ignored`; `name` + `as_name` together and a blank `as_name` each refused
-`INVALID_INPUT` with nothing written
+both times with no version added. 2026-12-29, `2707.1.38`, #314: `as_name` on untitled
+`Issue211 Probe Untitled r6` saved it into the active folder `Admin Project` (`name:
+"Issue211 Probe Source r6"`, `saved_as: true`, `is_modified: false`); after a second
+`create_box` modified it, `as_name: "Issue211 Probe Copy r6"` branched the saved
+document into its own folder `Admin Project` (`saved_as: true`, `is_modified: false`, no
+`name_ignored`), and `health` reported `active_document: "Issue211 Probe Copy r6"`; the
+copy held both bodies (`bodies_count: 2`) and a read-only `execute_code` reported the
+copy `is_saved: true`, `is_modified: false`, `parent_folder` and `active_folder` both
+`Admin Project`, with both `Issue211 Probe Source r6` and `Issue211 Probe Copy r6` in
+the folder; `save_document(name="   ")` saved the copy in place (`saved_as: false`, no
+`name_ignored`), a non-blank `name` alone answered `name_ignored`, and a non-string
+`name`, `name` + `as_name` together and a blank `as_name` each refused `INVALID_INPUT`
+(nothing written); on a degraded Fusion whose `dataFile` raised `3 : Failed to get
+temporary file` after `saveAs` returned true, the reply carried `saved: true` with
+`folder: null` rather than `FUSION_REFUSED`
 
 **`get_design_type`** — 2026-11-26, `2706.1.17`, #158: answered `parametric` with
 `design_type_id`

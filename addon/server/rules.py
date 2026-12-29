@@ -292,7 +292,7 @@ def save_document_argument_refusal(
         return _hints.Refusal(
             "INVALID_INPUT",
             "name must be a string: the name an untitled document is saved under",
-            hints=("Omit name to save a saved document in place.",),
+            hints=("Pass a string name, or as_name to save a copy under a name.",),
         )
     if as_name is None:
         return None
@@ -320,8 +320,8 @@ def document_untitled_refusal() -> _hints.Refusal:
     """
     return _hints.Refusal(
         "INVALID_INPUT",
-        "This document has never been saved: pass name to save it into Fusion's active "
-        "data folder, or save it in Fusion first",
+        "This document has never been saved: pass name or as_name to save it into "
+        "Fusion's active data folder, or save it in Fusion first",
         hints=(
             "The tool will not choose a name or a folder for you.",
             "Fusion's active data folder is the target; there is no local-file save in "

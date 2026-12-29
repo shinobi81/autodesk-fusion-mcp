@@ -819,6 +819,23 @@ def test_in_place_save_survives_an_unreadable_data_file_in_the_reply(bound_handl
     }
 
 
+def test_as_name_save_survives_an_unreadable_data_file_in_the_reply(bound_handler):
+    """The saveAs path hit live: saveAs returned true, then dataFile raised."""
+    document = _UnreadableDataFileDocument("Untitled")
+    handler = _saving_handler(bound_handler, document)
+
+    reply = handler.save_document(as_name="Copy")
+
+    assert document.saved == [("saveAs", "Copy", handler.app.data.activeFolder, "", "")]
+    assert reply == {
+        "saved": True,
+        "name": "Copy",
+        "folder": None,
+        "saved_as": True,
+        "is_modified": False,
+    }
+
+
 def test_an_as_name_save_fusion_refuses_is_a_typed_refusal(bound_handler):
     home = type("Folder", (), {"name": "HomeFolder"})()
     document = FakeDocument("Plate", is_saved=True, save_returns=False)

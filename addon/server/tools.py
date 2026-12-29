@@ -2784,9 +2784,9 @@ TOOLS: list[dict] = [
             "type": "string",
             "description": (
                 "Name to save an untitled document under, in Fusion's active data "
-                "folder. Omit for a document that already has one - a name given for "
-                "an already-saved document does nothing and is echoed as "
-                "`name_ignored`. A non-blank `name` cannot be combined with "
+                "folder. Omit for a document that already has one - a non-blank "
+                "name given for an already-saved document does nothing and is echoed "
+                "as `name_ignored`. A non-blank `name` cannot be combined with "
                 "`as_name`."
             ),
         },

@@ -920,8 +920,10 @@ class SceneCommands(_Contract):
         folder_name = None
         # `dataFile` is None until the document is saved; a saved one carries the
         # folder it lives in, which is the closest thing to a location the API has.
-        # Guarded: a successful saveAs followed by a raising dataFile getter turned
-        # the reply into an error while the save had happened (measured on 2707.1.38).
+        # Guarded: measured on 2707.1.38, a degraded Fusion returned true from
+        # saveAs and then raised here on dataFile - the reply became an error even
+        # though saveAs had reported success (that degraded state did not persist
+        # the copy).
         with suppress(Exception):
             data_file = doc.dataFile
             if data_file is not None:
