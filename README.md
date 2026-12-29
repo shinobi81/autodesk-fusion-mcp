@@ -251,7 +251,7 @@ itself.
 
 ## Trust
 
-- **[docs/TOOLS.md](docs/TOOLS.md)** — all 106 tools, grouped, with what was tried on
+- **[docs/TOOLS.md](docs/TOOLS.md)** — all 107 tools, grouped, with what was tried on
   which Fusion build and the record of what it answered.
 - **[docs/VERIFYING.md](docs/VERIFYING.md)** — how to check a mutation did the right
   thing: which call to run after each family and which reply field settles it.
