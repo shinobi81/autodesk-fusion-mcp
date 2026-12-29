@@ -2968,7 +2968,7 @@ _IDEMPOTENT = _READ_ONLY | {
 for _t in TOOLS:
     _name = _t["name"]
     # One loop rather than 107 schema edits: the gate validates every tool against
-    # this dict, and a raw HTTP caller that skips the gate must not
+    # this dict, and a direct caller must not
     # be the only caller an undeclared argument slips past.  A tool's inputSchema
     # lists every argument it accepts, so anything else is refused by name.
     _t["inputSchema"]["additionalProperties"] = False

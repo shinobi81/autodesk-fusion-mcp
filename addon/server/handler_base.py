@@ -275,7 +275,7 @@ class HandlerBase:
         snap_before = self._snapshot() if is_mutation else None
 
         try:
-            # A raw HTTP client can skip the server's schema gate
+            # A direct handler caller can bypass the schema gate
             # (spec D12), so the handler's own signature is the last check: an
             # argument the tool does not declare - or a missing one - must arrive
             # as a typed refusal, not a bare TypeError that classifies as UNKNOWN.

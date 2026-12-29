@@ -199,7 +199,7 @@ class SceneCommands(_Contract):
         """
         body, component, occurrence = self._body_and_component(body_name, body_index)
         count = body.edges.count
-        # None is the caller saying nothing (a raw HTTP caller can send it), 0 is a
+        # None is the caller saying nothing (a direct caller can send it), 0 is a
         # floor violation: both mean "at least one", never a different default.
         limit = 200 if limit is None else max(1, int(limit))
 
@@ -264,7 +264,7 @@ class SceneCommands(_Contract):
         """
         body, component, occurrence = self._body_and_component(body_name, body_index)
         count = body.faces.count
-        # None is the caller saying nothing (a raw HTTP caller can send it), 0 is a
+        # None is the caller saying nothing (a direct caller can send it), 0 is a
         # floor violation: both mean "at least one", never a different default.
         limit = 200 if limit is None else max(1, int(limit))
         plane_type = adsk.core.SurfaceTypes.PlaneSurfaceType
@@ -754,7 +754,7 @@ class SceneCommands(_Contract):
         # is wrong whichever document is open, so INVALID_INPUT outranks
         # NO_ACTIVE_DESIGN. Before either factory too -- "inf mm" is an
         # expression Fusion would reject with no clue why, and json.loads
-        # accepts Infinity/NaN, so a raw HTTP client can deliver one.
+        # accepts Infinity/NaN, so a direct handler caller can deliver one.
         value = _param_units.require_finite(value)
         design = self._design()
         params = design.userParameters

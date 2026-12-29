@@ -15,7 +15,7 @@ Two pieces:
    dev scripts. 0.24.0 removed the deprecated stdio socket sidecar.
 
 A change usually touches both, plus a mock handler and tests. See
-[docs/DEPRECATIONS.md](docs/DEPRECATIONS.md) for the 0.23.x migration window.
+[docs/DEPRECATIONS.md](docs/DEPRECATIONS.md) for the 0.23.x -> 0.24.0 removal history.
 
 ## Getting set up
 

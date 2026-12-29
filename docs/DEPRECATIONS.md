@@ -59,7 +59,7 @@ typed `UNAUTHORIZED` envelope.  On HTTP the same token is presented as
 with a typed `UNAUTHORIZED` refusal before dispatch.  HTTP also validates `Origin`
 and only accepts this endpoint's loopback/configured origins.
 
-## Migrating from 0.22.x
+## Migrating from 0.22.x to 0.23.0 (historical)
 
 1. Update the add-in (Community Store or `uvx ... --install-addon` at the 0.23.0 tag)
    and restart it.  In the TEXT COMMANDS window it logs the HTTP endpoint on

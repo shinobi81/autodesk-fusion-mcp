@@ -329,7 +329,7 @@ def test_a_usable_operation_is_refused_by_neither_side(bare_handler):
 
 
 def test_a_non_string_operation_is_a_refusal_not_a_crash():
-    """A raw HTTP caller can send a list; membership must not raise TypeError."""
+    """A direct caller can send a list; membership must not raise TypeError."""
     operation = ["cut"]
 
     refusal = rules.operation_refusal(operation)
@@ -550,7 +550,7 @@ def test_the_handler_and_the_mock_refuse_a_zero_revolve_axis_alike(bound_handler
 def test_a_bad_revolve_axis_value_is_refused_on_both_sides(
     bound_handler, field, value, fragment
 ):
-    """A raw HTTP caller is not the schema: bad values are refused, not crashed."""
+    """A direct caller is not the schema: bad values are refused, not crashed."""
     handler = bound_handler(FakeDesign())
     params = {"angle": 90, "sketch_name": "Sketch1", field: value}
 
@@ -704,7 +704,7 @@ def test_an_unknown_extrude_direction_is_one_sentence_on_both_sides(bound_handle
 def test_a_non_string_extrude_direction_is_a_refusal_not_a_crash(
     bound_handler, direction
 ):
-    """A raw HTTP caller is not the schema: membership compares, it does not hash."""
+    """A direct caller is not the schema: membership compares, it does not hash."""
     handler = bound_handler(FakeDesign(bodies=[FakeBody("Body1")]))
 
     with pytest.raises(addon_hints.Refusal) as raised:
@@ -1550,7 +1550,7 @@ def test_the_package_rules_carry_the_same_validation():
 
 
 #: One unknown value per selector, each judged from the parameters alone.  The last
-#: three are the shapes a raw HTTP caller can send and the schema never will: they must
+#: three are the shapes a direct caller can send and the schema never will: they must
 #: be refused, not raised on.  ``value not in accepted`` is safe for them only because
 #: ``accepted`` is a tuple - a set would raise ``TypeError: unhashable`` for the list.
 BAD_JOINT_SELECTORS = [
@@ -1567,7 +1567,7 @@ BAD_JOINT_SELECTORS = [
 def test_the_handler_and_the_mock_refuse_an_unknown_joint_selector_alike(
     bare_handler, params
 ):
-    """A raw HTTP caller is not the schema, so an unknown selector reaches the handler.
+    """A direct caller is not the schema, so an unknown selector reaches the handler.
 
     ``add_joint`` indexes two lookup tables with ``quadrant`` and ``key_point``, and
     ``joint_type`` through ``_JOINT_MOTION_SETTERS``; a value outside the enum used to
@@ -1919,7 +1919,7 @@ def test_an_unknown_strategy_wins_over_an_unsupported_parameter(bare_handler):
 
 
 def test_the_handler_and_the_mock_refuse_an_unknown_strategy_alike(bare_handler):
-    """A raw HTTP caller is not the schema: an unknown strategy reaches ``createInput``.
+    """A direct caller is not the schema: an unknown strategy reaches ``createInput``.
 
     Measured on 2706.1.17: ten of the fifteen names this tool used to advertise were
     refused by Fusion itself (``3 : Unknown strategy: 2d_contour``), so the vocabulary
@@ -1959,7 +1959,7 @@ def test_the_handler_and_the_mock_refuse_an_unknown_strategy_alike(bare_handler)
 def test_the_handler_and_the_mock_refuse_a_non_positive_tool_alike(
     bare_handler, params
 ):
-    """A zero tool dimension is not in the schema, but raw HTTP is not the schema.
+    """A zero tool dimension is not in the schema, but a direct caller is not schema.
 
     It is refused from the parameters alone, so mock mode rehearses the same sentence -
     and it is refused before a tool object is built, because a malformed one has a
@@ -2005,7 +2005,7 @@ def test_face_indices_on_a_strategy_without_a_geometry_parameter_is_refused(
     )
 
 
-#: Shapes a raw HTTP caller can send that must earn a sentence, not a ``TypeError``.
+#: Shapes a direct caller can send that must earn a sentence, not a ``TypeError``.
 BAD_FACE_SELECTIONS = [
     {"strategy": "contour2d", "face_indices": [0]},
     {"strategy": "contour2d", "body_name": "Body1"},
@@ -2020,7 +2020,7 @@ BAD_FACE_SELECTIONS = [
 
 @pytest.mark.parametrize("params", BAD_FACE_SELECTIONS)
 def test_every_bad_face_selection_is_refused_on_both_sides(bare_handler, params):
-    """A raw HTTP caller is not the schema, and an index is compared with ``<``.
+    """A direct caller is not the schema, and an index is compared with ``<``.
 
     Without this, a ``"0"`` or a ``True`` reached the range check as a ``TypeError`` -
     which classifies as ``UNKNOWN`` with no hints - and a lone ``body_name`` was
@@ -2272,12 +2272,12 @@ def test_an_offset_distance_that_cannot_move_a_face_is_refused(distance):
 
 
 def test_a_missing_offset_distance_is_refused_not_defaulted():
-    """A ``null`` from a raw HTTP caller, and a direct mock call, are refused.
+    """A ``null`` passed directly to the handler, and a direct mock call, are refused.
 
     An *absent* key never reaches the handler: ``execute_command`` binds the signature
     and answers for it, and through ``_send`` a declared property left ``null`` is
     dropped and the schema gate answers "distance is required" - in mock mode too.  So
-    this rule covers the two paths that skip that gate: a raw HTTP caller sending
+    this rule covers the two paths that skip that gate: a direct handler call passing
     ``null``, and ``mock._offset_faces({})``, whose old default of 0.5 was a number
     nobody asked for.
     """
@@ -2410,12 +2410,12 @@ def test_a_thickness_no_feature_can_build_is_refused(thickness):
 
 
 def test_a_missing_thickness_is_refused_not_defaulted():
-    """A ``null`` from a raw HTTP caller and a direct mock call are refused.
+    """A ``null`` passed directly to the handler and a direct mock call are refused.
 
     An *absent* key never reaches this rule in real mode: ``execute_command`` binds
     the signature and answers for it, and through ``_send`` the schema gate answers
     "thickness is required" in both modes.  So the rule covers the two paths that skip
-    that gate: a raw HTTP caller sending ``null``, and a direct ``mock._shell({})``
+    that gate: a direct handler call passing ``null``, and a direct ``mock._shell({})``
     or ``mock._thicken_surface`` call, whose old default of 0.1 was a wall nobody sent.
     """
     assert rules.thickness_refusal({}) is not None
@@ -2930,7 +2930,7 @@ def test_a_tangent_call_with_two_faults_orders_them_alike_on_both_sides(
 
 @pytest.mark.parametrize("plane", ["xy", "yz", "xz", "XZ"])
 def test_a_plane_name_the_lookup_accepts_is_refused_by_neither_side(plane):
-    """The lookup lowercases; the schema's enum is advisory for a raw HTTP caller."""
+    """The lookup lowercases; the schema's enum is advisory for a direct caller."""
     assert rules.construction_plane_name_refusal(plane) is None
 
 
@@ -3295,7 +3295,7 @@ def test_the_add_in_and_mock_agree_on_read_only(code, expected):
 
 
 def test_a_non_string_strategy_is_refused_rather_than_raising():
-    """``rules`` is called directly by tests and by raw HTTP payload callers.
+    """``rules`` is called directly by tests and by direct callers with payloads.
 
     Both wire entry points run ``cam_strategy_refusal`` first, whose ``in`` on a tuple
     refuses an unhashable strategy - so the guard here has to be judged, not merely

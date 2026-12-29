@@ -1,7 +1,7 @@
 """``report_issue``: a journal, a scrubber, a draft and best-effort filing.
 
-The module is canonical in the add-in: the embedded MCP endpoint, stateful shell and
-package client all reach this file, so a report made through any of them sees the same
+The module is canonical in the add-in: the embedded MCP endpoint and the package's
+mock/stdio server both reach this file, so a report made through either sees the same
 journal, scrubber and filing path.  Nothing here touches Fusion's API, and it imports
 only the standard library.
 
@@ -136,9 +136,9 @@ def record(
     """
     # A journal entry is never worth failing a tool call over. This runs on the hot path
     # of every routed call, outside any `try`: a raise here would reach `call_tool`'s
-    # generic handler and answer "make sure Fusion is running" — plus a dropped
-    # connection — for a call that had already succeeded. A reply whose `hints` is not
-    # a list is such a raise (`list(7)`), and so is anything else unforeseen below.
+    # generic handler and turn a call that had already succeeded into an error result. A
+    # reply whose `hints` is not a list is such a raise (`list(7)`), and so is anything
+    # else unforeseen below.
     try:
         stored = {key: value for key, value in params.items() if key != "image_base64"}
         app_version = str(result.get("app_version") or "") if result is not None else ""

@@ -114,10 +114,10 @@ def run(context) -> None:
                 display_host,
                 _http_server.port,
             )
-        if http_token is not None:
-            _log.info("HTTP bearer token required on every request")
-        else:
-            _log.info("Loopback bind - no HTTP token required")
+            if http_token is not None:
+                _log.info("HTTP bearer token required on every request")
+            else:
+                _log.info("Loopback bind - no HTTP token required")
 
     except Exception:
         msg = traceback.format_exc()

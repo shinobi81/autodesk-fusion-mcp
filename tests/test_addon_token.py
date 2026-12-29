@@ -149,7 +149,9 @@ def test_a_name_that_is_not_local_is_not_loopback(home, host):
     assert token.is_loopback(host) is False
 
 
-@pytest.mark.parametrize("host", ["127.0.0.1", "127.0.0.2", "localhost", "::1"])
+@pytest.mark.parametrize(
+    "host", ["127.0.0.1", "127.0.0.2", "localhost", "LOCALHOST", "::1"]
+)
 def test_http_loopback_without_a_token_needs_none(home, host):
     assert token.http_bind_token(host) == (None, None)
 

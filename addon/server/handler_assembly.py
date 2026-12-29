@@ -501,7 +501,7 @@ class AssemblyCommands(_Contract):
         )
 
         # Indexed, not ``.get()``: ``joint_selector_refusal`` refused an unknown value
-        # above, so the key is present for every caller - raw HTTP callers included,
+        # above, so the key is present for every caller - direct callers included,
         # which the schema gate never sees.
         quadrant_attr = self._JOINT_QUADRANTS[quadrant]
         key_point_attr = self._JOINT_KEY_POINTS[key_point]

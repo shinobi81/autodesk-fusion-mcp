@@ -1088,7 +1088,7 @@ def _run_addin(monkeypatch, tmp_path, clean_logging, env, http_factory=None, ui=
 
 
 def test_run_starts_the_http_endpoint_on_the_defaults(
-    monkeypatch, tmp_path, clean_logging
+    monkeypatch, tmp_path, clean_logging, caplog
 ):
     built = []
 
@@ -1118,6 +1118,7 @@ def test_run_starts_the_http_endpoint_on_the_defaults(
     assert built[0].started is True
     assert addin._http_server is built[0]
     assert not hasattr(addin, "_server"), "only the HTTP endpoint is started"
+    assert "Loopback bind - no HTTP token required" in caplog.text
 
     addin.stop(None)
     assert built[0].stopped is True
@@ -1176,6 +1177,7 @@ def test_a_non_loopback_http_host_disables_http_and_names_init_token(
     assert addin._http_server is None
     assert "--init-token" in caplog.text
     assert addon_token.TOKEN_FILE_ENV in caplog.text
+    assert "Loopback bind" not in caplog.text
     assert len(ui.boxes) == 1
     assert "--init-token" in ui.boxes[0]
     assert addon_token.TOKEN_FILE_ENV in ui.boxes[0]
@@ -2065,6 +2067,7 @@ def test_a_raising_http_factory_does_not_break_addin_startup(
     )
     assert addin._http_server is None
     assert "failed to start" in caplog.text
+    assert "Loopback bind" not in caplog.text
     addin.stop(None)
 
 
@@ -2754,6 +2757,7 @@ def test_run_http_start_failure_logs_disabled(
     assert built and built[0].token is None
     assert addin._http_server is None
     assert "Streamable HTTP MCP endpoint disabled" in caplog.text
+    assert "Loopback bind" not in caplog.text
     addin.stop(None)
 
 

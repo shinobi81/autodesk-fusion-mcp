@@ -561,7 +561,7 @@ class ExportCommands(_Contract):
 
         repositioned = view != "current"
         if repositioned:
-            # The schema enum refuses an unknown view in both modes; a raw HTTP caller
+            # The schema enum refuses an unknown view in both modes; a direct caller
             # that bypasses it gets the KeyError naming the value it asked for.
             spec = self._VIEW_DIRS[view]
             orig = viewport.camera

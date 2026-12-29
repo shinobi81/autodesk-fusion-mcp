@@ -18,7 +18,7 @@ def require_finite(value: _T) -> _T:
     """Return *value*, refusing infinity and NaN.
 
     ``json.loads`` accepts the non-standard ``Infinity`` and ``NaN`` literals,
-    so a raw HTTP client can deliver one; written through, it becomes the
+    so a direct caller can deliver one; written through, it becomes the
     expression ``"inf mm"``, which Fusion rejects as an opaque API error.  The
     message is shaped to classify as ``INVALID_INPUT``.
 

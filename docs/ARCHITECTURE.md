@@ -118,7 +118,7 @@ Rules applied to every version:
 | --- | --- |
 | `src/autodesk_fusion_mcp/server.py` | CLI plus the opt-in `--mode mock` stdio server; no live server mode and no TCP client |
 | `src/autodesk_fusion_mcp/http_client.py` | client for the embedded HTTP endpoint used by the health/reload/audit scripts; bearer token and typed errors |
-| `src/autodesk_fusion_mcp/errors.py` | shared structured `FusionError` used by the HTTP client and the add-in's error envelope |
+| `src/autodesk_fusion_mcp/errors.py` | shared structured `FusionError` used by the package's HTTP client and MCP server layer |
 | `src/autodesk_fusion_mcp/tools.py` | package name for the add-in's canonical registry, plus its `mcp.types.Tool` conversion |
 | `src/autodesk_fusion_mcp/reporting.py` | package name for the add-in's canonical `report_issue` module |
 | `src/autodesk_fusion_mcp/_schema_gate.py` | package name for the add-in's stdlib JSON-Schema gate |

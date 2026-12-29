@@ -231,7 +231,7 @@ class PrimitiveCommands(_Contract):
         timeline = self._timeline_or_refusal()
         count = timeline.count
         marker = timeline.markerPosition
-        # None is a raw HTTP caller saying nothing, 0 is a floor violation: both mean
+        # None is a direct caller saying nothing, 0 is a floor violation: both mean
         # "at least one", never a different default (as list_edges reads its limit).
         limit = 200 if limit is None else max(1, int(limit))
         return {

@@ -103,10 +103,10 @@ def _send(mode: str, command_type: str, params: dict | None = None) -> dict:
             return reporting.handle(params, mode=mode)
         except Exception as exc:
             # The one route that never touches Fusion, and so the one place a raise
-            # must not reach `call_tool`'s generic handler: that answers "make sure
-            # Fusion is running" and resets a connection this path never opened.
-            # The traceback is the one the hint tells the human to report, and a bare
-            # exception carries no text, so its type name stands in for one.
+            # must not reach `call_tool`'s generic handler: that answers a generic
+            # error result for a call this route never sent to Fusion. The traceback
+            # is the one the hint tells the human to report, and a bare exception
+            # carries no text, so its type name stands in for one.
             return {
                 "ok": False,
                 "error_kind": "INTERNAL_ERROR",
@@ -250,16 +250,13 @@ def _register_tools(mode: str) -> _ToolHandlers:
         try:
             result = _send(mode, name, params.arguments or {})
         except FusionError as exc:
-            # Structured failure from the add-in (or a non-retried
-            # mutation timeout) — the connection itself is healthy.
+            # Structured failure surfaced by a routed call.
             return _fusion_error_result(name, exc)
         except Exception as exc:
             content: list[types.ContentBlock] = [
                 types.TextContent(
                     type="text",
-                    text=f"Error ({name}): {exc}\n\n"
-                    "Make sure Fusion is running and the "
-                    "AutodeskFusionMCP add-in is started.",
+                    text=f"Error ({name}): {exc}\n\nUnexpected error in mock mode.",
                 )
             ]
             return types.CallToolResult(
@@ -289,7 +286,7 @@ def _register_tools(mode: str) -> _ToolHandlers:
 
 
 def _register_resources(mode: str) -> _ResourceHandlers:
-    """The three fixed URIs, read from the add-in or degraded to an error."""
+    """The three fixed URIs, read through ``_send`` or degraded to an error."""
 
     async def list_resources(
         ctx: ServerRequestContext, params: types.PaginatedRequestParams | None
@@ -309,7 +306,7 @@ def _register_resources(mode: str) -> _ResourceHandlers:
     def _read(
         command: str, params: dict | None = None
     ) -> tuple[dict | None, str | None]:
-        """``(result, None)`` from the add-in, or ``(None, error)`` after dropping it.
+        """``(result, None)`` from the route, or ``(None, error)`` after dropping it.
 
         One boundary for five reads instead of five copies of it: a resource must
         degrade to an error document rather than raise into the protocol.  The
