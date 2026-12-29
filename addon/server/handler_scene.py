@@ -834,8 +834,8 @@ class SceneCommands(_Contract):
             ),
         }
 
-    def save_document(self, name: str | None = None):
-        """Save the active document, in place or by naming an untitled one.
+    def save_document(self, name: str | None = None, as_name: str | None = None):
+        """Save the active document, in place, by naming an untitled one, or as a copy.
 
         Measured on 2706.1.17 against the shipped binding: ``Document.save`` takes a
         version *description*, and ``Document.saveAs`` takes a name and a ``DataFolder``
@@ -843,9 +843,18 @@ class SceneCommands(_Contract):
         ``pathName``.  So the unit of saving is a document in a data folder, and the
         one folder that needs no resolution is ``app.data.activeFolder``.
 
+        ``as_name`` branches (measured on 2707.1.38): ``Document.saveAs`` saves the
+        currently open document to the named copy and that document becomes the saved
+        copy, leaving the original saved document untouched.  A saved document's copy
+        goes into its own ``dataFile.parentFolder``; an untitled one has no folder yet,
+        so it uses ``app.data.activeFolder`` as ``name`` already does.  An ``as_name``
+        equal to the current name is passed to Fusion as-is.
+
         An untitled document with no name is refused rather than saved somewhere the
         caller did not choose: that is the one write this tool will not make on its own.
         """
+        if refusal := _rules.save_document_argument_refusal(name, as_name):
+            raise refusal
         doc = self.app.activeDocument
         if doc is None:
             raise _hints.Refusal(
@@ -854,7 +863,10 @@ class SceneCommands(_Contract):
                 hints=("new_document creates one.",),
             )
         saved_as = False
-        if not doc.isSaved:
+        save_name: str | None = None
+        if as_name is not None:
+            save_name = as_name.strip()
+        elif not doc.isSaved:
             # The shipped docstring: "Property that indicates if this document has been
             # saved or not. The initial save of a document requires that the name and
             # location be specified and requires the saveAs method to be used."
@@ -864,14 +876,33 @@ class SceneCommands(_Contract):
             if not stripped:
                 raise _rules.document_untitled_refusal()
             name = stripped
-            folder = self.app.data.activeFolder
-            if folder is None:
-                raise _hints.Refusal(
-                    "WORKSPACE_UNAVAILABLE",
-                    "Fusion has no active data folder to save into",
-                    hints=("Open the Data Panel once, then retry.",),
-                )
-            saved = doc.saveAs(name, folder, "", "")
+            save_name = stripped
+        if save_name is not None:
+            folder = None
+            if doc.isSaved:
+                # The copy goes where the document already lives, never into a
+                # folder the caller did not choose.  Reading `dataFile` can itself
+                # raise (`3 : Failed to get temporary file`, measured on 2707.1.38
+                # after a saveAs), so that read is guarded too.
+                with suppress(Exception):
+                    data_file = doc.dataFile
+                    if data_file is not None:
+                        folder = data_file.parentFolder
+                if folder is None:
+                    raise _hints.Refusal(
+                        "WORKSPACE_UNAVAILABLE",
+                        "Fusion did not report the folder this document lives in",
+                        hints=("Open the Data Panel once, then retry.",),
+                    )
+            else:
+                folder = self.app.data.activeFolder
+                if folder is None:
+                    raise _hints.Refusal(
+                        "WORKSPACE_UNAVAILABLE",
+                        "Fusion has no active data folder to save into",
+                        hints=("Open the Data Panel once, then retry.",),
+                    )
+            saved = doc.saveAs(save_name, folder, "", "")
             saved_as = True
         else:
             # The description is required; "" is the value Fusion accepted in the probe.
@@ -889,9 +920,14 @@ class SceneCommands(_Contract):
         folder_name = None
         # `dataFile` is None until the document is saved; a saved one carries the
         # folder it lives in, which is the closest thing to a location the API has.
-        if doc.dataFile is not None:
-            with suppress(Exception):
-                folder_name = doc.dataFile.parentFolder.name
+        # Guarded: measured on 2707.1.38, a degraded Fusion returned true from
+        # saveAs and then raised here on dataFile - the reply became an error even
+        # though saveAs had reported success (that degraded state did not persist
+        # the copy).
+        with suppress(Exception):
+            data_file = doc.dataFile
+            if data_file is not None:
+                folder_name = data_file.parentFolder.name
         reply = {
             "saved": True,
             "name": doc.name,
@@ -899,9 +935,9 @@ class SceneCommands(_Contract):
             "saved_as": saved_as,
             "is_modified": doc.isModified,
         }
-        if name and not saved_as:
+        if isinstance(name, str) and name.strip() and not saved_as:
             # The argument did nothing; saying so beats a reply that reports the old
-            # name as though the caller's were applied.
+            # name as though the caller's were applied.  Whitespace is not a name.
             reply["name_ignored"] = name
         return reply
 

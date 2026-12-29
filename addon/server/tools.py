@@ -2771,19 +2771,34 @@ TOOLS: list[dict] = [
         "save_document",
         "Save Document",
         (
-            "Save the active document in place, or save an untitled one by name into "
-            "Fusion's active data folder. Measured on 2706.1.17: this API has no "
-            "local-file save - saveAs takes a data folder and a name, not a path - and "
-            "an untitled document is refused unless a name is given, because choosing "
-            "a name or a folder for the caller is a write they did not ask for."
+            "Save the active document in place, save an untitled one by name into "
+            "Fusion's active data folder, or save it as a named copy with `as_name` "
+            "and keep working on the copy. Measured on 2706.1.17: this API has no "
+            "local-file save - saveAs takes a name and a data folder, not a path. An "
+            "untitled document is refused unless a name or `as_name` is given, "
+            "because choosing a name or a folder for the caller is a write they did "
+            "not ask for. The `as_name` branch was verified on 2707.1.38: the active "
+            "document becomes the copy and the original is left untouched."
         ),
         name={
             "type": "string",
             "description": (
                 "Name to save an untitled document under, in Fusion's active data "
-                "folder. Omit for a document that already has one - a name given for "
-                "an already-saved document does nothing and is echoed as "
-                "`name_ignored`."
+                "folder. Omit for a document that already has one - a non-blank "
+                "name given for an already-saved document does nothing and is echoed "
+                "as `name_ignored`. A non-blank `name` cannot be combined with "
+                "`as_name`."
+            ),
+        },
+        as_name={
+            "type": "string",
+            "description": (
+                "Save a copy of the active document under this name and keep working "
+                "on the copy: a saved document's copy goes into the document's own "
+                "folder, an untitled one's into Fusion's active data folder. The "
+                "original saved document is left untouched. A non-blank `name` cannot "
+                "be combined with `as_name`; a name equal to the document's current "
+                "name is passed to Fusion as-is."
             ),
         },
     ),
