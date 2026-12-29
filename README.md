@@ -10,6 +10,13 @@ create sketches and features, assemble components, run CAM setups, measure, expo
 look at the result. 106 tools over the [Model Context Protocol](https://modelcontextprotocol.io),
 with failures returned as structured data instead of exceptions.
 
+![render_view frames of a part built through the server](docs/images/demo.gif)
+
+Three real `render_view` frames from Fusion 2707.1.38, a part built through the
+server's tools (not a screen recording of a prompt): a 10×6 cm plate extruded 1.5 cm,
+its four vertical edges filleted at 1 cm, then a 3 cm-diameter boss extruded 2 cm and
+joined on top.
+
 ## What's new
 
 ### 0.23.0 — 2026-12-29

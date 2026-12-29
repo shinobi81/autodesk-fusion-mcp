@@ -1866,6 +1866,41 @@ def test_the_readme_whats_new_block_names_the_release_and_its_date():
     )
 
 
+CAPTURE_BUDGET_BYTES = 2 * 1024 * 1024
+
+
+def test_the_readme_links_a_local_gif_capture_under_two_megabytes():
+    """The front page shows the thing working, and the asset stays in the repo.
+
+    A GIF is the format the issue asks for (<= 2 MB, no audio); its bytes live in the
+    repository so a reader on GitHub sees it, and the link sits above What's new, under
+    the one-line description.  The badge URLs are remote images and are not the
+    capture.
+    """
+    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    images = [
+        path
+        for path in re.findall(r"!\[[^\]]*\]\(([^)]+)\)", readme)
+        if not path.startswith(("http://", "https://"))
+    ]
+    assert images, "README.md links no local capture image"
+    target = images[0]
+
+    assert readme.index(f"]({target})") < readme.index("## What's new"), (
+        "the capture must sit above What's new, directly under the description"
+    )
+    capture = REPO_ROOT / target
+    assert capture.is_file(), f"README.md links {target}, which is not in the repo"
+    payload = capture.read_bytes()
+    assert payload.startswith((b"GIF87a", b"GIF89a")), (
+        f"{target} is not a GIF; the capture is expected to be an animated GIF"
+    )
+    assert len(payload) <= CAPTURE_BUDGET_BYTES, (
+        f"{target} is {len(payload)} bytes; the capture budget is "
+        f"{CAPTURE_BUDGET_BYTES} bytes (2 MB)"
+    )
+
+
 SECURITY_POLICY = REPO_ROOT / "SECURITY.md"
 CHANGELOG = REPO_ROOT / "CHANGELOG.md"
 WORKFLOWS = REPO_ROOT / ".github" / "workflows"
