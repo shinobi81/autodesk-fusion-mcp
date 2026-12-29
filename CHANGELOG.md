@@ -10,16 +10,17 @@ and published; they are the fork history.
 ## [0.24.0] - 2026-12-29
 
 A **minor**: #315 adds the `create_base_flange` tool (the minor row's "a tool added"
-case), and #323 removes the legacy TCP socket, `FusionConnection` and the
-`--mode socket`/`--host`/`--port` CLI arguments that 0.23.0 deprecated for one minor -
-a caller has to change. #314 (an optional `as_name` argument added; save-document
-refusals and `dataFile` reads fixed, with a whitespace-only `name` no longer echoed
-as `name_ignored` - a fix, not a contract break) and #319 (the editable-document-limit
-failure now gets its own `FUSION_REFUSED` hints instead of the generic numbered
-fallback) are patches; #321 (corrects the `undo` description and mutation reason, no
-behaviour change) would be at most a patch, and #313 (README front page, capture,
-guards), #320 (ARCHITECTURE queue-drain correction) and #322 (CHANGELOG citation)
-are documentation-and-test `none`.
+case), and #323 removes the legacy TCP socket, `FusionConnection` and the socket's
+`--mode socket`/`--host`/`--port` CLI arguments, the transport 0.23.0 deprecated for
+one minor - a caller has to change. #314 (an optional `as_name` argument added;
+save-document refusals and `dataFile` reads fixed, with a whitespace-only `name` no
+longer echoed as `name_ignored` - a fix, not a contract break) and #319 (the
+editable-document-limit failure now gets its own `FUSION_REFUSED` hints instead of
+the generic numbered fallback) are patches; #321 (corrects the `undo` description
+and mutation reason, no behaviour change) would be at most a patch. #313 (README
+front page, capture, guards) is a documentation-and-test `none`, while #320
+(ARCHITECTURE queue-drain correction) and #322 (CHANGELOG citation) are
+documentation-only `none`.
 
 ### Added
 
@@ -94,15 +95,15 @@ are documentation-and-test `none`.
 
 ### Under the hood
 
-- **Tests and guards follow the removal** (#323). `tests/test_addon_socket.py`,
-  `tests/test_connection.py` and the socket-framing case in
-  `tests/test_fuzz_targets.py` are gone; the `execute_code` script-error tests moved
-  to `tests/test_addon_execute_code.py`; `tests/test_deprecation.py` now guards the
-  removal and sweeps tracked source and docs for the removed transport outside the
-  history records; `tests/test_addon_http.py` and `tests/test_server_protocol.py`
-  pin the surviving HTTP surface, and the router's generic-exception journal tag
-  changed from `NO_CONNECTION` to `INTERNAL_ERROR`
-  (`src/autodesk_fusion_mcp/server.py:131`).
+- **Tests, guards and the journal tag follow the removal** (#323).
+  `tests/test_addon_socket.py`, `tests/test_connection.py` and the socket-framing
+  case in `tests/test_fuzz_targets.py` are gone; the `execute_code` script-error
+  tests moved to `tests/test_addon_execute_code.py`; `tests/test_deprecation.py` now
+  guards the removal and sweeps tracked source and docs for the removed transport
+  outside the history records; `tests/test_addon_http.py` and
+  `tests/test_server_protocol.py` pin the surviving HTTP endpoint and MCP/CLI
+  surface, and the router's generic-exception journal tag changed from
+  `NO_CONNECTION` to `INTERNAL_ERROR` (`src/autodesk_fusion_mcp/server.py:131`).
 
 ## [0.23.0] - 2026-12-29
 

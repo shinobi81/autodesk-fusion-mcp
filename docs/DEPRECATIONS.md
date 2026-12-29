@@ -31,7 +31,7 @@ The add-in now serves MCP itself on `http://127.0.0.1:9877/mcp`.
 - Runtime needs no Python, `uvx`, terminal or second process: configure the client
   with the URL.  `--install-addon` remains the one-step installer that copies the
   add-in out of the release wheel, and Community Store removes even that step.
-- `--mode mock` remains an opt-in development fixture and stays.
+- `--mode mock` stays an opt-in development fixture.
 
 ### Legacy TCP socket and `--mode socket` (0.23.x only)
 
