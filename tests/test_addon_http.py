@@ -1117,6 +1117,7 @@ def test_run_starts_the_http_endpoint_on_the_defaults(
     assert built[0].token is None
     assert built[0].started is True
     assert addin._http_server is built[0]
+    assert not hasattr(addin, "_server"), "only the HTTP endpoint is started"
 
     addin.stop(None)
     assert built[0].stopped is True

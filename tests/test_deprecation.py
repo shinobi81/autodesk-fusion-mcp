@@ -84,7 +84,7 @@ def _forbidden_findings(relative: str, text: str) -> list[str]:
         lowered = line.lower()
         for phrase in FORBIDDEN:
             if phrase.lower() in lowered:
-                if allowed and allowed in line:
+                if phrase == "--mode socket" and allowed and allowed in line:
                     continue
                 findings.append(f"{relative}:{number}: still names {phrase!r}")
         if PORT_PATTERN.search(line):
@@ -121,6 +121,11 @@ def test_the_guard_flags_a_live_advertisement_and_allows_only_the_cli_refusal():
         )
         != []
     )
+    mixed = _forbidden_findings(
+        "src/autodesk_fusion_mcp/server.py",
+        "--mode socket was removed in 0.24.0; use --mode=socket instead",
+    )
+    assert mixed == ["src/autodesk_fusion_mcp/server.py:1: still names '--mode=socket'"]
 
 
 def test_no_tracked_source_or_doc_advertises_the_removed_transport():
