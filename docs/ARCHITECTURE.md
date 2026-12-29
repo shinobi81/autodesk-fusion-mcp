@@ -31,8 +31,8 @@ explains most of the system's design:
 - **one operation per tool call** — each tool call that reaches Fusion is one
   work item, and each CustomEvent drains every queued item on the main thread (a
   cancelled item is skipped). The Fusion API is not thread-safe and a long script
-  blocks the queue behind it, so batch scripts risk timeouts or crashes and are
-  not allowed.
+  blocks the queue behind it, so batch scripts risk timeouts or crashes
+  and are not allowed.
 - **the 30 s bridge timeout** — a blocked main thread (modal dialog) cannot answer, so
   the item is cancelled and the client gets a structured `TIMEOUT`.
 - **mutations are never retried** — the client cannot know whether the cancelled item
