@@ -156,6 +156,127 @@ def test_the_runtime_refusal_reaches_a_caller_as_an_envelope(bound_handler):
     )
 
 
+@pytest.mark.parametrize(
+    ("code", "line_hint"),
+    [
+        (
+            "import sys\nsys.exit(0)",
+            "The script raised this at its line 2: sys.exit(0)",
+        ),
+        (
+            "raise SystemExit(3)",
+            "The script raised this at its line 1: raise SystemExit(3)",
+        ),
+    ],
+)
+def test_execute_code_turns_a_script_exit_into_a_script_error(
+    bound_handler, code, line_hint
+):
+    """``sys.exit()`` must not unwind Fusion's main-thread callback out of the bridge.
+
+    ``SystemExit`` is a ``BaseException``, so ``except Exception`` neither caught it
+    nor converted it: it escaped ``execute_code``, ``execute_command`` and
+    ``drain_queue``, unwound the custom-event callback, and left ``submit`` failing on
+    an absent result instead of returning a ``SCRIPT_ERROR`` envelope.  A script
+    cannot end the add-in, so the exit is the script's own failure and answers
+    ``SCRIPT_ERROR``.
+    """
+    handler = bound_handler(FakeDesign())
+
+    with pytest.raises(addon_hints.Refusal) as raised:
+        handler.execute_code(code)
+
+    assert raised.value.error_kind == "SCRIPT_ERROR"
+    assert "SystemExit" in str(raised.value)
+    assert raised.value.hints[0] == line_hint
+    assert raised.value.__context__ is None
+
+
+@pytest.mark.parametrize(
+    ("code", "name", "line_hint"),
+    [
+        (
+            "raise KeyboardInterrupt",
+            "KeyboardInterrupt",
+            "The script raised this at its line 1: raise KeyboardInterrupt",
+        ),
+        (
+            "raise GeneratorExit",
+            "GeneratorExit",
+            "The script raised this at its line 1: raise GeneratorExit",
+        ),
+    ],
+)
+def test_execute_code_converts_the_other_base_exceptions_too(
+    bound_handler, code, name, line_hint
+):
+    """A script cannot interrupt or close the add-in either: both answer a refusal."""
+    handler = bound_handler(FakeDesign())
+
+    with pytest.raises(addon_hints.Refusal) as raised:
+        handler.execute_code(code)
+
+    assert raised.value.error_kind == "SCRIPT_ERROR"
+    assert name in str(raised.value)
+    assert raised.value.hints[0] == line_hint
+    assert raised.value.__context__ is None
+
+
+def test_a_system_exit_from_a_module_the_script_called_is_still_a_script_error(
+    bound_handler,
+):
+    """The innermost frame is outside ``<mcp>``, so the frame rule declines it.
+
+    ``argparse`` calls ``sys.exit`` for ``--help``; ``script_runtime_refusal`` cannot
+    label that a script error by frame, and re-raising the ``BaseException`` would
+    escape ``execute_code`` and ``execute_command``.  The termination rule converts
+    it instead, keeping the may-write and namespace advice.
+    """
+    handler = bound_handler(FakeDesign())
+
+    with pytest.raises(addon_hints.Refusal) as raised:
+        handler.execute_code(
+            "import argparse\nargparse.ArgumentParser().parse_args(['--help'])"
+        )
+
+    assert raised.value.error_kind == "SCRIPT_ERROR"
+    assert "SystemExit" in str(raised.value)
+    assert raised.value.hints[0] == (
+        "The script cannot exit or interrupt the add-in; return a value instead."
+    )
+    assert raised.value.hints[2] == (
+        "The namespace held: adsk, app, component, design, math, ui."
+    )
+    assert raised.value.hints[3].startswith(
+        "Whatever the script did before it failed is already done"
+    )
+
+
+def test_a_termination_refusal_reaches_a_caller_as_a_script_error_envelope(
+    bound_handler,
+):
+    """The termination rule's conversion survives the envelope ``execute_command``
+    builds."""
+    handler = bound_handler(FakeDesign())
+
+    reply = handler.execute_command(
+        {
+            "type": "execute_code",
+            "params": {
+                "code": "import argparse\n"
+                "argparse.ArgumentParser().parse_args(['--help'])"
+            },
+        }
+    )["result"]
+
+    assert reply["ok"] is False
+    assert reply["error_kind"] == "SCRIPT_ERROR"
+    assert reply["error_message"] == "SystemExit: 0"
+    assert reply["hints"][0] == (
+        "The script cannot exit or interrupt the add-in; return a value instead."
+    )
+
+
 def test_execute_code_reports_a_syntax_error_without_chaining_it(bound_handler):
     """The message carries the syntax error; the cause must not repeat it.
 

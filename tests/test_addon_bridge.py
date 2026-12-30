@@ -9,11 +9,13 @@ exists to prove the class is still wired to the bridge and still drains the queu
 from __future__ import annotations
 
 import threading
+import time
 import types
 
 import pytest
 
 from addon.server import event_bridge, fusion_api
+from addon.server import hints as addon_hints
 from tests.fakes.app import FakeApplication, FakeCustomEventHandler
 
 
@@ -162,6 +164,126 @@ def test_submit_survives_a_failing_fire_because_the_timer_retries():
     assert fires[0] == event_bridge.CUSTOM_EVENT_ID
     assert len(fires) >= 2, "the timer never retried the fire"
     assert result == {"ok": True, "ran": "noop"}
+
+
+def test_drain_queue_records_a_base_exception_as_the_item_error():
+    """A ``BaseException`` must not escape the main-thread drain.
+
+    ``drain_queue`` caught only ``Exception``, so a ``SystemExit`` from a command
+    unwound Fusion's custom-event callback and left the item with neither a result nor
+    an error.  The last-resort ``BaseException`` catch records it as an add-in defect
+    on the item instead.
+    """
+
+    class RaisingHandler(Handler):
+        def execute_command(self, command):
+            raise SystemExit(7)
+
+    app = FakeApplication()
+    bridge = event_bridge.EventBridge(app, RaisingHandler())
+    try:
+        item = event_bridge.WorkItem({"type": "execute_code"})
+        bridge._queue.put(item)
+        bridge.drain_queue()
+    finally:
+        bridge.stop()
+
+    assert item.result is None
+    assert item.error is not None
+    assert item.error_kind == "INTERNAL_ERROR"
+    assert "SystemExit" in item.error
+    assert "Traceback" in item.error
+
+
+def test_submit_answers_internal_error_when_a_base_exception_escapes():
+    """The drain catch reaches ``submit`` as a typed envelope, not UNKNOWN."""
+
+    class RaisingHandler(Handler):
+        def execute_command(self, command):
+            raise SystemExit(7)
+
+    app = FakeApplication()
+    bridge = event_bridge.EventBridge(app, RaisingHandler())
+
+    def drain(event_id):
+        bridge.drain_queue()
+
+    app.fireCustomEvent = drain
+    try:
+        reply = bridge.submit({"type": "execute_code"}, timeout=5.0)
+    finally:
+        bridge.stop()
+
+    assert reply["status"] == "error"
+    assert reply["error_kind"] == "INTERNAL_ERROR"
+    assert reply["hints"] == list(addon_hints._KIND_HINTS["INTERNAL_ERROR"])
+    assert "SystemExit" in reply["message"]
+
+
+def test_submit_answers_the_stop_message_when_the_bridge_stops():
+    """A submit waiting when ``stop()`` cancels its item still gets an envelope.
+
+    ``stop`` sets ``item.error`` without an ``error_kind``, which is the fallback
+    classification branch beside the typed ``drain_queue`` one.
+    """
+    app = FakeApplication()
+    bridge = event_bridge.EventBridge(app, Handler())
+    result: dict = {}
+
+    def wait():
+        result.update(bridge.submit({"type": "noop"}, timeout=5.0))
+
+    thread = threading.Thread(target=wait)
+    thread.start()
+    try:
+        deadline = time.monotonic() + 2.0
+        while bridge.queue_depth() == 0 and time.monotonic() < deadline:
+            time.sleep(0.001)
+        assert bridge.queue_depth() == 1, "submit never queued the command"
+        bridge.stop()
+        thread.join(timeout=5.0)
+    finally:
+        bridge.stop()
+
+    assert not thread.is_alive()
+    assert result["status"] == "error"
+    assert result["error_kind"] == "UNKNOWN"
+    assert result["message"] == "Add-in stopped before the command executed"
+    assert result["hints"] == []
+
+
+def test_a_result_less_command_answers_an_internal_error_envelope():
+    """No result and no error is an add-in defect, not ``None`` on the wire.
+
+    The old ``assert item.result is not None`` raised ``AssertionError`` here and
+    vanished under ``python -O``, where ``submit`` handed ``None`` back to the HTTP
+    thread.  The bridge owns an envelope either way.
+    """
+
+    class NoneHandler(Handler):
+        def execute_command(self, command):
+            return None
+
+    app = FakeApplication()
+    bridge = event_bridge.EventBridge(app, NoneHandler())
+
+    def drain(event_id):
+        bridge.drain_queue()
+
+    app.fireCustomEvent = drain
+    try:
+        reply = bridge.submit({"type": "nothing"}, timeout=5.0)
+    finally:
+        bridge.stop()
+
+    assert reply["status"] == "error"
+    assert reply["error_kind"] == "INTERNAL_ERROR"
+    assert reply["hints"] == [
+        addon_hints._KIND_HINTS["INTERNAL_ERROR"][0],
+        "Command nothing returned no result; report the command and check the "
+        "add-in log.",
+    ]
+    assert "nothing" in reply["message"]
 
 
 def test_a_permanently_dead_fire_times_out_instead_of_raising():

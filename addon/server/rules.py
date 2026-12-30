@@ -357,7 +357,7 @@ MOCK_DIVERGENCES: dict[str, str] = {
         "mock never runs the script, so a script that would raise answers executed: "
         "true where the add-in answers SCRIPT_ERROR - it refuses the one class it can "
         "read from the source alone, a syntax error, and the rest is the class only a "
-        "traceback frame can type (#188)"
+        "traceback frame or a terminal BaseException type can type (#188)"
     ),
     "parameters_failed": (
         "mock applies every parameter it is given; Fusion refuses some names, and only "
@@ -1370,8 +1370,27 @@ def script_syntax_refusal(code: str) -> _hints.Refusal | None:
     return None
 
 
+def _script_advice(namespace: Collection[str] | None, code: str) -> list[str]:
+    """The namespace and may-write advice both script refusal rules carry.
+
+    Kept in one place so the frame rule and the termination fallback cannot drift:
+    both describe the same failed script, whichever decided its kind.
+    """
+    hints: list[str] = []
+    if namespace:
+        hints.append(f"The namespace held: {', '.join(namespace)}.")
+    if script_may_write(code):
+        # Only when the gate proves the script could have written: telling a read-only
+        # probe's caller to go and look at the scene points them at nothing.
+        hints.append(
+            "Whatever the script did before it failed is already done - check with "
+            "get_scene_info."
+        )
+    return hints
+
+
 def script_runtime_refusal(
-    exc: Exception,
+    exc: BaseException,
     namespace: Collection[str] | None = None,
     code: str = "",
 ) -> _hints.Refusal | None:
@@ -1390,7 +1409,10 @@ def script_runtime_refusal(
     keep Fusion's own refusals typed, and relabelling one of those as a script error is
     the failure this rule must not have.  Off the fence the message table still has
     its say: most stdlib failures land ``UNKNOWN`` with no hints, but a bare
-    ``TimeoutError`` from ``concurrent.futures`` still answers ``TIMEOUT``.
+    ``TimeoutError`` from ``concurrent.futures`` still answers ``TIMEOUT``.  The one
+    exception at the ``execute_code`` level is ``script_termination_refusal``: the
+    terminal ``BaseException`` types this function declines are still converted to
+    ``SCRIPT_ERROR`` there.
 
     Measured on 2707.1.23: ``bRepBodies.item(999)`` inside a script answers
     ``FUSION_REFUSED`` (``3 : Bad index parameter``), ``extrudeFeatures.add(None)``
@@ -1432,18 +1454,51 @@ def script_runtime_refusal(
         + (f": {source}" if source else ""),
         "The namespace is rebuilt on every call, so nothing local survives a retry.",
     ]
-    if namespace:
-        hints.append(f"The namespace held: {', '.join(namespace)}.")
-    if script_may_write(code):
-        # Only when the gate proves the script could have written: telling a read-only
-        # probe's caller to go and look at the scene points them at nothing.
-        hints.append(
-            "Whatever the script did before it failed is already done - check with "
-            "get_scene_info."
-        )
+    hints.extend(_script_advice(namespace, code))
     return _hints.Refusal(
         "SCRIPT_ERROR",
         f"{type(exc).__name__}: {detail}" if detail else type(exc).__name__,
+        hints=tuple(hints),
+    )
+
+
+#: The ``BaseException`` types a script must not unwind the add-in with.
+#: ``except Exception`` caught none of them, so ``sys.exit()`` escaped
+#: ``execute_code``, ``execute_command`` and the bridge's ``drain_queue``, unwinding
+#: Fusion's main-thread custom-event callback.
+SCRIPT_TERMINATIONS = (SystemExit, GeneratorExit, KeyboardInterrupt)
+
+
+def script_termination_refusal(
+    exc: BaseException,
+    namespace: Collection[str] | None = None,
+    code: str = "",
+) -> _hints.Refusal | None:
+    """The ``SCRIPT_ERROR`` a terminating script earns, or None for anything else.
+
+    ``execute_code`` catches ``BaseException`` so none of these can leave the main
+    thread, and converts each into a refusal.  ``script_runtime_refusal`` already
+    answers one when the innermost frame is ``<mcp>``; this covers a ``SystemExit``
+    raised by a module the script called (``argparse --help`` calls ``sys.exit``) or a
+    ``KeyboardInterrupt`` from anywhere, where that frame check declines and
+    re-raising would escape ``execute_code`` and ``execute_command``.
+
+    ``namespace`` and ``code`` carry the same advice ``script_runtime_refusal`` gives:
+    the seed names the script started with, and the static read-only gate that decides
+    whether "whatever the script did before it failed is already done" applies.
+    """
+    if not isinstance(exc, SCRIPT_TERMINATIONS):
+        return None
+    name = type(exc).__name__
+    detail = str(exc).strip()
+    hints = [
+        "The script cannot exit or interrupt the add-in; return a value instead.",
+        "The namespace is rebuilt on every call, so nothing local survives a retry.",
+    ]
+    hints.extend(_script_advice(namespace, code))
+    return _hints.Refusal(
+        "SCRIPT_ERROR",
+        f"{name}: {detail}" if detail else name,
         hints=tuple(hints),
     )
 

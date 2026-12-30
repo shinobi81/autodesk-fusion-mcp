@@ -1084,7 +1084,7 @@ and `Operation.tool` takes the result without the library count changing.
 
 | Tool | Use cases | AutodeskFusion version | Description |
 | ---- | ---- | ---- | ---- |
-| `execute_code` | ✅ ran a script<br>✅ `design.rootComponent.bRepBodies.count` answered `read_only: true` with no `deltas` and no warning (#213 — on 2707.1.23)<br>✅ the same call with a script that assigns an attribute kept the `deltas` block and the no-op warning<br>✅ a `print`/local-assignment probe answered `read_only: true` and still returned its `output`<br>✅ a keyword callback script `sorted([2, 1], key=abs)` answered `result: [1, 2]` with no `read_only`, keeping the snapshot warning, where the gate used to call it read-only (2707.1.38) (#364, issue #325)<br>❌ a `NameError` in the script — refused as `SCRIPT_ERROR` naming line 1 (2707.1.23) (#244)<br>❌ `bRepBodies.item(999)` inside the script — refused as `FUSION_REFUSED`, `3 : Bad index parameter`, not relabelled (2707.1.23) (#244) | 2707.1.38 | Run arbitrary Python in Fusion (REPL-style); a script that provably cannot write answers `read_only: true` and carries no `deltas`/warning; the judgement is syntactic and fails closed (imports, decorators, class definitions, keyword/star call arguments and calls through shadowed names answer may write); `checkpoint=True` saves the document first where it can and reports `saved_before` (`checkpoint_skipped` says why not) |
+| `execute_code` | ✅ ran a script<br>✅ `design.rootComponent.bRepBodies.count` answered `read_only: true` with no `deltas` and no warning (#213 — on 2707.1.23)<br>✅ the same call with a script that assigns an attribute kept the `deltas` block and the no-op warning<br>✅ a `print`/local-assignment probe answered `read_only: true` and still returned its `output`<br>✅ a keyword callback script `sorted([2, 1], key=abs)` answered `result: [1, 2]` with no `read_only`, keeping the snapshot warning, where the gate used to call it read-only (2707.1.38) (#364, issue #325)<br>❌ a `NameError` in the script — refused as `SCRIPT_ERROR` naming line 1 (2707.1.23) (#244)<br>❌ `bRepBodies.item(999)` inside the script — refused as `FUSION_REFUSED`, `3 : Bad index parameter`, not relabelled (2707.1.23) (#244)<br>❌ `raise SystemExit(3)` in the script — refused as `SCRIPT_ERROR`, `SystemExit: 3`, naming line 1 (2707.1.38) (#365)<br>❌ `argparse` `--help` (`sys.exit` from the module) — refused as `SCRIPT_ERROR` with the termination hint, not escaping `execute_code` (2707.1.38) (#365) | 2707.1.38 | Run arbitrary Python in Fusion (REPL-style); a script that provably cannot write answers `read_only: true` and carries no `deltas`/warning; the judgement is syntactic and fails closed (imports, decorators, class definitions, keyword/star call arguments and calls through shadowed names answer may write); `checkpoint=True` saves the document first where it can and reports `saved_before` (`checkpoint_skipped` says why not) |
 
 <details><summary>Record</summary>
 
@@ -1095,6 +1095,15 @@ the keyword callback script `sorted([2, 1], key=abs)` answered `executed: true`,
 entirely. Imports, decorators, class definitions, aliases, calls through bound
 names and keyword/star arguments now fail closed the same way, so `deltas` and the
 warning stay on.
+
+**`execute_code` terminating scripts** — 2026-12-30, `2707.1.38`, #365 (issue #345):
+`raise SystemExit(3)` answered `SCRIPT_ERROR`, "SystemExit: 3", with "The script
+raised this at its line 1: raise SystemExit(3)", the seeded namespace and the
+may-write hint; `argparse.ArgumentParser().parse_args(['--help'])` (a module calling
+`sys.exit`) answered the same kind through `script_termination_refusal` with "The
+script cannot exit or interrupt the add-in; return a value instead." and those
+hints. A `SystemExit` was not caught by `except Exception` before the change and
+unwound Fusion's main-thread custom-event callback instead of answering.
 
 **`execute_code` script errors** — 2026-12-09, `2707.1.23`, #244 (issue #188):
 `answer = missing_name + 1` answered `SCRIPT_ERROR`, "NameError: name 'missing_name'
