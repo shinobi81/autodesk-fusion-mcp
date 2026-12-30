@@ -1370,6 +1370,27 @@ def script_syntax_refusal(code: str) -> _hints.Refusal | None:
     return None
 
 
+def _script_advice(
+    namespace: Collection[str] | None, code: str
+) -> list[str]:
+    """The namespace and may-write advice both script refusal rules carry.
+
+    Kept in one place so the frame rule and the termination fallback cannot drift:
+    both describe the same failed script, whichever decided its kind.
+    """
+    hints: list[str] = []
+    if namespace:
+        hints.append(f"The namespace held: {', '.join(namespace)}.")
+    if script_may_write(code):
+        # Only when the gate proves the script could have written: telling a read-only
+        # probe's caller to go and look at the scene points them at nothing.
+        hints.append(
+            "Whatever the script did before it failed is already done - check with "
+            "get_scene_info."
+        )
+    return hints
+
+
 def script_runtime_refusal(
     exc: BaseException,
     namespace: Collection[str] | None = None,
@@ -1435,15 +1456,7 @@ def script_runtime_refusal(
         + (f": {source}" if source else ""),
         "The namespace is rebuilt on every call, so nothing local survives a retry.",
     ]
-    if namespace:
-        hints.append(f"The namespace held: {', '.join(namespace)}.")
-    if script_may_write(code):
-        # Only when the gate proves the script could have written: telling a read-only
-        # probe's caller to go and look at the scene points them at nothing.
-        hints.append(
-            "Whatever the script did before it failed is already done - check with "
-            "get_scene_info."
-        )
+    hints.extend(_script_advice(namespace, code))
     return _hints.Refusal(
         "SCRIPT_ERROR",
         f"{type(exc).__name__}: {detail}" if detail else type(exc).__name__,
@@ -1484,13 +1497,7 @@ def script_termination_refusal(
         "The script cannot exit or interrupt the add-in; return a value instead.",
         "The namespace is rebuilt on every call, so nothing local survives a retry.",
     ]
-    if namespace:
-        hints.append(f"The namespace held: {', '.join(namespace)}.")
-    if script_may_write(code):
-        hints.append(
-            "Whatever the script did before it failed is already done - check with "
-            "get_scene_info."
-        )
+    hints.extend(_script_advice(namespace, code))
     return _hints.Refusal(
         "SCRIPT_ERROR",
         f"{name}: {detail}" if detail else name,

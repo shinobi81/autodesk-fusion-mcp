@@ -9,6 +9,7 @@ exists to prove the class is still wired to the bridge and still drains the queu
 from __future__ import annotations
 
 import threading
+import time
 import types
 
 import pytest
@@ -217,6 +218,38 @@ def test_submit_answers_internal_error_when_a_base_exception_escapes():
     assert reply["error_kind"] == "INTERNAL_ERROR"
     assert reply["hints"] == list(addon_hints._KIND_HINTS["INTERNAL_ERROR"])
     assert "SystemExit" in reply["message"]
+
+
+def test_submit_answers_the_stop_message_when_the_bridge_stops():
+    """A submit waiting when ``stop()`` cancels its item still gets an envelope.
+
+    ``stop`` sets ``item.error`` without an ``error_kind``, which is the fallback
+    classification branch beside the typed ``drain_queue`` one.
+    """
+    app = FakeApplication()
+    bridge = event_bridge.EventBridge(app, Handler())
+    result: dict = {}
+
+    def wait():
+        result.update(bridge.submit({"type": "noop"}, timeout=5.0))
+
+    thread = threading.Thread(target=wait)
+    thread.start()
+    try:
+        deadline = time.monotonic() + 2.0
+        while bridge.queue_depth() == 0 and time.monotonic() < deadline:
+            time.sleep(0.001)
+        assert bridge.queue_depth() == 1, "submit never queued the command"
+        bridge.stop()
+        thread.join(timeout=5.0)
+    finally:
+        bridge.stop()
+
+    assert not thread.is_alive()
+    assert result["status"] == "error"
+    assert result["error_kind"] == "UNKNOWN"
+    assert result["message"] == "Add-in stopped before the command executed"
+    assert result["hints"] == []
 
 
 def test_a_result_less_command_answers_an_internal_error_envelope():

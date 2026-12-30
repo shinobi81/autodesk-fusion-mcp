@@ -232,18 +232,29 @@ def test_a_system_exit_from_a_module_the_script_called_is_still_a_script_error(
     )
 
 
-def test_a_script_exit_reaches_a_caller_as_a_script_error_envelope(bound_handler):
-    """The conversion survives the envelope ``execute_command`` builds."""
+def test_a_termination_refusal_reaches_a_caller_as_a_script_error_envelope(
+    bound_handler,
+):
+    """The termination rule's conversion survives the envelope ``execute_command``
+    builds."""
     handler = bound_handler(FakeDesign())
 
     reply = handler.execute_command(
-        {"type": "execute_code", "params": {"code": "import sys\nsys.exit(0)"}}
+        {
+            "type": "execute_code",
+            "params": {
+                "code": "import argparse\n"
+                "argparse.ArgumentParser().parse_args(['--help'])"
+            },
+        }
     )["result"]
 
     assert reply["ok"] is False
     assert reply["error_kind"] == "SCRIPT_ERROR"
     assert reply["error_message"] == "SystemExit: 0"
-    assert reply["hints"][0] == "The script raised this at its line 2: sys.exit(0)"
+    assert reply["hints"][0] == (
+        "The script cannot exit or interrupt the add-in; return a value instead."
+    )
 
 
 def test_execute_code_reports_a_syntax_error_without_chaining_it(bound_handler):
