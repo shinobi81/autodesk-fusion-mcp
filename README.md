@@ -328,11 +328,15 @@ above is the only live transport. The migration history and the tooling fate are
 - **Units are centimetres** — Fusion's internal unit. A "10 mm" wall is `1.0`.
 - **One operation per tool call.** Batching crashes the add-in: it is one main-thread work
   item at a time.
-- **Timeouts.** The bridge gives up at 30 s and cancels the queued command, answering a
-  structured `TIMEOUT`; the package's HTTP client waits 45 s on ordinary calls
-  (`health` and `ping` have their own 5 s bounds) so that reply arrives before it gives
-  up. **Mutations are never auto-retried** — call
-  `get_scene_info` to see whether anything applied before retrying.
+- **Timeouts.** The bridge gives up at 30 s. A command still queued is cancelled: the
+  bridge envelope is `TIMEOUT` with `may_have_applied: false`; one already claimed or
+  running cannot be stopped, its result is discarded, and the bridge envelope is
+  `TIMEOUT_RUNNING` with `may_have_applied: true`. Clients observe the `error_kind`
+  (`TIMEOUT` or `TIMEOUT_RUNNING`) plus the rendered message and hints; the
+  `may_have_applied` and `state` fields stay on the bridge envelope. The package's HTTP
+  client waits 45 s on ordinary calls (`health` and `ping` have their own 5 s bounds)
+  so that reply arrives before it gives up. **Mutations are never auto-retried** —
+  call `get_scene_info` to see whether anything applied before retrying.
 - **`undo` steps the timeline marker back** one feature (synchronous, so it reports
   `verified: true`). The feature stays in the timeline, rolled back rather than
   suppressed (`applied: false`, `is_suppressed: false`), so rolling the marker forward
@@ -356,7 +360,8 @@ above is the only live transport. The migration history and the tooling fate are
   and `autodesk-fusion-mcp://component/{name}`.
 - **Prompts:** `create-box`, `model-threaded-bolt`, `sheet-metal-enclosure`.
 - **Structured errors:** `ok: false` with a stable `error_kind` (e.g. `BODY_NOT_FOUND`,
-  `PROFILE_NOT_CLOSED`, `NOT_ENTITLED`, `TIMEOUT`), `hints`, and a traceback.
+  `PROFILE_NOT_CLOSED`, `NOT_ENTITLED`, `TIMEOUT`, `TIMEOUT_RUNNING`), `hints`, and a
+  traceback.
 - **Mock mode:** `--mode mock` returns plausible data with no Fusion running as an
   opt-in stdio development/rehearsal fixture. Running the CLI with no mode starts no
   server and exits with a usage message naming the HTTP endpoint.

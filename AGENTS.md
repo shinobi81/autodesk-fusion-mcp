@@ -258,15 +258,15 @@ exception: `ok: false`, `error_kind`, `error_message`, `hints`, `traceback`.
 
 `error_kind` is a stable tag to branch on — `PROFILE_NOT_CLOSED`, `SKETCH_NOT_FOUND`,
 `BODY_NOT_FOUND`, `BODY_AMBIGUOUS`, `SELF_INTERSECTION`, `REGEN_FAILED`, `BOOLEAN_NO_OP`,
-`AXIS_OUT_OF_PLANE`,
-`INVALID_INPUT`, `NO_ACTIVE_DESIGN`, `DESIGN_TYPE_MISMATCH`, `NOT_ENTITLED`, `TIMEOUT`,
-`UNKNOWN_COMMAND`, `NAME_NOT_FOUND`, `GEOMETRY_UNSUPPORTED`, `FUSION_REFUSED`,
-`WORKSPACE_UNAVAILABLE`, `SCRIPT_ERROR`, `INTERNAL_ERROR`, `UNAUTHORIZED`, `UNKNOWN`.
+`AXIS_OUT_OF_PLANE`, `INVALID_INPUT`, `NO_ACTIVE_DESIGN`, `DESIGN_TYPE_MISMATCH`,
+`NOT_ENTITLED`, `TIMEOUT`, `TIMEOUT_RUNNING`, `UNKNOWN_COMMAND`, `NAME_NOT_FOUND`,
+`GEOMETRY_UNSUPPORTED`, `FUSION_REFUSED`, `WORKSPACE_UNAVAILABLE`, `SCRIPT_ERROR`,
+`INTERNAL_ERROR`, `UNAUTHORIZED`, `UNKNOWN`.
 `NOT_ENTITLED` is Fusion refusing the API for this account (seen on `auto_constrain`:
 "not available since user is restricted") — not a parameter problem, so use an approach
 that does not need that API.
 
-Eight of these say what the caller's next move is:
+Nine of these say what the caller's next move is:
 
 - `NAME_NOT_FOUND` — enumerate the design (`get_scene_info`, `list_components`), then retry
   by name; for a CAM name, `cam_list_setups` then `cam_list_operations`, since no scene
@@ -286,6 +286,11 @@ Eight of these say what the caller's next move is:
 - `UNAUTHORIZED` — the add-in requires the token and this request did not present it
   (`Authorization: Bearer <token>`): run `autodesk-fusion-mcp --init-token` (once),
   then restart the add-in. Nothing was dispatched, so no design state changed.
+- `TIMEOUT_RUNNING` — the command was already claimed or running when the bridge gave
+  up, so it may have applied: run `get_scene_info` (and the family's verify check)
+  before retrying. A bridge `TIMEOUT` means it was cancelled while pending and never
+  ran, so it is safe to retry once the main thread responds; other `TIMEOUT`s (e.g.
+  the CAM generation bound) carry their own hints and are not this guarantee.
 
 Seven measured behaviours, worth reading instead of guessing:
 

@@ -310,3 +310,299 @@ def test_a_permanently_dead_fire_times_out_instead_of_raising():
 
     assert result["status"] == "error"
     assert result["error_kind"] == "TIMEOUT"
+
+
+def test_work_item_state_machine_only_cancels_pending_items():
+    """A claimed item cannot be cancelled; a pending one can.
+
+    The state machine is what makes the timeout decision race-free: timeout handling
+    and ``drain_queue`` both decide under the item's lock, so a timeout either
+    cancels a PENDING item (it never runs) or observes CLAIMED/RUNNING (it may run).
+    """
+    pending = event_bridge.WorkItem({"type": "extrude"})
+    assert pending.state == event_bridge.WorkItem.PENDING
+    assert pending.cancel("never ran") is True
+    assert pending.state == event_bridge.WorkItem.CANCELLED
+    assert pending.error == "never ran"
+    assert pending.done.is_set()
+    assert pending.claim() is False
+    assert pending.state == event_bridge.WorkItem.CANCELLED
+
+    timed_out = event_bridge.WorkItem({"type": "extrude"})
+    assert timed_out.observe_timeout() == event_bridge.WorkItem.PENDING
+    assert timed_out.state == event_bridge.WorkItem.CANCELLED
+
+    unclaimed = event_bridge.WorkItem({"type": "extrude"})
+    with pytest.raises(RuntimeError, match="pending"):
+        unclaimed.start()
+    assert unclaimed.state == event_bridge.WorkItem.PENDING
+
+    claimed = event_bridge.WorkItem({"type": "extrude"})
+    assert claimed.claim() is True
+    assert claimed.state == event_bridge.WorkItem.CLAIMED
+    assert claimed.observe_timeout() == event_bridge.WorkItem.CLAIMED
+    assert claimed.state == event_bridge.WorkItem.CLAIMED
+    assert claimed.cancel("too late") is False
+    assert claimed.state == event_bridge.WorkItem.CLAIMED
+    assert claimed.error is None
+    claimed.start()
+    assert claimed.state == event_bridge.WorkItem.RUNNING
+    assert claimed.observe_timeout() == event_bridge.WorkItem.RUNNING
+    assert claimed.state == event_bridge.WorkItem.RUNNING
+    with pytest.raises(RuntimeError, match="running"):
+        claimed.start()
+    assert claimed.cancel("too late") is False
+    claimed.finish()
+    assert claimed.state == event_bridge.WorkItem.DONE
+    assert claimed.done.is_set()
+    assert claimed.observe_timeout() == event_bridge.WorkItem.DONE
+    assert claimed.state == event_bridge.WorkItem.DONE
+
+    abandoned = event_bridge.WorkItem({"type": "extrude"})
+    abandoned.finish()
+    assert abandoned.state == event_bridge.WorkItem.DONE
+    assert abandoned.done.is_set()
+
+
+def test_timeout_on_a_pending_item_cancels_it_before_it_ever_runs():
+    """A still-PENDING item is cancelled, skipped, and reported as not applied.
+
+    ``drain_queue`` has not claimed the item, so cancelling it under its lock makes
+    the later drain skip it.  The client envelope says the mutation cannot have
+    applied and names the state observed at timeout.
+    """
+    app = FakeApplication()
+    handler = Handler()
+    bridge = event_bridge.EventBridge(app, handler)
+    try:
+        reply = bridge.submit({"type": "extrude"}, timeout=0.05)
+
+        assert reply["status"] == "error", reply
+        assert reply["error_kind"] == "TIMEOUT", reply
+        assert reply["may_have_applied"] is False, reply
+        assert reply["state"] == "pending", reply
+        hints = " ".join(reply["hints"]).lower()
+        assert "cancel" in hints and "never ran" in hints, reply
+        assert bridge.queue_depth() == 1
+        assert handler.commands == []
+
+        bridge.drain_queue()
+        assert handler.commands == [], "a cancelled pending item must be skipped"
+        assert bridge.queue_depth() == 0
+    finally:
+        bridge.stop()
+
+
+def test_timeout_on_a_claimed_item_does_not_cancel_it(monkeypatch):
+    """Barrier between the claim and the handler start: CLAIMED is not cancellable.
+
+    The drain thread blocks in ``WorkItem.start`` after ``claim`` has moved the item
+    out of PENDING.  The timeout must see CLAIMED, leave the item alone, and report
+    that the mutation may still apply.
+    """
+    claimed = threading.Event()
+    release = threading.Event()
+    original_start = event_bridge.WorkItem.start
+
+    def blocking_start(self):
+        claimed.set()
+        assert release.wait(timeout=5.0), "test never released the claimed barrier"
+        original_start(self)
+
+    monkeypatch.setattr(event_bridge.WorkItem, "start", blocking_start)
+
+    app = FakeApplication()
+    handler = Handler()
+    bridge = event_bridge.EventBridge(app, handler)
+    drainers: list[threading.Thread] = []
+    drain_lock = threading.Lock()
+    wait_results: list[bool] = []
+
+    def fire(event_id):
+        # Start the drain for the queued item and wait until it has claimed it, so
+        # submit's timeout starts only once the item is CLAIMED and parked at the
+        # barrier.  No timing dependence between the queue put and the drain.
+        with drain_lock:
+            if not drainers:
+                thread = threading.Thread(target=bridge.drain_queue, daemon=True)
+                drainers.append(thread)
+                thread.start()
+            wait_results.append(claimed.wait(timeout=5.0))
+
+    app.fireCustomEvent = fire
+    try:
+        reply = bridge.submit({"type": "extrude"}, timeout=0.05)
+
+        assert claimed.is_set(), "drain never claimed the item"
+        assert reply["status"] == "error", reply
+        assert reply["error_kind"] == "TIMEOUT_RUNNING", reply
+        assert reply["may_have_applied"] is True, reply
+        assert reply["state"] == "claimed", reply
+        hints = " ".join(reply["hints"])
+        assert "get_scene_info" in hints, reply
+        assert handler.commands == [], "handler must not have started past the barrier"
+
+        release.set()
+        with drain_lock:
+            threads = list(drainers)
+            waits = list(wait_results)
+        assert len(threads) == 1
+        for thread in threads:
+            thread.join(timeout=5.0)
+            assert not thread.is_alive()
+        assert waits and all(waits), "barrier wait timed out"
+        assert handler.commands == [{"type": "extrude"}], (
+            "a claimed item must still run after its timeout"
+        )
+    finally:
+        release.set()
+        bridge.stop()
+
+
+def test_timeout_on_a_running_item_reports_that_it_may_have_applied():
+    """A RUNNING handler is not stopped; the reply names its state and verify step.
+
+    ``execute_command`` blocks after setting RUNNING, so the timeout can only observe
+    RUNNING: the item is left alone, the handler runs to completion, and its result is
+    discarded because the client already received TIMEOUT with ``may_have_applied``.
+    """
+    started = threading.Event()
+    release = threading.Event()
+
+    class BlockingHandler(Handler):
+        def execute_command(self, command):
+            self.commands.append(command)
+            started.set()
+            assert release.wait(timeout=5.0), "test never released the running handler"
+            return {"status": "success", "result": {"ok": True}}
+
+    app = FakeApplication()
+    handler = BlockingHandler()
+    bridge = event_bridge.EventBridge(app, handler)
+    drainers: list[threading.Thread] = []
+    drain_lock = threading.Lock()
+    wait_results: list[bool] = []
+
+    def fire(event_id):
+        with drain_lock:
+            if not drainers:
+                thread = threading.Thread(target=bridge.drain_queue, daemon=True)
+                drainers.append(thread)
+                thread.start()
+            wait_results.append(started.wait(timeout=5.0))
+
+    app.fireCustomEvent = fire
+    try:
+        reply = bridge.submit({"type": "extrude"}, timeout=0.05)
+
+        assert started.is_set(), "handler never started"
+        assert reply["status"] == "error", reply
+        assert reply["error_kind"] == "TIMEOUT_RUNNING", reply
+        assert reply["may_have_applied"] is True, reply
+        assert reply["state"] == "running", reply
+        hints = " ".join(reply["hints"])
+        assert "get_scene_info" in hints, reply
+        assert "if this was a mutation" in reply["message"], reply
+        assert "result" not in reply, "the timed-out result must be discarded"
+
+        release.set()
+        with drain_lock:
+            threads = list(drainers)
+            waits = list(wait_results)
+        assert len(threads) == 1
+        for thread in threads:
+            thread.join(timeout=5.0)
+            assert not thread.is_alive()
+        assert waits and all(waits), "handler start wait timed out"
+        assert handler.commands == [{"type": "extrude"}]
+    finally:
+        release.set()
+        bridge.stop()
+
+
+@pytest.mark.parametrize("error", [None, "late failure"])
+def test_timeout_race_that_already_finished_returns_the_real_outcome(
+    monkeypatch, error
+):
+    """A DONE race between the wait timeout and observe_timeout is not a TIMEOUT.
+
+    If the main thread finishes the item just after ``done.wait`` gives up, the
+    observed state is DONE and submit returns the item's real result or error.
+    """
+    app = FakeApplication()
+    bridge = event_bridge.EventBridge(app, Handler())
+
+    def finish_before_observe(self):
+        if error is None:
+            self.result = {
+                "status": "success",
+                "result": {"ok": True, "late": True},
+            }
+        else:
+            self.error = error
+            self.error_kind = "INTERNAL_ERROR"
+        self.finish()
+        return event_bridge.WorkItem.DONE
+
+    monkeypatch.setattr(event_bridge.WorkItem, "observe_timeout", finish_before_observe)
+    try:
+        reply = bridge.submit({"type": "extrude"}, timeout=0)
+    finally:
+        bridge.stop()
+
+    if error is None:
+        assert reply == {
+            "status": "success",
+            "result": {"ok": True, "late": True},
+        }
+    else:
+        assert reply["status"] == "error"
+        assert reply["error_kind"] == "INTERNAL_ERROR"
+        assert reply["message"] == error
+
+
+def test_timeout_observing_a_cancelled_item_reports_that_it_never_ran(monkeypatch):
+    """A pending item already cancelled (e.g. by stop) answers may_have_applied false.
+
+    ``observe_timeout`` returns the state as observed before mutating; a CANCELLED
+    reading means the item was cancelled while pending and never ran, so the timeout
+    reply must say that rather than the generic "before it started" wording.
+    """
+    app = FakeApplication()
+    bridge = event_bridge.EventBridge(app, Handler())
+
+    def cancelled_before_observe(self):
+        self.cancel("Add-in stopped before the command executed")
+        return event_bridge.WorkItem.CANCELLED
+
+    monkeypatch.setattr(
+        event_bridge.WorkItem, "observe_timeout", cancelled_before_observe
+    )
+    try:
+        reply = bridge.submit({"type": "extrude"}, timeout=0)
+    finally:
+        bridge.stop()
+
+    assert reply["status"] == "error"
+    assert reply["error_kind"] == "TIMEOUT"
+    assert reply["may_have_applied"] is False
+    assert reply["state"] == "cancelled"
+    assert "cancelled while pending" in reply["message"]
+    assert "never ran" in reply["message"]
+    assert "before it started" not in reply["message"]
+
+
+def test_stopping_with_an_already_cancelled_item_is_a_no_op():
+    """``stop()`` cancels queued PENDING items; an already-cancelled one is left."""
+    app = FakeApplication()
+    bridge = event_bridge.EventBridge(app, Handler())
+    item = event_bridge.WorkItem({"type": "extrude"})
+    try:
+        assert item.cancel("first cancellation") is True
+        bridge._queue.put(item)
+        bridge.stop()
+        assert item.state == event_bridge.WorkItem.CANCELLED
+        assert item.error == "first cancellation"
+        assert item.done.is_set()
+    finally:
+        bridge.stop()
