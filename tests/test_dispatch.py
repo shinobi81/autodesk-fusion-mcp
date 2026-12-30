@@ -93,39 +93,45 @@ def _clean_sessions():
 
 
 @pytest.mark.parametrize(
-    ("name", "params", "refused"),
+    ("name", "params", "refused", "expected_params", "expected_error"),
     [
-        ("ping", None, False),
+        ("ping", None, False, {}, None),
         (
             "draw_rectangle",
             {"width": 1, "height": 1, "sketch_name": None},
             False,
+            {"width": 1, "height": 1},
+            None,
         ),
         (
             "draw_rectangle",
             {"width": 1, "height": 1, "sketch_nam": None},
             True,
+            None,
+            "sketch_nam",
         ),
-        ("draw_rectangle", {"width": None, "height": 1}, True),
-        ("extrude", {"height": 1.0, "direction": "both"}, True),
+        ("draw_rectangle", {"width": None, "height": 1}, True, None, "width"),
+        ("extrude", {"height": 1.0, "direction": "both"}, True, None, "direction"),
     ],
 )
-def test_filter_and_gate_parity(name, params, refused):
+def test_filter_and_gate_parity(name, params, refused, expected_params, expected_error):
     package_result = server._send("mock", name, params)
     bridge = _mock_bridge()
     addon_result, error = _addon_call(bridge, name, params)
 
     assert error is None
+    assert addon_result is not None
     assert addon_result == package_result
     assert (package_result.get("ok") is False) is refused
     package_journal, addon_journal = _journals()
     assert addon_journal == package_journal
     if refused:
         assert bridge.commands == [], "a refused call must not reach delivery"
+        assert expected_error in addon_result["error_message"]
     else:
-        assert len(bridge.commands) == 1
-    if params is None:
-        assert bridge.commands == [{"type": "ping", "params": {}}]
+        assert bridge.commands == [
+            {"type": name, "params": expected_params},
+        ]
 
 
 def test_report_issue_interception_parity():
@@ -171,7 +177,9 @@ def test_report_issue_failure_parity(monkeypatch):
     assert addon_reporting.journal() == []
 
 
-def test_confirmed_report_issue_mode_routing_parity(monkeypatch):
+def test_report_issue_mode_routing_parity(monkeypatch):
+    """Pins the adapter's mode kwarg routing, not the filing itself."""
+
     package_calls: list[tuple[dict, dict]] = []
     addon_calls: list[tuple[dict, dict]] = []
 
@@ -393,18 +401,23 @@ def test_both_adapters_delegate_to_the_canonical_dispatch(monkeypatch):
     monkeypatch.setattr(addon_dispatch, "dispatch_call", spy_addon)
 
     server._send("mock", "ping", None)
-    _addon_call(_mock_bridge(), "ping", None)
+    adapter = StreamableHTTPServer(_mock_bridge())
+    adapter._send_command("ping", None)
 
     assert len(package_calls) == 1
     assert package_calls[0][:2] == ("ping", None)
     package_kwargs = package_calls[0][2]
     assert package_kwargs["report_mode"] == "mock"
     assert package_kwargs["error_builder"] is server._error_envelope
+    assert package_kwargs["reporting_module"] is reporting
+    assert package_kwargs["schema_refusal"] is server._schema_refusal
     assert len(addon_calls) == 1
     assert addon_calls[0][:2] == ("ping", None)
     addon_kwargs = addon_calls[0][2]
     assert addon_kwargs["journal_error_traceback"] is False
-    assert addon_kwargs["report_lock"] is not None
+    assert addon_kwargs["report_lock"] is adapter._report_lock
+    assert addon_kwargs["reporting_module"] is addon_reporting
+    assert addon_kwargs["schema_refusal"] is addon_http._schema_gate.schema_refusal
 
 
 def test_package_adapter_returns_a_delivery_failure_record(monkeypatch):
@@ -422,7 +435,9 @@ def test_package_adapter_returns_a_delivery_failure_record(monkeypatch):
 
     result = server._send("mock", "ping", None)
 
-    assert result == failure
+    assert set(result) == set(_FAILURE_KEYS)
+    assert result == {"ok": False, **failure}
+    assert result["ok"] is False
     entry = reporting.journal()[-1]
     assert entry["ok"] is False
     assert entry["error_kind"] == "TIMEOUT"

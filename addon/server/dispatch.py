@@ -2,9 +2,10 @@
 
 The add-in's embedded HTTP endpoint and the package's mock-mode server route a tool
 call through the same stages: normalise arguments against the tool's schema, refuse
-what the schema forbids, answer ``report_issue`` in-process, journal every routed call
-once and shape failures as the same envelopes.  Only delivery differs - mock mode
-calls a function and may raise, the add-in submits a command to Fusion's main thread -
+what the schema forbids, answer ``report_issue`` in-process, journal every routed
+call other than ``report_issue`` once and shape failures as the same envelopes.  Only
+delivery differs - mock mode calls a function and may raise, the add-in submits a
+command to Fusion's main thread -
 so :func:`dispatch_call` accepts the delivery half as a callable and returns an
 :class:`Outcome` that each adapter converts to its own return convention.
 
@@ -32,9 +33,9 @@ class Outcome:
 
     ``result`` is the reply to hand back as data - a successful result or an error
     envelope such as a schema refusal or a refused/failed ``report_issue``.
-    ``error`` is a delivery failure envelope for the transports whose convention is
-    ``(result, error)`` rather than raising.  ``exception`` is the original raised
-    error for the transport that re-raises it after journaling.
+    ``error`` is the failure record beside ``None`` for callers that do not re-raise;
+    it is also set alongside ``exception`` when delivery raised.  ``exception`` is the
+    original raised error for the transport that re-raises it after journaling.
     """
 
     result: dict | None = None
@@ -84,10 +85,7 @@ def failure_envelope(
     """
     return {
         "ok": False,
-        "error_kind": str(error_kind),
-        "error_message": str(error_message),
-        "hints": list(hints or []),
-        "traceback": str(traceback_text or ""),
+        **error_fields(error_kind, error_message, hints, traceback_text),
     }
 
 
@@ -223,10 +221,14 @@ def dispatch_call(
     filtered = filter_params(name, params)
     refusal = gate(name, filtered)
     if refusal is not None:
+        # A refused report_issue is the exception: its arguments are the agent's own
+        # prose, which journalling would put into the next draft's steps.
         if name != "report_issue":
             _record_error(journal, name, filtered, refusal, traceback_text="")
         return Outcome(result=refusal)
     if name == "report_issue":
+        # Intercepted after the gate and before the mode split, so each mode journals
+        # its own calls and the draft is built from them; never journalled itself.
         lock = report_lock if report_lock is not None else nullcontext()
         with lock:
             try:

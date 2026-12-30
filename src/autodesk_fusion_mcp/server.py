@@ -76,7 +76,12 @@ def _send(mode: str, command_type: str, params: dict | None = None) -> dict:
     if outcome.exception is not None:
         raise outcome.exception
     if outcome.error is not None:
-        return outcome.error
+        return _dispatch.failure_envelope(
+            str(outcome.error.get("error_kind") or "UNKNOWN"),
+            str(outcome.error.get("error_message") or ""),
+            list(outcome.error.get("hints") or []),
+            str(outcome.error.get("traceback") or ""),
+        )
     assert outcome.result is not None
     return outcome.result
 
