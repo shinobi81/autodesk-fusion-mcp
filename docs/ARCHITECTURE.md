@@ -30,13 +30,17 @@ explains most of the system's design:
 
 - **one operation per tool call** — each tool call that reaches Fusion is one
   work item, and each CustomEvent drains every queued item on the main thread (a
-  cancelled item is skipped). The Fusion API is not thread-safe and a long script
-  blocks the queue behind it, so batch scripts risk timeouts or crashes
+  cancelled item still PENDING is skipped). The Fusion API is not thread-safe and a
+  long script blocks the queue behind it, so batch scripts risk timeouts or crashes
   and are not allowed.
-- **the 30 s bridge timeout** — a blocked main thread (modal dialog) cannot answer, so
-  the item is cancelled and the client gets a structured `TIMEOUT`.
-- **mutations are never retried** — the client cannot know whether the cancelled item
-  ran.
+- **the 30 s bridge timeout** — a blocked main thread (modal dialog) cannot answer.
+  A still-PENDING item is cancelled and skipped; the client gets a structured
+  `TIMEOUT` with `may_have_applied: false`. A CLAIMED/RUNNING item cannot be
+  cancelled: it runs to completion, its result is discarded, and the `TIMEOUT`
+  envelope carries `may_have_applied: true` and the state observed.
+- **mutations are never retried automatically** — the client learns from the
+  `TIMEOUT` envelope whether the command never ran or may have applied, and must
+  verify with `get_scene_info` before deciding.
 - **a non-loopback bind requires a token** — the endpoint exposes those tools, so a
   machine that binds past loopback has to prove it holds a secret. Every request must
   present `Authorization: Bearer <token>` and a missing or wrong one gets a typed
@@ -108,9 +112,10 @@ Rules applied to every version:
   "2025-06-18", "2025-03-26"]`. Legacy unknown methods stay HTTP `200` with JSON-RPC
   `-32601`; only the modern path maps `-32601` to HTTP `404`.
 - **Timeouts and disconnects**: the bridge's 30 s bound (5 s for `health`) and the
-  structured `TIMEOUT` envelope stay; mutations are never retried. With JSON responses
-  there is no stream to observe a disconnect while a handler waits: a disconnect is
-  noticed only on a failed response write.
+  structured `TIMEOUT` envelope stay; `may_have_applied` says whether a timed-out
+  item never ran or may have applied, and mutations are never retried automatically.
+  With JSON responses there is no stream to observe a disconnect while a handler
+  waits: a disconnect is noticed only on a failed response write.
 
 ## Where the pieces live
 

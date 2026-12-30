@@ -75,9 +75,37 @@ RELOAD_ORDER = (
 
 
 class WorkItem:
-    """One unit of work submitted from a request thread."""
+    """One unit of work submitted from a request thread.
 
-    __slots__ = ("cancelled", "command", "done", "error", "error_kind", "result")
+    States are guarded by ``_lock``: ``PENDING -> CLAIMED -> RUNNING -> DONE``.
+    ``drain_queue`` claims an item (``PENDING -> CLAIMED``) before running it and
+    skips it when it was cancelled first; cancellation moves a ``PENDING`` item to
+    ``CANCELLED`` and is refused for any other state.
+
+    So the guarantee is narrower than "a cancelled item never executes late": a
+    ``PENDING`` item cancelled on timeout is skipped and never runs, but an item
+    already ``CLAIMED`` or ``RUNNING`` cannot be stopped.  It still executes and
+    its result is discarded; ``submit`` reports ``may_have_applied: true`` for
+    that case instead of pretending the mutation did not happen.
+    """
+
+    __slots__ = (
+        "_lock",
+        "command",
+        "done",
+        "error",
+        "error_kind",
+        "result",
+        "state",
+    )
+
+    #: An item starts PENDING, drain_queue moves it CLAIMED -> RUNNING -> DONE,
+    #: and only a PENDING item may be moved to CANCELLED.
+    PENDING = "pending"
+    CLAIMED = "claimed"
+    RUNNING = "running"
+    DONE = "done"
+    CANCELLED = "cancelled"
 
     def __init__(self, command: dict):
         self.command = command
@@ -90,10 +118,52 @@ class WorkItem:
         #: own classification; ``submit`` uses it instead of re-classifying text.
         self.error_kind: str | None = None
         self.done = threading.Event()
-        # Set when the waiting request thread gave up (timeout).  A
-        # cancelled item is skipped by drain_queue so a timed-out command
-        # never executes late — the client has already reported failure.
-        self.cancelled = False
+        self.state = self.PENDING
+        self._lock = threading.Lock()
+
+    def claim(self) -> bool:
+        """PENDING -> CLAIMED; False if the item was cancelled or already left it."""
+        with self._lock:
+            if self.state != self.PENDING:
+                return False
+            self.state = self.CLAIMED
+            return True
+
+    def start(self) -> None:
+        """CLAIMED -> RUNNING, just before the handler is invoked."""
+        with self._lock:
+            self.state = self.RUNNING
+
+    def finish(self) -> None:
+        """Mark the item DONE and wake any waiting request thread."""
+        with self._lock:
+            self.state = self.DONE
+            self.done.set()
+
+    def cancel(self, message: str | None = None) -> bool:
+        """Cancel a PENDING item; refuse any item that already left PENDING."""
+        with self._lock:
+            if self.state != self.PENDING:
+                return False
+            self.state = self.CANCELLED
+            if message is not None:
+                self.error = message
+            self.done.set()
+            return True
+
+    def observe_timeout(self) -> str:
+        """Return the state observed at timeout, cancelling it if still PENDING.
+
+        Runs under the item lock so it orders against ``claim`` and ``finish``: a
+        PENDING item becomes CANCELLED and will be skipped; a CLAIMED or RUNNING
+        item is left alone because its handler is already on the main thread.
+        """
+        with self._lock:
+            observed = self.state
+            if observed == self.PENDING:
+                self.state = self.CANCELLED
+                self.done.set()
+            return observed
 
 
 class _CustomEvent(Protocol):
@@ -212,16 +282,48 @@ class EventBridge:
             self._app.fireCustomEvent(CUSTOM_EVENT_ID)  # the timer will pick it up
 
         if not item.done.wait(timeout=timeout):
-            # The client has given up.  Cancel the item so drain_queue
-            # skips it instead of executing it late — a late execution
-            # plus a client retry would apply mutations twice.
-            item.cancelled = True
-            log.warning("Command %s timed out after %ss (cancelled)", cmd_type, timeout)
-            return {
-                "status": "error",
-                "error_kind": "TIMEOUT",
-                "message": f"Command timed out after {timeout}s",
-            }
+            state = item.observe_timeout()
+            if state != WorkItem.DONE:
+                log.warning(
+                    "Command %s timed out after %ss (state=%s)",
+                    cmd_type,
+                    timeout,
+                    state,
+                )
+                if state in (WorkItem.PENDING, WorkItem.CANCELLED):
+                    return {
+                        "status": "error",
+                        "error_kind": "TIMEOUT",
+                        "may_have_applied": False,
+                        "state": state,
+                        "hints": [
+                            "The command was cancelled while pending and never ran.",
+                            "Nothing was written by this call; retry once the main "
+                            "thread responds.",
+                        ],
+                        "message": (
+                            f"Command timed out after {timeout}s before it started; "
+                            "cancelled and never ran"
+                        ),
+                    }
+                return {
+                    "status": "error",
+                    "error_kind": "TIMEOUT",
+                    "may_have_applied": True,
+                    "state": state,
+                    "hints": [
+                        "The command had already started; it was not cancelled "
+                        "and its result was discarded.",
+                        "It may still be running or may already have changed the "
+                        "design.",
+                        "Call get_scene_info (and the family's verify check) before "
+                        "retrying.",
+                    ],
+                    "message": (
+                        f"Command timed out after {timeout}s while {state}; "
+                        "it may still complete and may have applied"
+                    ),
+                }
 
         if item.error is not None:
             log.error("Command %s failed: %s", cmd_type, item.error)
@@ -273,10 +375,11 @@ class EventBridge:
                 break
 
             cmd_type = item.command.get("type", "?")
-            if item.cancelled:
+            if not item.claim():
                 log.info("Skipping cancelled command %s", cmd_type)
                 continue
             try:
+                item.start()
                 if cmd_type == "reload_handler":
                     # Must run on the main thread — CommandHandler's
                     # constructor touches the Fusion API.
@@ -296,7 +399,7 @@ class EventBridge:
                 item.error = f"{exc}\n{traceback.format_exc()}"
                 log.error("Main-thread exec of %s raised: %s", cmd_type, exc)
             finally:
-                item.done.set()
+                item.finish()
 
     # ------------------------------------------------------------------
     # Backup timer
@@ -351,15 +454,14 @@ class EventBridge:
         self._timer_running = False
         # Release any queued items so blocked request threads wake up
         # immediately instead of waiting out their full timeout against
-        # a dead bridge.
+        # a dead bridge.  Only PENDING items are cancellable; a claimed item
+        # is already off the queue and finishes on its own.
         while True:
             try:
                 item = self._queue.get_nowait()
             except queue.Empty:
                 break
-            item.cancelled = True
-            item.error = "Add-in stopped before the command executed"
-            item.done.set()
+            item.cancel("Add-in stopped before the command executed")
         with suppress(Exception):
             self._event.remove(self._event_handler)
         with suppress(Exception):
