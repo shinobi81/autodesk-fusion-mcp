@@ -13,6 +13,8 @@ compared on kind and message.
 
 from __future__ import annotations
 
+import builtins
+
 import pytest
 
 from addon.server import hints as addon_hints
@@ -3112,7 +3114,10 @@ READ_ONLY_SCRIPTS = [
     "getattr(design, 'designType')",
     "[(k, v) for k, v in {'a': 1}.items()]",
     "x = 1\ndel x",
+    "count = 1\nprint(count)",
     "for b in design.rootComponent.bRepBodies:\n    print(b.name)",
+    "for item in design.rootComponent.bRepBodies:\n    print(item.name)",
+    "type(design)",
 ]
 
 #: Scripts that could write.  ``open`` writes a file, not a design, and the gate answers
@@ -3134,6 +3139,50 @@ MAY_WRITE_SCRIPTS = [
     "exec(\"design.rootComponent.bRepBodies.item(0).name = 'X'\")",
     # No trailing call: the Store inside the ``def`` is what this row isolates.
     "def rename(b):\n    b.name = 'X'",
+    # Keyword and star arguments: a keyword can hand the callee a callback, a star
+    # argument can carry anything.
+    "sorted([False], key=app.documents.add)",
+    "max(['/tmp/x'], key=app.activeDocument.saveAs)",
+    "print('x', end='')",
+    "print(*[design])",
+    "max([1], **{'key': app.documents.add})",
+    # Decorators are calls too, and their expression is not a call node of its own.
+    "@app.activeDocument.close\ndef f():\n    pass",
+    "@app.activeDocument.close\nclass C:\n    pass",
+    # Imports run module code.
+    "import math",
+    "from math import pi",
+    # Aliases, shadowed builtins and read-only names read as values.
+    "get = app.activeDocument.deleteMe\nget()",
+    "item = design.rootComponent.bRepBodies.item\nitem(0)",
+    "sorted = app.activeDocument.deleteMe\nsorted([False])",
+    "def f(print):\n    print(1)",
+    "def f():\n    get = app.activeDocument.deleteMe\n    get()",
+    "print(sorted)",
+    "x = len",
+    # Class bodies and the three-argument type() bind a write method under an
+    # allowlisted attribute name (``get``), which the attribute-call check alone
+    # would accept.
+    (
+        "class C:\n    get = type(app.activeDocument).saveAs\n"
+        "C.get(app.activeDocument, 'x')"
+    ),
+    (
+        "type('C', (), {'get': type(app.activeDocument).saveAs})"
+        ".get(app.activeDocument, 'x')"
+    ),
+    "type('C', (), {})",
+    "design.type('C', (), {})",
+    # Binding constructs in _bound_names - def, del, except, match and global - shadow
+    # a callable name.
+    "def sorted():\n    pass\nsorted([1])",
+    "async def sorted():\n    pass\nsorted([1])",
+    "del sorted\nsorted([1])",
+    "try:\n    pass\nexcept Exception as sorted:\n    sorted([1])",
+    "match [1]:\n    case [sorted]:\n        sorted([1])",
+    "match [1]:\n    case [*sorted]:\n        sorted([1])",
+    "match {}:\n    case {**sorted}:\n        sorted([1])",
+    "def f():\n    global sorted\n    sorted([1])",
 ]
 
 
@@ -3150,6 +3199,16 @@ def test_a_script_that_could_write_is_not_called_read_only(code):
 def test_an_empty_script_is_read_only():
     """Nothing to run cannot have written; ``ast.parse`` of "" is an empty module."""
     assert rules.script_may_write("") is False
+
+
+def test_the_read_only_builtin_set_is_the_real_builtins():
+    """The set is derived by subtraction, so a non-builtin name added to the allowlist
+    without being listed as a collection accessor would become an accepted bare call."""
+    real_builtins = {n for n in rules.READ_ONLY_CALLS if hasattr(builtins, n)}
+    accessors = {n for n in rules.READ_ONLY_CALLS if not hasattr(builtins, n)}
+
+    assert real_builtins == set(rules._READ_ONLY_BUILTINS)
+    assert accessors == set(rules._COLLECTION_ACCESSORS)
 
 
 def test_an_unparseable_script_is_refused_by_both_modes_with_one_sentence(
@@ -3285,10 +3344,18 @@ def test_a_script_with_a_lone_nul_is_refused_rather_than_escaping():
         # gate cannot prove read-only says nothing.
         ("design.rootComponent.bRepBodies.item(0).name = 'x'", None),
         ("design.rootComponent.bRepBodies.count", True),
+        # Bypasses the gate used to classify read-only.
+        ("sorted([False], key=app.documents.add)", None),
+        ("get = app.activeDocument.deleteMe\nget()", None),
+        ("@app.activeDocument.close\ndef f():\n    pass", None),
+        ("import math", None),
     ],
 )
-def test_the_add_in_and_mock_agree_on_read_only(code, expected):
-    """One rule, both modes: ``read_only`` describes the script, not the run."""
+def test_mock_answers_read_only_from_the_shared_classifier(code, expected):
+    """Mock sits on the same classifier as the add-in, so its rehearsal matches.
+
+    The add-in path through ``execute_command`` is pinned in ``test_addon_no_op.py``.
+    """
     reply = mock.mock_command("execute_code", {"code": code})
 
     assert reply.get("read_only") is expected

@@ -215,13 +215,15 @@ REPL-style: the last expression's value is returned, and the script starts with 
 data — a `NameError` is `SCRIPT_ERROR` naming the line — like any other tool failure.
 
 **Read-only, judged from the text.** A script the gate proves cannot write — no store
-or delete through an attribute or subscript, every call a collection accessor or a
-read-only builtin — answers `read_only: true` with no `deltas` and no no-op `warning`;
+or delete through an attribute or subscript, no import, decorator or class definition,
+every call a collection accessor or an unshadowed read-only builtin with no keyword or
+star argument — answers `read_only: true` with no `deltas` and no no-op `warning`;
 measured on Fusion 2707.1.23 (#213, issue #209). The judgement is syntactic and
-conservative: anything it cannot classify (an unusual call, an assignment through an
-attribute) counts as "may write" and keeps the snapshot and warning. Fusion offers no
-better signal — `Document.isModified` is already true in a working session and there is
-no transaction counter (both measured on 2707.1.23).
+fails closed: anything it cannot classify (an unusual call, an assignment through an
+attribute, a callback or a call through an alias) counts as "may write" and keeps the
+snapshot and warning. Fusion offers no better signal — `Document.isModified` is
+already true in a working session and there is no transaction counter (both measured
+on 2707.1.23).
 
 **Bounded on purpose.**
 
