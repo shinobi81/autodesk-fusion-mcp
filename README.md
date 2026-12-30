@@ -80,8 +80,10 @@ Each release publishes the wheel, the sdist, the Community Store zip
 build-provenance attestation.
 
 Then call `health` — `{"ok": true, "app_version": "2706.1.17", …}` means the add-in is
-running, and it names the document and how many commands are queued. `ping` is the
-cheaper liveness check; `health` is the one to paste into a bug report.
+running, and it names the document and how many commands are queued; `busy: true`
+with `main_thread_answered: false` means a command owns the main thread and the
+bridge watchdog answered instead of the main thread. `ping` is the cheaper liveness
+check; `health` is the one to paste into a bug report.
 
 Requirements: Autodesk Fusion and any MCP client (Claude Code, Codex, Cursor, VS Code,
 …). Python 3.14+ and [uv](https://docs.astral.sh/uv/) are needed only for the one-time
@@ -328,15 +330,21 @@ above is the only live transport. The migration history and the tooling fate are
 - **Units are centimetres** — Fusion's internal unit. A "10 mm" wall is `1.0`.
 - **One operation per tool call.** Batching crashes the add-in: it is one main-thread work
   item at a time.
-- **Timeouts.** The bridge gives up at 30 s. A command still queued is cancelled: the
-  bridge envelope is `TIMEOUT` with `may_have_applied: false`; one already claimed or
-  running cannot be stopped, its result is discarded, and the bridge envelope is
-  `TIMEOUT_RUNNING` with `may_have_applied: true`. Clients observe the `error_kind`
-  (`TIMEOUT` or `TIMEOUT_RUNNING`) plus the rendered message and hints; the
-  `may_have_applied` and `state` fields stay on the bridge envelope. The package's HTTP
-  client waits 45 s on ordinary calls (`health` and `ping` have their own 5 s bounds)
-  so that reply arrives before it gives up. **Mutations are never auto-retried** —
-  call `get_scene_info` to see whether anything applied before retrying.
+- **Timeouts.** A call has two budgets: it waits at most 10 s in the queue behind
+  other commands (`min(timeout, 10 s)` — a short-bound call like `health` waits at
+  most its own timeout), then up to 30 s of execution measured from when the main
+  thread starts it. Worst case is 40 s, inside the package's 45 s client timeout.
+  A command still queued at the deadline is cancelled: the bridge envelope is
+  `TIMEOUT` with `may_have_applied: false`, `queued_s` and `elapsed_s: 0.0`; one
+  already claimed or running cannot be stopped, its result is discarded, and the
+  bridge envelope is `TIMEOUT_RUNNING` with `may_have_applied: true`, `queued_s`
+  and `elapsed_s`. Clients observe the `error_kind` (`TIMEOUT` or `TIMEOUT_RUNNING`)
+  plus the rendered message and hints; the `may_have_applied`, `state`, `queued_s`
+  and `elapsed_s` fields stay on the bridge envelope, with the timings also in the
+  message. `health` has its own 5 s bound when idle; while a command owns the main
+  thread the bridge's busy watchdog answers immediately. **Mutations are never
+  auto-retried** — call `get_scene_info` to see whether anything applied before
+  retrying.
 - **`undo` steps the timeline marker back** one feature (synchronous, so it reports
   `verified: true`). The feature stays in the timeline, rolled back rather than
   suppressed (`applied: false`, `is_suppressed: false`), so rolling the marker forward

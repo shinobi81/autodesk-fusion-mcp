@@ -78,6 +78,9 @@ SERVER_INFO_META = "io.modelcontextprotocol/serverInfo"
 PROTOCOL_VERSION_META = "io.modelcontextprotocol/protocolVersion"
 CLIENT_CAPABILITIES_META = "io.modelcontextprotocol/clientCapabilities"
 
+#: Bound for an idle ``health`` (queued on the main thread).  While a command owns
+#: the main thread the bridge's busy watchdog answers without queueing, so this bound
+#: is not spent behind the running command.
 _HEALTH_TIMEOUT = 5.0
 _REQUEST_TIMEOUT = 30.0
 _MAX_BODY_BYTES = 16 * 1024 * 1024
@@ -875,6 +878,8 @@ class StreamableHTTPServer:
     def _submit(self, command: dict) -> dict:
         submit = self._bridge.submit
         if command.get("type") == "health":
+            # Idle health queues with its own 5 s bound; the bridge's busy watchdog
+            # returns immediately when a command already owns the main thread.
             try:
                 parameters = inspect.signature(submit).parameters
                 accepts_timeout = "timeout" in parameters or any(

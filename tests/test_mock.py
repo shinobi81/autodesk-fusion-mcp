@@ -87,6 +87,8 @@ class TestMockHealth:
         assert result["app_version"] == "2706.1.17"
         assert result["active_document"] == "MockDesign"
         assert result["queue_depth"] is None
+        assert result["busy"] is False
+        assert result["main_thread_answered"] is True
         assert result["mode"] == "mock"
 
 

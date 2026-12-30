@@ -4,9 +4,15 @@
 Uses the add-in's embedded Streamable HTTP endpoint (``FUSION_MCP_HTTP_HOST`` /
 ``FUSION_MCP_HTTP_PORT``, default ``http://127.0.0.1:9877/mcp``).
 ``ping`` is answered by the HTTP handler thread before a command is queued, so a
-Fusion blocked on a modal dialog still answers ``pong``.  ``health`` is a normal queued
-command: its reply proves the *main thread* executed something, and it carries the app
-version, the open document and how many commands are waiting behind the poll.
+Fusion blocked on a modal dialog still answers ``pong``.  When the main thread is idle,
+``health`` is a normal queued command: its reply proves the *main thread* executed
+something (`main_thread_answered: true`), and it carries the app version, the open
+document and how many commands are waiting behind the poll.  While a command owns the
+main thread, the add-in's bridge answers from a busy watchdog without queueing:
+`busy: true`, `current_command`, `elapsed_s`, `main_thread_answered: false`, plus the
+cached `app_version` / `active_document` from an earlier main-thread health (or null).
+That reply is still an answer (exit 0): it says the main thread is busy executing a
+command, not wedged.
 
     uv run python scripts/health_check.py                  # one poll
     uv run python scripts/health_check.py --interval 5 -n 12   # watch for a minute
@@ -14,7 +20,8 @@ version, the open document and how many commands are waiting behind the poll.
 
 Exit codes are the contract, because a supervisor scripts against them:
 
-    0  the main thread answered
+    0  the main thread answered, or the busy watchdog answered while a command was
+       running (`busy: true`, `main_thread_answered: false`)
     1  it did not answer inside the bound (wedged, or a modal dialog is up front), or
        it answered with a failure, or the HTTP endpoint refused/faulted before a tool
        result (`error_kind` says which)
@@ -30,9 +37,12 @@ What this cannot do, and does not pretend to:
 * **Reload or restart Fusion.**  ``scripts/reload_addin.py`` is itself a main-thread
   command, so it cannot run while the thread it would fix is blocked - and a process
   that kills Fusion takes the user's unsaved document with it.
-* **Tell a busy thread from a dead one.**  A long CAM run looks exactly like a wedge
-  from here.  ``queue_depth`` rising over several polls is the hint that it is working
-  through a backlog rather than stuck, which is why every poll prints it.
+* **Tell every kind of busy main thread from a dead one.**  While the add-in itself
+  has a command executing, the busy watchdog answers instead of timing out; a
+  ``NO_ANSWER`` with no current command cannot tell a modal dialog (or a wedged event
+  loop outside the add-in) from a dead thread.  ``queue_depth`` rising over several
+  polls is the other hint that a backlog is being worked through rather than stuck,
+  which is why every poll prints it.
 """
 
 from __future__ import annotations
@@ -92,6 +102,10 @@ def poll(connection: HttpConnection, timeout: float) -> tuple[int, dict]:
         "app_version": reply.get("app_version"),
         "active_document": reply.get("active_document"),
         "queue_depth": reply.get("queue_depth"),
+        "busy": bool(reply.get("busy", False)),
+        "main_thread_answered": bool(reply.get("main_thread_answered", True)),
+        "current_command": reply.get("current_command"),
+        "elapsed_s": reply.get("elapsed_s"),
     }
 
 
@@ -169,11 +183,22 @@ def main(argv: list[str] | None = None) -> int:
             if args.json:
                 print(json.dumps(report))
             elif report["answered"] and report.get("ok", True):
-                print(
-                    f"ok  version={report['app_version']}  "
-                    f"document={report['active_document']}  "
-                    f"queue_depth={report['queue_depth']}"
-                )
+                if report.get("busy"):
+                    print(
+                        f"busy=True  current_command={report['current_command']}  "
+                        f"elapsed_s={report['elapsed_s']}  "
+                        f"queue_depth={report['queue_depth']}  "
+                        f"version={report['app_version']}  "
+                        f"document={report['active_document']}  "
+                        f"main_thread_answered={report['main_thread_answered']}"
+                    )
+                else:
+                    print(
+                        f"ok  version={report['app_version']}  "
+                        f"document={report['active_document']}  "
+                        f"queue_depth={report['queue_depth']}  busy=False  "
+                        f"main_thread_answered={report['main_thread_answered']}"
+                    )
             elif report["answered"]:
                 # The main thread answered and the command failed - not a wedge.
                 print(

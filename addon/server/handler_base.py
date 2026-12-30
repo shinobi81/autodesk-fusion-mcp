@@ -42,6 +42,12 @@ _GENERATION_HINTS = (
     "cam_create_operation(tool_diameter=...) or tool_json.",
 )
 
+#: Execution-budget reserve kept free for the before/after ``_snapshot`` calls when
+#: a CAM generation wait is scaled to the bridge's remaining budget.  Without it a
+#: generation near the bridge timeout leaves the post-mutation snapshot no time and
+#: turns an applied mutation into ``TIMEOUT_RUNNING``.
+SNAPSHOT_RESERVE_S = 5.0
+
 def _same_occurrence(stored: str, label: str) -> bool:
     """Whether *label* names the occurrence *stored* was taken from.
 
@@ -890,6 +896,23 @@ class HandlerBase:
                 message = f"Operation '{name}': {message}"
             errors[index] = message
         return errors
+
+    def _generation_wait_timeout(self) -> float:
+        """Bound for a CAM generation wait: remaining bridge budget minus snapshots.
+
+        The reserve keeps room for the before/after ``_snapshot`` calls after the
+        generation returns or times out, so a large design's snapshot is not cut off
+        by the bridge's execution bound.  When there is no current execution budget
+        (a direct handler call or a test), the historical 25 s default applies.
+        """
+        bridge = getattr(self, "bridge", None)
+        remaining_fn = getattr(bridge, "remaining_execution_s", None)
+        if not callable(remaining_fn):
+            return 25.0
+        remaining = remaining_fn()
+        if remaining is None or not isinstance(remaining, (int, float)):
+            return 25.0
+        return min(25.0, max(0.0, float(remaining) - SNAPSHOT_RESERVE_S))
 
     @staticmethod
     def _wait_future(future, timeout: float = 25.0, operations=(), prior_errors=None):

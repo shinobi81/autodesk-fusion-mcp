@@ -99,7 +99,9 @@ backlog only shrinks: a row nobody can demonstrate is not a tool to merge.
 The add-in forwards tool calls 1:1 — there is no mapping layer to touch — with one
 documented exception: `health` has its own short bound (the embedded HTTP endpoint's
 `_submit` uses 5 s instead of the generic 30 s), because its whole point is proving
-the main thread answers.
+the main thread answers; while a command owns the main thread the bridge answers
+`health` from a busy watchdog without queueing (`busy: true`,
+`main_thread_answered: false`).
 
 ## Conventions
 
@@ -429,7 +431,11 @@ the _right_ thing.
 - **No loops inside execute_code** — three similar features are three tool calls.
 - **Keep execute_code under ~15 lines.** Prefer the dedicated tools.
 - **Units are centimetres** — Fusion's internal API, not millimetres.
-- **30-second timeout.** A slower command returns a timeout error.
+- **Split timeout budget.** A command waits at most 10 s to start
+  (`QUEUE_WAIT_TIMEOUT_S`, capped by its own timeout) and then has a 30 s execution
+  budget from start (`SNAPSHOT_RESERVE_S` = 5 s keeps CAM waits inside it for the
+  snapshots); timeout envelopes carry `queued_s` / `elapsed_s` and the message names
+  them. A slower command returns a timeout error.
 - **body_name preferred over body_index**, so a lookup survives a rebuild.
 - **Verify after each step** with `get_scene_info` or `get_object_info`.
 - **Name everything** so later steps can reference it reliably.

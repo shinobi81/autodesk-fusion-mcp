@@ -37,6 +37,19 @@ GOOD = {
     "app_version": "2706.1.17",
     "active_document": "Plate",
     "queue_depth": 0,
+    "busy": False,
+    "main_thread_answered": True,
+}
+
+BUSY = {
+    "ok": True,
+    "busy": True,
+    "current_command": "execute_code",
+    "elapsed_s": 12.345,
+    "queue_depth": 2,
+    "main_thread_answered": False,
+    "app_version": "2706.1.17",
+    "active_document": "Plate",
 }
 
 
@@ -225,7 +238,72 @@ def test_json_mode_prints_one_object_per_poll(connection_factory, capsys):
         "app_version": "2706.1.17",
         "active_document": "Plate",
         "queue_depth": 0,
+        "busy": False,
+        "main_thread_answered": True,
+        "current_command": None,
+        "elapsed_s": None,
     }
+
+
+def test_a_busy_watchdog_reply_is_an_answer_and_exits_zero(connection_factory, capsys):
+    """The watchdog answered while the main thread was busy: answered, exit 0."""
+    connection_factory(reply=BUSY)
+
+    assert CHECK.main(["--json"]) == 0
+    report = json.loads(capsys.readouterr().out.strip())
+    assert report == {
+        "answered": True,
+        "ok": True,
+        "app_version": "2706.1.17",
+        "active_document": "Plate",
+        "queue_depth": 2,
+        "busy": True,
+        "main_thread_answered": False,
+        "current_command": "execute_code",
+        "elapsed_s": 12.345,
+    }
+
+
+def test_the_busy_line_names_the_running_command_and_elapsed(
+    connection_factory, capsys
+):
+    connection_factory(reply=BUSY)
+
+    assert CHECK.main([]) == 0
+    out = capsys.readouterr().out
+    assert "busy=True" in out
+    assert "current_command=execute_code" in out
+    assert "elapsed_s=12.345" in out
+    assert "main_thread_answered=False" in out
+
+
+def test_the_idle_line_says_the_main_thread_answered(connection_factory, capsys):
+    connection_factory()
+
+    assert CHECK.main([]) == 0
+    out = capsys.readouterr().out
+    assert "busy=False" in out
+    assert "main_thread_answered=True" in out
+
+
+def test_an_old_add_in_reply_without_busy_fields_reads_as_idle(
+    connection_factory, capsys
+):
+    connection_factory(
+        reply={
+            "ok": True,
+            "app_version": "2706.1.17",
+            "active_document": "Plate",
+            "queue_depth": 0,
+        }
+    )
+
+    assert CHECK.main(["--json"]) == 0
+    report = json.loads(capsys.readouterr().out.strip())
+    assert report["busy"] is False
+    assert report["main_thread_answered"] is True
+    assert report["current_command"] is None
+    assert report["elapsed_s"] is None
 
 
 def test_a_refusal_that_is_not_a_missing_command_is_exit_one(connection_factory):

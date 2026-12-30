@@ -2776,10 +2776,12 @@ TOOLS: list[dict] = [
         "health",
         "Health",
         (
-            "Health check that runs on Fusion's main thread: the app version, the open "
-            "document and how many commands are queued. Answers only when the main "
-            "thread is actually executing work - ping answers from the HTTP handler, "
-            "so a wedged Fusion still replies to it."
+            "Health check: the app version, the open document and how many commands "
+            "are queued. Idle health runs on Fusion's main thread, so an idle reply "
+            "proves the main thread is executing work - ping answers from the HTTP "
+            "handler, so a wedged Fusion still replies to it. While a command owns "
+            "the main thread the bridge answers with busy: true and "
+            "main_thread_answered: false, the current command and its elapsed time."
         ),
     ),
     # ── document ──────────────────────────────────────────────────────
