@@ -2657,7 +2657,7 @@ def test_cli_answers_unknown_when_no_version_can_be_read(
 
     from autodesk_fusion_mcp import _canonical, reporting, server
 
-    canonical_reporting = _canonical.load("reporting")
+    canonical_reporting = _canonical.load("reporting_draft")
     try:
         with monkeypatch.context() as patch:
             patch.setattr(canonical_reporting, "MANIFEST_PATH", REPO_ROOT / "missing")

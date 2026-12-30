@@ -497,7 +497,7 @@ class TestReportingCanonicalParity:
         assert reporting.package_version() == expected
 
     def test_an_unreadable_manifest_is_unknown_not_a_crash(self, monkeypatch, tmp_path):
-        canonical = _canonical.load("reporting")
+        canonical = _canonical.load("reporting_draft")
         monkeypatch.setattr(canonical, "MANIFEST_PATH", tmp_path / "missing.manifest")
         assert reporting.package_version() == "unknown"
         bad = tmp_path / "bad.manifest"

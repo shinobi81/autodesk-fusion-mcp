@@ -2255,8 +2255,10 @@ def test_journal_snapshot_is_safe_against_concurrent_record(monkeypatch):
             self.release.wait(timeout=2)
             yield from inner
 
+    from addon.server import reporting_journal
+
     queue = SlowDeque()
-    monkeypatch.setattr(reporting, "_journal", queue)
+    monkeypatch.setattr(reporting_journal, "_journal", queue)
     reporting.record("seed", {})
     errors: list[Exception] = []
     snapshots: list[list[dict]] = []
