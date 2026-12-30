@@ -575,6 +575,8 @@ def test_health_reports_the_version_the_document_and_the_queue(bound_handler):
         "app_version": "2706.1.17",
         "active_document": "Plate",
         "queue_depth": 3,
+        "busy": False,
+        "main_thread_answered": True,
     }
 
 
@@ -589,6 +591,27 @@ def test_health_with_no_document_and_no_bridge_answers_with_nulls(bound_handler)
     assert reply["active_document"] is None
     assert reply["queue_depth"] is None
     assert reply["app_version"] == "2706.1.17"
+    assert reply["busy"] is False
+    assert reply["main_thread_answered"] is True
+
+
+def test_health_stashes_its_answer_on_the_bridge_for_busy_watchdog_replies(
+    bound_handler,
+):
+    app = SimpleNamespace(
+        version="2706.1.17", activeDocument=SimpleNamespace(name="Plate")
+    )
+    handler = bound_handler(FakeDesign(bodies=[FakeBody("Body1")]), app=app)
+    remembered = []
+    handler.bridge = SimpleNamespace(
+        queue_depth=lambda: 0, remember_health=remembered.append
+    )
+
+    reply = handler.health()
+
+    assert remembered == [reply]
+    assert reply["busy"] is False
+    assert reply["main_thread_answered"] is True
 
 
 def _nested_body_design():

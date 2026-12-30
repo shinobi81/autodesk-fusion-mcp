@@ -4,9 +4,20 @@
 Uses the add-in's embedded Streamable HTTP endpoint (``FUSION_MCP_HTTP_HOST`` /
 ``FUSION_MCP_HTTP_PORT``, default ``http://127.0.0.1:9877/mcp``).
 ``ping`` is answered by the HTTP handler thread before a command is queued, so a
-Fusion blocked on a modal dialog still answers ``pong``.  ``health`` is a normal queued
-command: its reply proves the *main thread* executed something, and it carries the app
-version, the open document and how many commands are waiting behind the poll.
+Fusion blocked on a modal dialog still answers ``pong``.  When the main thread is idle,
+``health`` is a normal queued command: its reply proves the *main thread* executed
+something (`main_thread_answered: true`), and it carries the app version, the open
+document and how many commands are waiting behind the poll.  While a command is
+executing on the main thread, the add-in's bridge answers from a busy watchdog without
+queueing: `busy: true`, `current_command`, `elapsed_s`, `main_thread_answered: false`,
+plus the cached `app_version` / `active_document` from an earlier main-thread health
+(or null).  That is still an answer (exit 0), but it proves only that a command is
+executing on the main thread, not that it is progressing: a hung command keeps the
+watchdog set, so `busy: true` can persist forever.  Compare `elapsed_s` and
+`queue_depth` across polls.  The watchdog also only covers a command that is already
+executing: a ``health`` submitted while earlier work is still queued waits in the queue
+behind it, and the idle path's own 5 s execution budget follows a queue wait of up to
+5 s while this script's client bound defaults to 5 s.
 
     uv run python scripts/health_check.py                  # one poll
     uv run python scripts/health_check.py --interval 5 -n 12   # watch for a minute
@@ -14,10 +25,12 @@ version, the open document and how many commands are waiting behind the poll.
 
 Exit codes are the contract, because a supervisor scripts against them:
 
-    0  the main thread answered
-    1  it did not answer inside the bound (wedged, or a modal dialog is up front), or
-       it answered with a failure, or the HTTP endpoint refused/faulted before a tool
-       result (`error_kind` says which)
+    0  answered: the idle main thread answered, or the busy watchdog answered while
+       a command was executing (`busy: true`, `main_thread_answered: false`) - that
+       says a command is running, not that it is progressing
+    1  no answer inside the bound when no command was executing (wedged, or a modal
+       dialog is up front), or it answered with a failure, or the HTTP endpoint
+       refused/faulted before a tool result (`error_kind` says which)
     2  there is no add-in to ask (nothing listening on the port) - `argparse` also
        exits 2 on a usage error, so read the message, not only the code
     3  the add-in is running but has no `health` command: reload or restart it
@@ -30,9 +43,12 @@ What this cannot do, and does not pretend to:
 * **Reload or restart Fusion.**  ``scripts/reload_addin.py`` is itself a main-thread
   command, so it cannot run while the thread it would fix is blocked - and a process
   that kills Fusion takes the user's unsaved document with it.
-* **Tell a busy thread from a dead one.**  A long CAM run looks exactly like a wedge
-  from here.  ``queue_depth`` rising over several polls is the hint that it is working
-  through a backlog rather than stuck, which is why every poll prints it.
+* **Tell a wedged command from a long one.**  While the add-in has a command
+  executing, the busy watchdog answers `busy: true` (exit 0) instead of timing out -
+  even if that command is hung for good.  Growing `elapsed_s` and a rising
+  `queue_depth` are hints, never proof.  A ``NO_ANSWER`` with no current command
+  cannot tell a modal dialog (or a wedged event loop outside the add-in) from a dead
+  thread.
 """
 
 from __future__ import annotations
@@ -92,6 +108,10 @@ def poll(connection: HttpConnection, timeout: float) -> tuple[int, dict]:
         "app_version": reply.get("app_version"),
         "active_document": reply.get("active_document"),
         "queue_depth": reply.get("queue_depth"),
+        "busy": bool(reply.get("busy", False)),
+        "main_thread_answered": bool(reply.get("main_thread_answered", True)),
+        "current_command": reply.get("current_command"),
+        "elapsed_s": reply.get("elapsed_s"),
     }
 
 
@@ -169,11 +189,22 @@ def main(argv: list[str] | None = None) -> int:
             if args.json:
                 print(json.dumps(report))
             elif report["answered"] and report.get("ok", True):
-                print(
-                    f"ok  version={report['app_version']}  "
-                    f"document={report['active_document']}  "
-                    f"queue_depth={report['queue_depth']}"
-                )
+                if report.get("busy"):
+                    print(
+                        f"busy=True  current_command={report['current_command']}  "
+                        f"elapsed_s={report['elapsed_s']}  "
+                        f"queue_depth={report['queue_depth']}  "
+                        f"version={report['app_version']}  "
+                        f"document={report['active_document']}  "
+                        f"main_thread_answered={report['main_thread_answered']}"
+                    )
+                else:
+                    print(
+                        f"ok  version={report['app_version']}  "
+                        f"document={report['active_document']}  "
+                        f"queue_depth={report['queue_depth']}  busy=False  "
+                        f"main_thread_answered={report['main_thread_answered']}"
+                    )
             elif report["answered"]:
                 # The main thread answered and the command failed - not a wedge.
                 print(

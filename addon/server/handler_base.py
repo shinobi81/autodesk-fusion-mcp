@@ -42,6 +42,28 @@ _GENERATION_HINTS = (
     "cam_create_operation(tool_diameter=...) or tool_json.",
 )
 
+#: Execution-budget reserve kept free for the before/after ``_snapshot`` calls when
+#: a CAM generation wait is scaled to the bridge's remaining budget.  Without it a
+#: generation near the bridge timeout leaves the post-mutation snapshot no time and
+#: turns an applied mutation into ``TIMEOUT_RUNNING``.
+SNAPSHOT_RESERVE_S = 5.0
+
+
+def _generation_bound_hint(timeout: float) -> str:
+    """Hint naming the CAM wait bound actually passed to ``_wait_future``."""
+    if timeout < 25.0:
+        return (
+            f"The wait is the add-in's own bound ({timeout:g}s), scaled to stay "
+            "inside the bridge's execution budget minus the "
+            f"{SNAPSHOT_RESERVE_S:g}s snapshot reserve."
+        )
+    return (
+        f"The wait is the add-in's own bound ({timeout:g}s), keeping the "
+        f"{SNAPSHOT_RESERVE_S:g}s snapshot reserve when a wait is scaled inside "
+        "the bridge's execution budget."
+    )
+
+
 def _same_occurrence(stored: str, label: str) -> bool:
     """Whether *label* names the occurrence *stored* was taken from.
 
@@ -891,6 +913,25 @@ class HandlerBase:
             errors[index] = message
         return errors
 
+    def _generation_wait_timeout(self) -> float:
+        """Bound for a CAM generation wait: remaining bridge budget minus snapshots.
+
+        The reserve keeps room for the before/after ``_snapshot`` calls after the
+        generation returns or times out, so a large design's snapshot is not cut off
+        by the bridge's execution bound.  When there is no current execution budget
+        (a direct handler call or a test), the historical 25 s default applies.
+        """
+        bridge = getattr(self, "bridge", None)
+        remaining_fn = getattr(bridge, "remaining_execution_s", None)
+        if not callable(remaining_fn):
+            return 25.0
+        remaining = remaining_fn()
+        if remaining is None:
+            return 25.0
+        if not isinstance(remaining, (int, float)):
+            return 25.0
+        return min(25.0, max(0.0, float(remaining) - SNAPSHOT_RESERVE_S))
+
     @staticmethod
     def _wait_future(future, timeout: float = 25.0, operations=(), prior_errors=None):
         """Wait for a CAM generation future, bounded so a runaway
@@ -1010,8 +1051,8 @@ class HandlerBase:
                     raise _hints.Refusal(
                         "FUSION_REFUSED",
                         f"{inherited} (Fusion recorded this before the call and did "
-                        f"not change it; the {timeout}s wait for this generation also "
-                        "expired)",
+                        f"not change it; the {timeout:g}s wait for this generation "
+                        "also expired)",
                         hints=(
                             *_GENERATION_HINTS,
                             "cam_list_operations reports whether the toolpath "
@@ -1020,12 +1061,11 @@ class HandlerBase:
                     )
                 raise _hints.Refusal(
                     "TIMEOUT",
-                    f"Toolpath generation did not finish within {timeout}s. "
+                    f"Toolpath generation did not finish within {timeout:g}s. "
                     "The operation may still complete in the background — "
                     "check with cam_list_operations before regenerating.",
                     hints=(
-                        "The wait is the add-in's own bound (25 s), not the "
-                        "bridge's 30 s timeout.",
+                        _generation_bound_hint(timeout),
                         "cam_list_operations reports whether the toolpath "
                         "finished in the background.",
                     ),

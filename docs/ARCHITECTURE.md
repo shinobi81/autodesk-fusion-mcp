@@ -43,11 +43,23 @@ explains most of the system's design:
   finishes) or `DRAIN_MAX_ITEMS` (64) items and leaves the rest queued for the
   200 ms backup timer's next `notify`, so a command flood cannot starve Fusion's
   message pump.
-- **the 30 s bridge timeout** — a blocked main thread (modal dialog) cannot answer.
-  A still-PENDING item is cancelled and skipped: the bridge envelope is `TIMEOUT`
-  with `may_have_applied: false`. A CLAIMED/RUNNING item cannot be cancelled: it
-  runs to completion, its result is discarded, and the bridge envelope is
-  `TIMEOUT_RUNNING` with `may_have_applied: true` and the state observed.
+- **split timeout budgets** — a queued command waits at most 10 s
+  (`QUEUE_WAIT_TIMEOUT_S`, capped by its own timeout) for the main thread to start
+  it, then has 30 s of execution measured from start; worst case 40 s fits the
+  package client's 45 s timeout. A still-PENDING item is cancelled and skipped: the
+  bridge envelope is `TIMEOUT` with `may_have_applied: false`, `queued_s` and
+  `elapsed_s: 0.0`. A CLAIMED/RUNNING item cannot be cancelled: it runs to
+  completion, its result is discarded, and the bridge envelope is `TIMEOUT_RUNNING`
+  with `may_have_applied: true`, the state observed, `queued_s` and `elapsed_s`;
+  both messages also state both timings. While a command is actually executing,
+  `health` is answered by a bridge watchdog without queueing (`busy: true`,
+  `main_thread_answered: false`, `current_command`, `elapsed_s`, `queue_depth`, and
+  cached `app_version`/`active_document`).  The watchdog only covers an executing
+  command, not one merely queued, and `busy: true` says a command is running, not
+  that it progresses - a hung command keeps it set.  Idle `health` still queues as
+  the main-thread proof; its execution budget is 5 s after up to 5 s queue wait, so
+  the package client's 5 s health timeout can expire while it waits behind pending
+  work.
 - **mutations are never retried automatically** — the client observes `error_kind`
   `TIMEOUT` or `TIMEOUT_RUNNING` plus the rendered message and hints; dispatch
   forwards only kind, message, hints and traceback, so `may_have_applied` and `state`
@@ -123,13 +135,14 @@ Rules applied to every version:
   `400` with `UnsupportedProtocolVersionError` listing `["2026-07-28", "2025-11-25",
   "2025-06-18", "2025-03-26"]`. Legacy unknown methods stay HTTP `200` with JSON-RPC
   `-32601`; only the modern path maps `-32601` to HTTP `404`.
-- **Timeouts and disconnects**: the bridge's 30 s bound (5 s for `health`) and the
-  `TIMEOUT` / `TIMEOUT_RUNNING` error kinds stay; the bridge envelope carries
-  `may_have_applied` and `state`, while clients observe the kind plus the rendered
-  message and hints (dispatch forwards only kind, message, hints and traceback).
-  Mutations are never retried automatically. With JSON responses there is no stream
-  to observe a disconnect while a handler waits: a disconnect is noticed only on a
-  failed response write.
+- **Timeouts and disconnects**: the split budgets (10 s queue wait, 30 s execution
+  from start; 5 s for idle `health`, watchdog answer while busy) and the `TIMEOUT` /
+  `TIMEOUT_RUNNING` error kinds stay; the bridge envelope carries `may_have_applied`,
+  `state`, `queued_s` and `elapsed_s`, while clients observe the kind plus the
+  rendered message and hints (dispatch forwards only kind, message, hints and
+  traceback). Mutations are never retried automatically. With JSON responses there
+  is no stream to observe a disconnect while a handler waits: a disconnect is
+  noticed only on a failed response write.
 
 ## Where the pieces live
 

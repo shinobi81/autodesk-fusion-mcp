@@ -910,3 +910,306 @@ def test_fake_runtime_do_events_is_a_no_op_with_no_registered_handler():
         fusion_api.doEvents()
 
         assert app.events == []
+
+
+def test_the_default_queue_wait_is_ten_seconds_and_a_short_timeout_caps_it(monkeypatch):
+    """The queue budget defaults to min(timeout, 10 s), so a short-bound call is not
+    stretched to a 10 s wait behind other commands."""
+    assert event_bridge.QUEUE_WAIT_TIMEOUT_S == 10.0
+    app = FakeApplication()
+    bridge = event_bridge.EventBridge(app, Handler())
+    try:
+        monkeypatch.setattr(event_bridge, "QUEUE_WAIT_TIMEOUT_S", 0.05)
+        started = time.monotonic()
+        reply = bridge.submit({"type": "noop"}, timeout=5.0)
+        elapsed = time.monotonic() - started
+        assert reply["status"] == "error"
+        assert reply["error_kind"] == "TIMEOUT"
+        assert elapsed < 1.0, "queue wait was not capped by QUEUE_WAIT_TIMEOUT_S"
+        assert reply["queued_s"] >= 0.04
+        assert reply["elapsed_s"] == 0.0
+    finally:
+        bridge.stop()
+
+    app = FakeApplication()
+    bridge = event_bridge.EventBridge(app, Handler())
+    try:
+        monkeypatch.setattr(event_bridge, "QUEUE_WAIT_TIMEOUT_S", 5.0)
+        started = time.monotonic()
+        reply = bridge.submit({"type": "noop"}, timeout=0.05)
+        elapsed = time.monotonic() - started
+        assert reply["status"] == "error"
+        assert reply["error_kind"] == "TIMEOUT"
+        assert elapsed < 1.0, "a short timeout must cap the queue wait below 5 s"
+    finally:
+        bridge.stop()
+
+
+def test_pending_timeout_reports_queue_wait_and_zero_execution_in_fields_and_message():
+    app = FakeApplication()
+    handler = Handler()
+    bridge = event_bridge.EventBridge(app, handler)
+    try:
+        reply = bridge.submit({"type": "extrude"}, timeout=5.0, queue_timeout=0.05)
+        assert reply["error_kind"] == "TIMEOUT"
+        assert reply["may_have_applied"] is False
+        assert reply["queued_s"] >= 0.04
+        assert reply["elapsed_s"] == 0.0
+        assert f"queued {reply['queued_s']:.3f}s" in reply["message"]
+        assert "elapsed 0.000s" in reply["message"]
+    finally:
+        bridge.stop()
+
+
+class _FakeClock:
+    def __init__(self, start: float = 100.0):
+        self.now = start
+
+    def __call__(self) -> float:
+        return self.now
+
+
+class _ScriptedDone(threading.Event):
+    """A ``done`` event driven by the test instead of the wall clock."""
+
+    def __init__(self, item, clock, steps):
+        super().__init__()
+        self.item = item
+        self.clock = clock
+        self.steps = list(steps)
+        self.waits: list[float | None] = []
+
+    def wait(self, timeout=None):
+        self.waits.append(timeout)
+        step = self.steps.pop(0) if self.steps else None
+        if step is not None:
+            step(self, timeout)
+        return super().wait(0)
+
+
+def _scripted_work_items(monkeypatch, clock, steps):
+    """Make ``submit`` use scripted done events and a controlled monotonic clock."""
+    monkeypatch.setattr(
+        event_bridge,
+        "time",
+        types.SimpleNamespace(monotonic=clock, sleep=time.sleep),
+    )
+
+    class ScriptedWorkItem(event_bridge.WorkItem):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.done = _ScriptedDone(self, clock, steps)
+
+    monkeypatch.setattr(event_bridge, "WorkItem", ScriptedWorkItem)
+
+
+def test_execution_budget_starts_at_start_not_at_enqueue(monkeypatch):
+    """The execution clock runs from start(), so queue wait does not consume it."""
+    clock = _FakeClock()
+    seen_waits: list[float] = []
+
+    def during_queue_wait(done, timeout):
+        seen_waits.append(timeout)
+        clock.now += 0.2
+        assert done.item.claim() is True
+        done.item.start()
+        clock.now += 0.3
+
+    def during_execution_wait(done, timeout):
+        seen_waits.append(timeout)
+        clock.now += timeout
+
+    _scripted_work_items(monkeypatch, clock, [during_queue_wait, during_execution_wait])
+    app = FakeApplication()
+    bridge = event_bridge.EventBridge(app, Handler())
+    app.fireCustomEvent = lambda event_id: None
+    try:
+        reply = bridge.submit({"type": "extrude"}, timeout=1.0, queue_timeout=0.5)
+    finally:
+        bridge.stop()
+
+    assert seen_waits == [pytest.approx(0.5), pytest.approx(0.7)]
+    assert reply["status"] == "error", reply
+    assert reply["error_kind"] == "TIMEOUT_RUNNING", reply
+    assert reply["state"] == "running", reply
+    assert reply["queued_s"] == 0.2, reply
+    assert reply["elapsed_s"] == 1.0, reply
+    assert "queued 0.200s" in reply["message"], reply
+    assert "elapsed 1.000s" in reply["message"], reply
+
+
+def test_claimed_before_start_uses_claimed_at_as_execution_origin(monkeypatch):
+    """A CLAIMED item observed before start() still gets a deterministic budget."""
+    clock = _FakeClock()
+    seen_waits: list[float] = []
+
+    def during_queue_wait(done, timeout):
+        seen_waits.append(timeout)
+        clock.now += 0.1
+        assert done.item.claim() is True
+        clock.now += 0.3
+
+    def during_execution_wait(done, timeout):
+        seen_waits.append(timeout)
+        clock.now += timeout
+
+    _scripted_work_items(monkeypatch, clock, [during_queue_wait, during_execution_wait])
+    app = FakeApplication()
+    bridge = event_bridge.EventBridge(app, Handler())
+    app.fireCustomEvent = lambda event_id: None
+    try:
+        reply = bridge.submit({"type": "extrude"}, timeout=0.6, queue_timeout=0.4)
+    finally:
+        bridge.stop()
+
+    assert seen_waits == [pytest.approx(0.4), pytest.approx(0.3)]
+    assert reply["error_kind"] == "TIMEOUT_RUNNING", reply
+    assert reply["state"] == "claimed", reply
+    assert reply["queued_s"] == 0.1, reply
+    assert reply["elapsed_s"] == 0.6, reply
+    assert "queued 0.100s" in reply["message"], reply
+    assert "elapsed 0.600s" in reply["message"], reply
+
+
+def test_remaining_execution_s_tracks_the_current_command_and_clears_after():
+    app = FakeApplication()
+    started = threading.Event()
+    release = threading.Event()
+
+    class BlockingHandler(Handler):
+        def execute_command(self, command):
+            self.commands.append(command)
+            started.set()
+            assert release.wait(timeout=5.0)
+            return {"ok": True}
+
+    bridge = event_bridge.EventBridge(app, BlockingHandler())
+    app.fireCustomEvent = lambda event_id: None
+    assert bridge.remaining_execution_s() is None
+    drainer = threading.Thread(target=bridge.drain_queue, daemon=True)
+    bridge._queue.put(event_bridge.WorkItem({"type": "extrude"}, execution_timeout=0.5))
+    drainer.start()
+    try:
+        assert started.wait(timeout=2.0)
+        first = bridge.remaining_execution_s()
+        assert first is not None and 0.0 < first <= 0.5, first
+        time.sleep(0.05)
+        second = bridge.remaining_execution_s()
+        assert second is not None and second < first, (first, second)
+    finally:
+        release.set()
+        drainer.join(timeout=5.0)
+        bridge.stop()
+    assert bridge.remaining_execution_s() is None
+
+
+def test_health_during_a_running_command_answers_from_the_watchdog_without_queueing():
+    app = FakeApplication()
+    started = threading.Event()
+    release = threading.Event()
+
+    class BlockingHandler(Handler):
+        def execute_command(self, command):
+            self.commands.append(command)
+            started.set()
+            assert release.wait(timeout=5.0)
+            return {"ok": True}
+
+    handler = BlockingHandler()
+    bridge = event_bridge.EventBridge(app, handler)
+    app.fireCustomEvent = lambda event_id: None
+    drainer = threading.Thread(target=bridge.drain_queue, daemon=True)
+    bridge._queue.put(event_bridge.WorkItem({"type": "extrude"}))
+    drainer.start()
+    try:
+        assert started.wait(timeout=2.0)
+        reply = bridge.submit({"type": "health"}, timeout=0.05)
+        deadline = time.monotonic() + 2.0
+        while True:
+            later = bridge.submit({"type": "health"}, timeout=0.05)
+            if later["result"]["elapsed_s"] > reply["result"]["elapsed_s"]:
+                break
+            assert time.monotonic() < deadline, "elapsed_s never grew while running"
+            time.sleep(0.002)
+    finally:
+        release.set()
+        drainer.join(timeout=5.0)
+        bridge.stop()
+
+    assert reply["status"] == "success", reply
+    result = reply["result"]
+    assert result["ok"] is True
+    assert result["busy"] is True
+    assert result["current_command"] == "extrude"
+    assert result["main_thread_answered"] is False
+    assert result["elapsed_s"] >= 0.0
+    assert result["queue_depth"] == 0
+    assert result["app_version"] is None
+    assert result["active_document"] is None
+    assert handler.commands == [{"type": "extrude"}]
+
+
+def test_current_command_clears_after_a_handler_exception():
+    """A raising handler must not leave health reporting busy forever."""
+
+    class RaisingHandler(Handler):
+        def execute_command(self, command):
+            raise RuntimeError("boom")
+
+    app = FakeApplication()
+    bridge = event_bridge.EventBridge(app, RaisingHandler())
+    app.fireCustomEvent = lambda event_id: bridge.drain_queue()
+    try:
+        failed = bridge.submit({"type": "extrude"}, timeout=1.0)
+        assert failed["status"] == "error", failed
+        assert bridge.remaining_execution_s() is None
+        assert bridge._current_command is None
+
+        app.fireCustomEvent = lambda event_id: None
+        health = bridge.submit({"type": "health"}, timeout=0.05)
+        queued_depth = bridge.queue_depth()
+    finally:
+        bridge.stop()
+
+    assert health["status"] == "error", health
+    assert health["error_kind"] == "TIMEOUT", health
+    assert queued_depth == 1
+
+
+def test_busy_health_reports_the_last_main_thread_health_values():
+    app = FakeApplication()
+    started = threading.Event()
+    release = threading.Event()
+
+    class BlockingHandler(Handler):
+        def execute_command(self, command):
+            self.commands.append(command)
+            started.set()
+            assert release.wait(timeout=5.0)
+            return {"ok": True}
+
+    handler = BlockingHandler()
+    bridge = event_bridge.EventBridge(app, handler)
+    app.fireCustomEvent = lambda event_id: None
+    bridge.remember_health(
+        {
+            "app_version": "2706.1.17",
+            "active_document": "Plate",
+            "queue_depth": 0,
+        }
+    )
+    drainer = threading.Thread(target=bridge.drain_queue, daemon=True)
+    bridge._queue.put(event_bridge.WorkItem({"type": "extrude"}))
+    drainer.start()
+    try:
+        assert started.wait(timeout=2.0)
+        reply = bridge.submit({"type": "health"}, timeout=0.05)
+    finally:
+        release.set()
+        drainer.join(timeout=5.0)
+        bridge.stop()
+
+    result = reply["result"]
+    assert result["busy"] is True
+    assert result["app_version"] == "2706.1.17"
+    assert result["active_document"] == "Plate"

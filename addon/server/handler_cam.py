@@ -717,7 +717,8 @@ class CamCommands(_Contract):
             # A reply rather than a refusal: the operation is usable and a tool can
             # arrive later.  Generation, however, will not: Fusion answers this exact
             # sentence (measured on 2706.1.17), so the reply says so now rather than
-            # leaving it to a 25 s wait after the caller's next call.
+            # leaving it to a generation wait (up to 25 s, scaled to the remaining
+            # execution budget) after the caller's next call.
             result["tool"] = None
             result["tool_warning"] = _rules.CAM_NO_TOOL_WARNING
         if applied:
@@ -755,7 +756,12 @@ class CamCommands(_Contract):
             # from these is this call's failure.
             prior = self._operation_errors(targets)
             future = cam.generateAllToolpaths(False)
-            self._wait_future(future, operations=targets, prior_errors=prior)
+            self._wait_future(
+                future,
+                timeout=self._generation_wait_timeout(),
+                operations=targets,
+                prior_errors=prior,
+            )
             return {"generated": True, "scope": "all"}
 
         if operation_name and not setup_name:
@@ -811,7 +817,12 @@ class CamCommands(_Contract):
             setup, operation = matches[0]
             prior = self._operation_errors((operation,))
             future = cam.generateToolpath(operation)
-            self._wait_future(future, operations=(operation,), prior_errors=prior)
+            self._wait_future(
+                future,
+                timeout=self._generation_wait_timeout(),
+                operations=(operation,),
+                prior_errors=prior,
+            )
             return {
                 "generated": True,
                 "scope": "operation",
@@ -834,7 +845,12 @@ class CamCommands(_Contract):
                 )
             prior = self._operation_errors((named[0],))
             future = cam.generateToolpath(named[0])
-            self._wait_future(future, operations=(named[0],), prior_errors=prior)
+            self._wait_future(
+                future,
+                timeout=self._generation_wait_timeout(),
+                operations=(named[0],),
+                prior_errors=prior,
+            )
             return {
                 "generated": True,
                 "scope": "operation",
@@ -852,7 +868,12 @@ class CamCommands(_Contract):
                 ops.add(operation)
             prior = self._operation_errors(generated)
             future = cam.generateToolpath(ops)
-            self._wait_future(future, operations=generated, prior_errors=prior)
+            self._wait_future(
+                future,
+                timeout=self._generation_wait_timeout(),
+                operations=generated,
+                prior_errors=prior,
+            )
             return {"generated": True, "scope": "setup", "setup": setup_name}
 
     def _resolve_post(self, path: str) -> str:

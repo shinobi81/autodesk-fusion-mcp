@@ -19,6 +19,7 @@ from types import SimpleNamespace
 import pytest
 
 from addon.server import fusion_api as adsk
+from addon.server import handler_base
 from addon.server import hints as addon_hints
 from addon.server import rules as addon_rules
 from addon.server.cam_tool import build_tool_json
@@ -245,6 +246,35 @@ def _generating_handler(handler_module, cam):
     # operations it attributes an error to, so the stand-in accepts them.
     handler._wait_future = lambda _future, **_kwargs: None
     return handler
+
+
+@pytest.mark.parametrize(
+    "target", ["all", "operation-alone", "operation-in-setup", "setup"]
+)
+def test_cam_generation_passes_the_scaled_wait_timeout(handler_module, target):
+    """Every generate branch asks for the scaled bound, not the bare 25 s."""
+    operation = _operation("Rough1")
+    setup = _setup_with_operations("Setup1", operation)
+    cam = _cam(setup)
+    future = FakeGenerationFlagFuture(completed_after=1)
+    cam.generateAllToolpaths = lambda _flag: future
+    cam.generateToolpath = lambda _target: future
+    recorded: dict = {}
+    handler = _handler(handler_module)
+    handler._get_cam = lambda: cam
+    handler._wait_future = lambda _future, **kwargs: recorded.update(kwargs)
+    handler.bridge = SimpleNamespace(remaining_execution_s=lambda: 12.0)
+
+    if target == "all":
+        handler.cam_generate_toolpath(generate_all=True)
+    elif target == "operation-alone":
+        handler.cam_generate_toolpath(operation_name="Rough1")
+    elif target == "operation-in-setup":
+        handler.cam_generate_toolpath(setup_name="Setup1", operation_name="Rough1")
+    else:
+        handler.cam_generate_toolpath(setup_name="Setup1")
+
+    assert recorded["timeout"] == 7.0
 
 
 def test_an_operation_name_alone_generates_it_across_setups(handler_module):
@@ -549,7 +579,8 @@ def test_wait_future_times_out_when_generation_never_starts(handler_module):
         "regenerating."
     )
     assert raised.value.hints == (
-        "The wait is the add-in's own bound (25 s), not the bridge's 30 s timeout.",
+        "The wait is the add-in's own bound (0.01s), scaled to stay inside the "
+        "bridge's execution budget minus the 5s snapshot reserve.",
         "cam_list_operations reports whether the toolpath finished in the background.",
     )
 
@@ -578,6 +609,75 @@ def test_wait_future_polls_through_not_started_counters(handler_module):
     handler_module.CommandHandler._wait_future(future, timeout=0.01)
 
     assert future._reads >= 2
+
+
+def test_snapshot_reserve_is_five_seconds():
+    assert handler_base.SNAPSHOT_RESERVE_S == 5.0
+
+
+def test_generation_bound_hint_names_scaled_and_unscaled_bounds():
+    assert handler_base._generation_bound_hint(12.5) == (
+        "The wait is the add-in's own bound (12.5s), scaled to stay inside the "
+        "bridge's execution budget minus the 5s snapshot reserve."
+    )
+    assert handler_base._generation_bound_hint(25.0) == (
+        "The wait is the add-in's own bound (25s), keeping the 5s snapshot "
+        "reserve when a wait is scaled inside the bridge's execution budget."
+    )
+
+
+def test_wait_future_message_and_hint_use_the_same_bound_format(handler_module):
+    timeout = 0.000123456789
+
+    with pytest.raises(addon_hints.Refusal) as raised:
+        handler_module.CommandHandler._wait_future(
+            FakeGenerationFlagFuture(completed_after=None), timeout=timeout
+        )
+
+    bound = f"{timeout:g}s"
+    assert f"within {bound}" in str(raised.value)
+    assert f"({bound})" in raised.value.hints[0]
+
+
+def test_generation_wait_timeout_defaults_to_the_25s_bound_without_a_budget(
+    handler_module,
+):
+    handler = _handler(handler_module)
+    assert handler._generation_wait_timeout() == 25.0
+    handler.bridge = SimpleNamespace(remaining_execution_s=lambda: None)
+    assert handler._generation_wait_timeout() == 25.0
+    handler.bridge = None
+    assert handler._generation_wait_timeout() == 25.0
+
+
+def test_generation_wait_timeout_scales_to_the_remaining_budget_minus_reserve(
+    handler_module,
+):
+    handler = _handler(handler_module)
+    remaining = iter([30.0, 25.0, 20.0, 5.0, 2.0, 0.0])
+    handler.bridge = SimpleNamespace(remaining_execution_s=lambda: next(remaining))
+    assert handler._generation_wait_timeout() == 25.0
+    assert handler._generation_wait_timeout() == 20.0
+    assert handler._generation_wait_timeout() == 15.0
+    assert handler._generation_wait_timeout() == 0.0
+    assert handler._generation_wait_timeout() == 0.0
+    assert handler._generation_wait_timeout() == 0.0
+
+
+def test_generation_wait_timeout_shrinks_as_execution_elapses(handler_module):
+    handler = _handler(handler_module)
+    remaining = iter([22.0, 12.0])
+    handler.bridge = SimpleNamespace(remaining_execution_s=lambda: next(remaining))
+    assert handler._generation_wait_timeout() == 17.0
+    assert handler._generation_wait_timeout() == 7.0
+
+
+def test_wait_future_timeout_message_names_the_given_bound(handler_module):
+    with pytest.raises(addon_hints.Refusal) as raised:
+        handler_module.CommandHandler._wait_future(
+            FakeGenerationFlagFuture(completed_after=None), timeout=7.5
+        )
+    assert "within 7.5s" in str(raised.value)
 
 
 def test_operation_only_generation_reaches_generate_toolpath(handler_module):

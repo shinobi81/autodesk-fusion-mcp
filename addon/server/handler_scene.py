@@ -820,19 +820,30 @@ class SceneCommands(_Contract):
     def health(self):
         """Answer from the main thread: the app's version, the open document, the queue.
 
-        Runs only through the work queue, so a reply proves the main thread executed
-        something - unlike ``ping``, which the HTTP handler answers without touching
-        Fusion.  No document is not a failure: "answering, and nothing is open" is a
-        different fact from "wedged".
+        Idle ``health`` runs through the work queue, so ``main_thread_answered: true``
+        proves the main thread executed something - unlike ``ping``, which the HTTP
+        handler answers without touching Fusion.  While a command is executing on the
+        main thread the bridge's busy watchdog answers instead, with ``busy: true`` and
+        ``main_thread_answered: false`` (it says a command is running, not that it
+        progresses).  No document is not a failure: "answering, and nothing is open"
+        is a different fact from "wedged".
         """
         doc = self.app.activeDocument
-        return {
+        result = {
             "app_version": self.app.version,
             "active_document": doc.name if doc is not None else None,
             "queue_depth": (
                 self.bridge.queue_depth() if self.bridge is not None else None
             ),
+            "busy": False,
+            "main_thread_answered": True,
         }
+        # Stash the build/document so a later busy watchdog answer can carry them;
+        # a stub bridge in a unit test may not implement it.
+        remember = getattr(self.bridge, "remember_health", None)
+        if callable(remember):
+            remember(result)
+        return result
 
     def save_document(self, name: str | None = None, as_name: str | None = None):
         """Save the active document, in place, by naming an untitled one, or as a copy.

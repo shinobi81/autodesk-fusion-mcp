@@ -241,6 +241,8 @@ def _health(_p: dict) -> dict:
         "app_version": "2706.1.17",
         "active_document": "MockDesign",
         "queue_depth": None,
+        "busy": False,
+        "main_thread_answered": True,
     }
 
 

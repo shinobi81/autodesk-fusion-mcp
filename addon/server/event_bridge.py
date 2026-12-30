@@ -7,6 +7,12 @@ periodically in case fireCustomEvent from a daemon thread is unreliable.
 A drain pass is guarded against re-entry (a handler pumping adsk.doEvents()
 re-enters notify) and bounded by DRAIN_BUDGET_S / DRAIN_MAX_ITEMS so Fusion's
 message pump is not starved.
+
+A submit waits in two separate budgets: QUEUE_WAIT_TIMEOUT_S (default, capped
+by the call's timeout) for the item to start, then the call's own execution
+``timeout`` measured from that start.  Timeout envelopes report ``queued_s``
+and ``elapsed_s``.  While a command owns the main thread, ``health`` is
+answered by a bridge watchdog without queueing.
 """
 
 from __future__ import annotations
@@ -33,6 +39,13 @@ TIMER_INTERVAL_MS = 200  # backup polling interval
 #: the next ``notify``, so a flood of commands cannot starve Fusion's message pump.
 DRAIN_BUDGET_S = 1.0
 DRAIN_MAX_ITEMS = 64
+
+#: How long ``submit`` waits for an item to leave the queue before giving up and
+#: cancelling it (or, if it has already started, switching to the execution budget).
+#: The default is ``min(timeout, QUEUE_WAIT_TIMEOUT_S)`` so a short-bound call like
+#: ``health`` does not wait 10 s behind other commands.  Worst case for an ordinary
+#: call is 10 + 30 = 40 s, inside the Python client's 45 s timeout.
+QUEUE_WAIT_TIMEOUT_S = 10.0
 
 #: The modules under ``server/`` that declare command methods, in reload order:
 #: anything the next module inherits from first, ``command_handler`` last, because a
@@ -101,11 +114,15 @@ class WorkItem:
 
     __slots__ = (
         "_lock",
+        "claimed_at",
         "command",
         "done",
         "error",
         "error_kind",
+        "execution_timeout",
+        "queued_at",
         "result",
+        "started_at",
         "state",
     )
 
@@ -117,8 +134,16 @@ class WorkItem:
     DONE = "done"
     CANCELLED = "cancelled"
 
-    def __init__(self, command: dict):
+    def __init__(self, command: dict, execution_timeout: float = 30.0):
         self.command = command
+        self.execution_timeout = float(execution_timeout)
+        #: Monotonic timestamps: when the item was submitted, claimed, and started.
+        #: ``started_at`` is set under the item lock in ``start()``; ``claimed_at``
+        #: is the deterministic execution-clock origin when a CLAIMED item is
+        #: observed before ``start()`` has run.
+        self.queued_at = time.monotonic()
+        self.claimed_at: float | None = None
+        self.started_at: float | None = None
         self.result: dict | None = None
         #: A string when execution raised, None when it did not. Annotated because
         #: ``drain_queue`` assigns a formatted traceback to it, and an untyped
@@ -137,6 +162,7 @@ class WorkItem:
             if self.state != self.PENDING:
                 return False
             self.state = self.CLAIMED
+            self.claimed_at = time.monotonic()
             return True
 
     def start(self) -> None:
@@ -155,6 +181,26 @@ class WorkItem:
                     "expected claimed",
                 )
             self.state = self.RUNNING
+            self.started_at = time.monotonic()
+
+    def execution_origin(self) -> float | None:
+        """When this item's execution budget started (``started_at`` or ``claimed_at``).
+
+        A CLAIMED item observed before ``start()`` has no ``started_at`` yet, so the
+        claim timestamp is the deterministic origin for the remaining-budget wait.
+        """
+        with self._lock:
+            if self.started_at is not None:
+                return self.started_at
+            return self.claimed_at
+
+    def timing(self) -> tuple[str, float, float | None]:
+        """Snapshot (state, queued_at, execution_origin) under the item lock."""
+        with self._lock:
+            origin = (
+                self.started_at if self.started_at is not None else self.claimed_at
+            )
+            return self.state, self.queued_at, origin
 
     def finish(self) -> None:
         """Mark the item DONE and wake any waiting request thread."""
@@ -255,9 +301,10 @@ class EventBridge:
     """
     Bridge between daemon request threads and Fusion's main thread.
 
-    Request thread calls ``submit(command)`` which blocks (up to *timeout*
-    seconds) until the main thread has executed the command and stored the
-    result.
+    Request thread calls ``submit(command)`` which blocks for up to
+    ``queue_timeout`` seconds waiting for the item to start, then up to
+    *timeout* seconds of execution measured from that start, until the main
+    thread has executed the command and stored the result.
     """
 
     def __init__(self, app: _EventSource, command_handler):
@@ -272,6 +319,16 @@ class EventBridge:
         #: here, so the handler is handed the bridge - after the queue it will read.  A
         #: handler built without one (a unit test) answers `queue_depth: None`.
         self._handler.bridge = self
+
+        #: Guarded state read by other request threads: the currently executing
+        #: command and its budget, plus the last main-thread ``health`` answer.
+        #: ``_current_command`` is set around execute_command and cleared in
+        #: ``finally``; health's busy watchdog answers from it without queueing.
+        self._state_lock = threading.Lock()
+        self._current_command: str | None = None
+        self._current_started_at: float | None = None
+        self._current_execution_timeout: float | None = None
+        self._last_health: dict | None = None
 
         # Register a custom event on the main thread.  The base class is resolved first:
         # a failure here would otherwise leave an event registered with no handler, and
@@ -292,8 +349,20 @@ class EventBridge:
     # Called from request (daemon) threads
     # ------------------------------------------------------------------
 
-    def submit(self, command: dict, timeout: float = 30.0) -> dict:
-        """Queue *command* for main-thread execution; block until done."""
+    def submit(
+        self,
+        command: dict,
+        timeout: float = 30.0,
+        queue_timeout: float | None = None,
+    ) -> dict:
+        """Queue *command* for main-thread execution; block until done.
+
+        ``timeout`` is the execution budget measured from when the main thread starts
+        the item, not from enqueue.  ``queue_timeout`` (default
+        ``min(timeout, QUEUE_WAIT_TIMEOUT_S)``) bounds the wait for it to start, so an
+        ordinary call waits at most 10 s behind earlier work and then has its own 30 s
+        to run (40 s worst case, inside the client's 45 s timeout).
+        """
         cmd_type = command.get("type", "?")
 
         # Fast-path: ping never touches Fusion API — answer immediately
@@ -301,66 +370,58 @@ class EventBridge:
             log.debug("ping (fast path)")
             return {"status": "success", "result": {"ok": True, "status": "pong"}}
 
+        # Fast-path: while a command owns the main thread, health is answered from
+        # the bridge watchdog instead of queueing behind it (where its short bound
+        # could only time out although Fusion is alive).
+        if cmd_type == "health":
+            busy = self._busy_health_result()
+            if busy is not None:
+                log.debug("health answered by busy watchdog")
+                return {"status": "success", "result": busy}
+
         log.debug("submit cmd=%s", cmd_type)
-        item = WorkItem(command)
+        item = WorkItem(command, execution_timeout=timeout)
+        if queue_timeout is None:
+            queue_timeout = min(timeout, QUEUE_WAIT_TIMEOUT_S)
+        queue_timeout = max(0.0, queue_timeout)
         self._queue.put(item)
 
         # Poke the main thread
         with suppress(Exception):
             self._app.fireCustomEvent(CUSTOM_EVENT_ID)  # the timer will pick it up
 
-        if not item.done.wait(timeout=timeout):
-            state = item.observe_timeout()
-            if state != WorkItem.DONE:
-                log.warning(
-                    "Command %s timed out after %ss (state=%s)",
-                    cmd_type,
-                    timeout,
-                    state,
-                )
-                if state in (WorkItem.PENDING, WorkItem.CANCELLED):
-                    if state == WorkItem.CANCELLED:
-                        message = (
-                            f"Command timed out after {timeout}s; it was cancelled "
-                            "while pending (e.g. by add-in stop) and never ran"
-                        )
-                    else:
-                        message = (
-                            f"Command timed out after {timeout}s while pending; "
-                            "it was cancelled and never ran"
-                        )
-                    return {
-                        "status": "error",
-                        "error_kind": "TIMEOUT",
-                        "may_have_applied": False,
-                        "state": state,
-                        "hints": [
-                            "The command was cancelled while pending and never ran.",
-                            "Nothing was written by this call.",
-                            "Retry once the main thread responds.",
-                        ],
-                        "message": message,
-                    }
-                return {
-                    "status": "error",
-                    "error_kind": "TIMEOUT_RUNNING",
-                    "may_have_applied": True,
-                    "state": state,
-                    "hints": [
-                        "The command had already started.",
-                        "It was not cancelled and its result was discarded.",
-                        "If this was a mutation, it may still be running.",
-                        "It may already have changed the design.",
-                        "Call get_scene_info before retrying.",
-                        "Also run the family's verify check.",
-                    ],
-                    "message": (
-                        f"Command timed out after {timeout}s while {state}; "
-                        "if this was a mutation, it may still complete and may "
-                        "have applied"
-                    ),
-                }
+        if item.done.wait(timeout=queue_timeout):
+            return self._completed_reply(item, cmd_type)
 
+        state = item.observe_timeout()
+        if state in (WorkItem.PENDING, WorkItem.CANCELLED):
+            return self._pending_timeout_reply(
+                item, cmd_type, state, queue_timeout, timeout
+            )
+        if state == WorkItem.DONE:
+            return self._completed_reply(item, cmd_type)
+
+        # CLAIMED or RUNNING: it started during the queue wait, so wait out the
+        # remaining execution budget measured from its start (or claim, if CLAIMED).
+        # Snapshot the origin and queued_at here, once, so the reply's timings cannot
+        # shift if start() runs while the second wait is under way.
+        _observed, queued_at, origin = item.timing()
+        if origin is None:
+            origin = time.monotonic()
+        remaining = (origin + timeout) - time.monotonic()
+        if remaining > 0 and item.done.wait(timeout=remaining):
+            return self._completed_reply(item, cmd_type)
+        if item.done.is_set():
+            return self._completed_reply(item, cmd_type)
+        state = item.observe_timeout()
+        if state == WorkItem.DONE:
+            return self._completed_reply(item, cmd_type)
+        return self._running_timeout_reply(
+            cmd_type, state, timeout, queued_at, origin
+        )
+
+    def _completed_reply(self, item: WorkItem, cmd_type: str) -> dict:
+        """The item's own result or error once it is DONE."""
         if item.error is not None:
             log.error("Command %s failed: %s", cmd_type, item.error)
             if item.error_kind is not None:
@@ -397,6 +458,160 @@ class EventBridge:
 
         log.debug("Command %s completed", cmd_type)
         return item.result
+
+    def _pending_timeout_reply(
+        self,
+        item: WorkItem,
+        cmd_type: str,
+        state: str,
+        queue_timeout: float,
+        timeout: float,
+    ) -> dict:
+        """TIMEOUT envelope for an item that never started (cancelled if PENDING)."""
+        queued_s = round(max(0.0, time.monotonic() - item.queued_at), 3)
+        log.warning(
+            "Command %s timed out after %.3fs queued (queue budget %ss, "
+            "execution budget %ss; state=%s)",
+            cmd_type,
+            queued_s,
+            queue_timeout,
+            timeout,
+            state,
+        )
+        if state == WorkItem.CANCELLED:
+            message = (
+                f"Command timed out while pending: queued {queued_s:.3f}s, "
+                f"elapsed 0.000s (queue budget {queue_timeout}s, execution budget "
+                f"{timeout}s); it was cancelled while pending (e.g. by add-in stop) "
+                "and never ran"
+            )
+        else:
+            message = (
+                f"Command timed out while pending: queued {queued_s:.3f}s, "
+                f"elapsed 0.000s (queue budget {queue_timeout}s, execution budget "
+                f"{timeout}s); it was cancelled and never ran"
+            )
+        return {
+            "status": "error",
+            "error_kind": "TIMEOUT",
+            "may_have_applied": False,
+            "state": state,
+            "queued_s": queued_s,
+            "elapsed_s": 0.0,
+            "hints": [
+                "The command was cancelled while pending and never ran.",
+                "Nothing was written by this call.",
+                "Retry once the main thread responds.",
+            ],
+            "message": message,
+        }
+
+    def _running_timeout_reply(
+        self,
+        cmd_type: str,
+        state: str,
+        timeout: float,
+        queued_at: float,
+        origin: float,
+    ) -> dict:
+        """TIMEOUT_RUNNING envelope for an item that started but exceeded its budget."""
+        now = time.monotonic()
+        queued_s = round(max(0.0, origin - queued_at), 3)
+        elapsed_s = round(max(0.0, now - origin), 3)
+        log.warning(
+            "Command %s timed out while %s: elapsed %.3fs, queued %.3fs "
+            "(execution budget %ss)",
+            cmd_type,
+            state,
+            elapsed_s,
+            queued_s,
+            timeout,
+        )
+        return {
+            "status": "error",
+            "error_kind": "TIMEOUT_RUNNING",
+            "may_have_applied": True,
+            "state": state,
+            "queued_s": queued_s,
+            "elapsed_s": elapsed_s,
+            "hints": [
+                "The command had already started.",
+                "It was not cancelled and its result was discarded.",
+                "If this was a mutation, it may still be running.",
+                "It may already have changed the design.",
+                "Call get_scene_info before retrying.",
+                "Also run the family's verify check.",
+            ],
+            "message": (
+                f"Command timed out while {state}: elapsed {elapsed_s:.3f}s, "
+                f"queued {queued_s:.3f}s (execution budget {timeout}s); if this was "
+                "a mutation, it may still complete and may have applied"
+            ),
+        }
+
+    def _busy_health_result(self) -> dict | None:
+        """Busy watchdog answer for ``health`` while a command owns the main thread."""
+        with self._state_lock:
+            current = self._current_command
+            started_at = self._current_started_at
+            cached = dict(self._last_health) if self._last_health is not None else {}
+        if current is None:
+            return None
+        elapsed = (
+            max(0.0, time.monotonic() - started_at)
+            if started_at is not None
+            else 0.0
+        )
+        return {
+            "ok": True,
+            "busy": True,
+            "current_command": current,
+            "elapsed_s": round(elapsed, 3),
+            "queue_depth": self.queue_depth(),
+            "main_thread_answered": False,
+            "app_version": cached.get("app_version"),
+            "active_document": cached.get("active_document"),
+        }
+
+    def remember_health(self, result: dict) -> None:
+        """Cache the build/document from a main-thread health answer.
+
+        A later busy watchdog reply carries them; before the first main-thread
+        health they are ``None`` rather than invented values.
+        """
+        with self._state_lock:
+            self._last_health = {
+                "app_version": result.get("app_version"),
+                "active_document": result.get("active_document"),
+            }
+
+    def remaining_execution_s(self) -> float | None:
+        """Seconds left in the current command's execution budget, or None when idle.
+
+        Used by the handler to scale a CAM generation wait so the before/after
+        snapshots still fit inside the budget.
+        """
+        with self._state_lock:
+            started_at = self._current_started_at
+            timeout = self._current_execution_timeout
+        if started_at is None or timeout is None:
+            return None
+        return max(0.0, (started_at + timeout) - time.monotonic())
+
+    def _mark_current(self, cmd_type: str, item: WorkItem) -> None:
+        origin = item.execution_origin()
+        with self._state_lock:
+            self._current_command = cmd_type
+            self._current_started_at = (
+                origin if origin is not None else time.monotonic()
+            )
+            self._current_execution_timeout = item.execution_timeout
+
+    def _clear_current(self) -> None:
+        with self._state_lock:
+            self._current_command = None
+            self._current_started_at = None
+            self._current_execution_timeout = None
 
     # ------------------------------------------------------------------
     # Called on Fusion's main thread (from CustomEventHandler.notify)
@@ -450,16 +665,22 @@ class EventBridge:
                     continue
                 try:
                     item.start()
-                    if cmd_type == "reload_handler":
-                        # Must run on the main thread — CommandHandler's
-                        # constructor touches the Fusion API.
-                        self.reload_handler()
-                        item.result = {
-                            "status": "success",
-                            "result": {"ok": True, "reloaded": True},
-                        }
-                    else:
-                        item.result = self._handler.execute_command(item.command)
+                    self._mark_current(cmd_type, item)
+                    try:
+                        if cmd_type == "reload_handler":
+                            # Must run on the main thread — CommandHandler's
+                            # constructor touches the Fusion API.
+                            self.reload_handler()
+                            item.result = {
+                                "status": "success",
+                                "result": {"ok": True, "reloaded": True},
+                            }
+                        else:
+                            item.result = self._handler.execute_command(
+                                item.command
+                            )
+                    finally:
+                        self._clear_current()
                 except BaseException as exc:
                     # Last resort: a BaseException that escapes every handler layer must
                     # not unwind Fusion's main-thread custom-event callback.  Mark the

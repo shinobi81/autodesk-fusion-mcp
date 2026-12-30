@@ -80,8 +80,11 @@ Each release publishes the wheel, the sdist, the Community Store zip
 build-provenance attestation.
 
 Then call `health` — `{"ok": true, "app_version": "2706.1.17", …}` means the add-in is
-running, and it names the document and how many commands are queued. `ping` is the
-cheaper liveness check; `health` is the one to paste into a bug report.
+running, and it names the document and how many commands are queued; `busy: true`
+with `main_thread_answered: false` means a command is executing on the main thread
+and the bridge watchdog answered instead of the main thread — it says the command is
+running, not that it is progressing. `ping` is the cheaper liveness check; `health`
+is the one to paste into a bug report.
 
 Requirements: Autodesk Fusion and any MCP client (Claude Code, Codex, Cursor, VS Code,
 …). Python 3.14+ and [uv](https://docs.astral.sh/uv/) are needed only for the one-time
@@ -231,8 +234,8 @@ on 2707.1.23).
   that reaches Fusion is one work item on the CustomEvent queue that executes on the
   main thread. A script runs synchronously on that thread, blocking everything queued
   behind it, so batching several operations into one script risks a crash and a
-  30-second bridge timeout; three similar features are three calls to the dedicated
-  tools.
+  bridge timeout (10 s queue wait plus 30 s execution); three similar features are
+  three calls to the dedicated tools.
 - **Keep it under ~15 lines.** Prefer the dedicated tools; `execute_code` is for what
   they do not cover.
 - **`checkpoint=True`** saves the document first where it can and reports
@@ -328,15 +331,23 @@ above is the only live transport. The migration history and the tooling fate are
 - **Units are centimetres** — Fusion's internal unit. A "10 mm" wall is `1.0`.
 - **One operation per tool call.** Batching crashes the add-in: it is one main-thread work
   item at a time.
-- **Timeouts.** The bridge gives up at 30 s. A command still queued is cancelled: the
-  bridge envelope is `TIMEOUT` with `may_have_applied: false`; one already claimed or
-  running cannot be stopped, its result is discarded, and the bridge envelope is
-  `TIMEOUT_RUNNING` with `may_have_applied: true`. Clients observe the `error_kind`
-  (`TIMEOUT` or `TIMEOUT_RUNNING`) plus the rendered message and hints; the
-  `may_have_applied` and `state` fields stay on the bridge envelope. The package's HTTP
-  client waits 45 s on ordinary calls (`health` and `ping` have their own 5 s bounds)
-  so that reply arrives before it gives up. **Mutations are never auto-retried** —
-  call `get_scene_info` to see whether anything applied before retrying.
+- **Timeouts.** A call has two budgets: it waits at most 10 s in the queue behind
+  other commands (`min(timeout, 10 s)` — a short-bound call like `health` waits at
+  most its own timeout), then up to 30 s of execution measured from when the main
+  thread starts it. Worst case is 40 s, inside the package's 45 s client timeout.
+  A command still queued at the deadline is cancelled: the bridge envelope is
+  `TIMEOUT` with `may_have_applied: false`, `queued_s` and `elapsed_s: 0.0`; one
+  already claimed or running cannot be stopped, its result is discarded, and the
+  bridge envelope is `TIMEOUT_RUNNING` with `may_have_applied: true`, `queued_s`
+  and `elapsed_s`. Clients observe the `error_kind` (`TIMEOUT` or `TIMEOUT_RUNNING`)
+  plus the rendered message and hints; the `may_have_applied`, `state`, `queued_s`
+  and `elapsed_s` fields stay on the bridge envelope, with both timings also in the
+  message. `health` has a 5 s execution bound when idle (plus up to 5 s queue wait,
+  so it can outlast the client's own 5 s health timeout while queued behind pending
+  work); while a command is actually executing the bridge's busy watchdog answers
+  immediately with `busy: true` — which says a command is running, not that it
+  progresses. **Mutations are never auto-retried** — call `get_scene_info` to see
+  whether anything applied before retrying.
 - **`undo` steps the timeline marker back** one feature (synchronous, so it reports
   `verified: true`). The feature stays in the timeline, rolled back rather than
   suppressed (`applied: false`, `is_suppressed: false`), so rolling the marker forward
