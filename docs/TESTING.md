@@ -49,6 +49,11 @@ otherwise vanish from a green run — while Windows skips those tests with the r
 only the WSL stub is found. The HTTP endpoint tests bind `127.0.0.1` and close
 immediately.
 
+`scripts/check_sbom.py` guards the release SBOM: it checks the CycloneDX file against
+the runtime-only requirement export and `uv.lock`'s runtime closure.
+`tests/test_sbom_check.py` covers its findings; `tests/test_packaging.py` pins the
+release step and runs the export.
+
 ## The coverage floor
 
 `addopts` in `pyproject.toml` measures coverage on every run and fails below the floor

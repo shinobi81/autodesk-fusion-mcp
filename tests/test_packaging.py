@@ -31,6 +31,7 @@ answering with `unknown` when there is none.
 from __future__ import annotations
 
 import base64
+import importlib.util
 import json
 import os
 import re
@@ -1681,6 +1682,105 @@ def test_the_release_builds_checks_and_attaches_the_community_store_zip():
         "`provenance.sigstore.json` and the Community Store zip "
         "`AutodeskFusionMCP-vX.Y.Z.zip` — the five assets a tag is meant to carry"
     ) in normalized
+
+
+SBOM_STEP = "Generate SBOM (CycloneDX)"
+SBOM_EXPORT = (
+    "uv export --frozen --no-hashes --no-dev --no-emit-project "
+    "--format requirements-txt -o /tmp/req.txt"
+)
+CYCLONEDX_BOM_VERSION = "9.0.2"
+SBOM_UVX = (
+    f"uvx --from cyclonedx-bom=={CYCLONEDX_BOM_VERSION} "
+    "cyclonedx-py requirements /tmp/req.txt"
+)
+SBOM_CHECK = (
+    "uv run --no-project python scripts/check_sbom.py assets/sbom.cdx.json /tmp/req.txt"
+)
+
+
+def _sbom_checker():
+    """Load `scripts/check_sbom.py` by path, since `scripts/` is not a package."""
+    path = REPO_ROOT / "scripts" / "check_sbom.py"
+    spec = importlib.util.spec_from_file_location("check_sbom_packaging", path)
+    assert spec is not None and spec.loader is not None, f"cannot load {path}"
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_release_sbom_is_runtime_only_and_checked():
+    """The release SBOM describes the wheel's runtime dependencies, not the
+    development environment.  The export must exclude the dev group and the project
+    itself (whose ``-e .`` line CycloneDX turns into an ``unknown`` component), the
+    CycloneDX version must be pinned to the exact expected release, and the generated
+    SBOM must pass the contents check before it is published."""
+    step = _release_step_lines(SBOM_STEP)
+    assert step, "release.yml has no SBOM step"
+    text = "\n".join(step)
+    assert SBOM_EXPORT in text, (
+        "the SBOM export must select only runtime dependencies: "
+        "--no-dev --no-emit-project"
+    )
+    assert "grep" not in text, "the SBOM step must not filter the export with grep"
+    assert text.count("cyclonedx-bom") == 1
+    uvx_matches = re.findall(r"uvx --from (\S+)", text)
+    assert uvx_matches == [f"cyclonedx-bom=={CYCLONEDX_BOM_VERSION}"], (
+        "the CycloneDX generator must be pinned exactly once to "
+        f"{CYCLONEDX_BOM_VERSION}, found {uvx_matches}"
+    )
+    assert SBOM_UVX in text
+    assert "--output-format JSON -o assets/sbom.cdx.json" in text
+    assert text.count("cyclonedx-py") == 1
+    assert text.count("uvx") == 1
+    assert SBOM_CHECK in text
+    assert text.index(SBOM_EXPORT) < text.index(SBOM_UVX)
+    assert text.index(SBOM_UVX) < text.index(SBOM_CHECK)
+
+    workflow = _release_workflow()
+    sbom = workflow.index(f"- name: {SBOM_STEP}")
+    assert sbom < workflow.index("uses: actions/attest-build-provenance@")
+    assert sbom < workflow.index("uses: pypa/gh-action-pypi-publish@")
+    assert sbom < workflow.index("gh release create")
+
+    # Run the export here: a lock that reintroduced a dev package or the project's
+    # editable line would still satisfy the workflow text above only if the command
+    # were changed; this pins what the command actually emits on this tree.
+    completed = subprocess.run(
+        [
+            "uv",
+            "export",
+            "--frozen",
+            "--no-hashes",
+            "--no-dev",
+            "--no-emit-project",
+            "--format",
+            "requirements-txt",
+        ],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    checker = _sbom_checker()
+    pinned, findings = checker.requirement_pins(completed.stdout)
+    assert findings == [], findings
+    assert not any(line.startswith("-") for line in completed.stdout.splitlines()), (
+        "the runtime export must not emit an option line such as -e ."
+    )
+    assert {"anyio", "click", "jsonschema", "mcp"} <= pinned.keys()
+    lock = tomllib.loads((REPO_ROOT / "uv.lock").read_text(encoding="utf-8"))
+    forbidden = checker.forbidden_names(_pyproject(), lock)
+    assert not (pinned.keys() & forbidden), (
+        f"dev closure leaked into the runtime export: "
+        f"{sorted(pinned.keys() & forbidden)}"
+    )
+    closure = checker.runtime_names(_pyproject(), lock)
+    assert set(pinned) == closure, (
+        "the export must equal uv.lock's runtime closure: "
+        f"{sorted(set(pinned) ^ closure)}"
+    )
 
 
 def _release_step_lines(name: str) -> list[str]:

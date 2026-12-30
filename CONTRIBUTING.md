@@ -185,6 +185,21 @@ and this rule replaces them.
    uv run --no-project python scripts/check_artifacts_ship_addon.py assets/AutodeskFusionMCP-vX.Y.Z.zip
    ```
 
+   The SBOM is generated from the runtime-only export and checked before publishing:
+
+   ```bash
+   mkdir -p assets
+   uv export --frozen --no-hashes --no-dev --no-emit-project --format requirements-txt -o /tmp/req.txt
+   uvx --from cyclonedx-bom==9.0.2 cyclonedx-py requirements /tmp/req.txt --output-format JSON -o assets/sbom.cdx.json
+   uv run --no-project python scripts/check_sbom.py assets/sbom.cdx.json /tmp/req.txt
+   ```
+
+   `scripts/check_sbom.py` fails on an option line such as `-e .`, an unpinned or
+   malformed requirement, a package missing from or outside `uv.lock`'s runtime closure
+   (including a dependency group's package that the runtime closure does not also
+   require), and an SBOM component or version that does not match the requirement
+   file; `release.yml` runs it before anything publishes.
+
 6. Annotated tag on the merge commit: `git tag -a vX.Y.Z -m "…"`, then
    `git push origin vX.Y.Z`.
 
