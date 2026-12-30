@@ -58,9 +58,9 @@ def _generation_bound_hint(timeout: float) -> str:
             f"{SNAPSHOT_RESERVE_S:g}s snapshot reserve."
         )
     return (
-        f"The wait is the add-in's own bound ({timeout:g}s), inside the "
-        f"bridge's 30 s execution budget (keeping the "
-        f"{SNAPSHOT_RESERVE_S:g}s snapshot reserve)."
+        f"The wait is the add-in's own bound ({timeout:g}s), keeping the "
+        f"{SNAPSHOT_RESERVE_S:g}s snapshot reserve when a wait is scaled inside "
+        "the bridge's execution budget."
     )
 
 
@@ -1051,8 +1051,8 @@ class HandlerBase:
                     raise _hints.Refusal(
                         "FUSION_REFUSED",
                         f"{inherited} (Fusion recorded this before the call and did "
-                        f"not change it; the {timeout}s wait for this generation also "
-                        "expired)",
+                        f"not change it; the {timeout:g}s wait for this generation "
+                        "also expired)",
                         hints=(
                             *_GENERATION_HINTS,
                             "cam_list_operations reports whether the toolpath "
@@ -1061,7 +1061,7 @@ class HandlerBase:
                     )
                 raise _hints.Refusal(
                     "TIMEOUT",
-                    f"Toolpath generation did not finish within {timeout}s. "
+                    f"Toolpath generation did not finish within {timeout:g}s. "
                     "The operation may still complete in the background — "
                     "check with cam_list_operations before regenerating.",
                     hints=(

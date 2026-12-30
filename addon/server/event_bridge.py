@@ -519,14 +519,13 @@ class EventBridge:
         queued_s = round(max(0.0, origin - queued_at), 3)
         elapsed_s = round(max(0.0, now - origin), 3)
         log.warning(
-            "Command %s timed out after %.3fs running (queued %.3fs, elapsed "
-            "%.3fs, execution budget %ss; state=%s)",
+            "Command %s timed out while %s: elapsed %.3fs, queued %.3fs "
+            "(execution budget %ss)",
             cmd_type,
+            state,
             elapsed_s,
             queued_s,
-            elapsed_s,
             timeout,
-            state,
         )
         return {
             "status": "error",
@@ -544,10 +543,9 @@ class EventBridge:
                 "Also run the family's verify check.",
             ],
             "message": (
-                f"Command timed out after {elapsed_s:.3f}s running (queued "
-                f"{queued_s:.3f}s, elapsed {elapsed_s:.3f}s, execution budget "
-                f"{timeout}s) while {state}; if this was a mutation, it may still "
-                "complete and may have applied"
+                f"Command timed out while {state}: elapsed {elapsed_s:.3f}s, "
+                f"queued {queued_s:.3f}s (execution budget {timeout}s); if this was "
+                "a mutation, it may still complete and may have applied"
             ),
         }
 

@@ -621,9 +621,22 @@ def test_generation_bound_hint_names_scaled_and_unscaled_bounds():
         "bridge's execution budget minus the 5s snapshot reserve."
     )
     assert handler_base._generation_bound_hint(25.0) == (
-        "The wait is the add-in's own bound (25s), inside the bridge's 30 s "
-        "execution budget (keeping the 5s snapshot reserve)."
+        "The wait is the add-in's own bound (25s), keeping the 5s snapshot "
+        "reserve when a wait is scaled inside the bridge's execution budget."
     )
+
+
+def test_wait_future_message_and_hint_use_the_same_bound_format(handler_module):
+    timeout = 0.000123456789
+
+    with pytest.raises(addon_hints.Refusal) as raised:
+        handler_module.CommandHandler._wait_future(
+            FakeGenerationFlagFuture(completed_after=None), timeout=timeout
+        )
+
+    bound = f"{timeout:g}s"
+    assert f"within {bound}" in str(raised.value)
+    assert f"({bound})" in raised.value.hints[0]
 
 
 def test_generation_wait_timeout_defaults_to_the_25s_bound_without_a_budget(
