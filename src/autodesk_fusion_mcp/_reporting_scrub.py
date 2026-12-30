@@ -1,7 +1,10 @@
-"""The add-in's ``report_issue`` scrubber, imported by path.
+"""The add-in's ``report_issue`` scrub, imported by path.
 
 ``addon/server/reporting_scrub.py`` is the one place personal data is removed; this
 module is the package's name for it (see ``_canonical``).
+
+``reporting`` is the caller-facing facade; this shim keeps the canonical-file
+import route uniform for tests and type checking.
 """
 
 from __future__ import annotations

@@ -1,8 +1,9 @@
-"""The one place personal data leaves a ``report_issue`` draft.
+"""The one place personal data is removed from a ``report_issue`` report.
 
 ``scrub`` removes home paths, absolute and design-file paths, the machine name and the
 user name, returning the text and a count per rule that fired so the draft can tell the
-human exactly what was taken out.  It depends on no other reporting module.
+human exactly what was taken out.  Drafts use it, and so does filing's refusal reason.
+It depends on no other reporting module.
 """
 
 from __future__ import annotations

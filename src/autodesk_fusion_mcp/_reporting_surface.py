@@ -1,7 +1,10 @@
-"""The add-in's two-phase ``report_issue`` surface, imported by path.
+"""The add-in's ``report_issue`` surface, imported by path.
 
 ``addon/server/reporting_surface.py`` owns the pending/filed state and its lock; this
 module is the package's name for it (see ``_canonical``).
+
+``reporting`` is the caller-facing facade; this shim keeps the canonical-file
+import route uniform for tests and type checking.
 """
 
 from __future__ import annotations

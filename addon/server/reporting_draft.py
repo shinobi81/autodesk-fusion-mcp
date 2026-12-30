@@ -1,10 +1,10 @@
 """Draft composition: the title, body, steps and form link a human approves.
 
 ``build_draft`` turns journalled entries plus the agent's prose into the exact text the
-prefilled issue form and the filing call carry.  Every field goes through ``scrub``, and
-the whole body, title and returned steps each pass once, so the agent's prose is covered
-like the envelope.  The raw failure fingerprint is computed before scrubbing so dedupe
-does not move when the redaction table changes.
+prefilled issue form and the filing call carry.  The body, the title and each returned
+step pass through ``scrub`` once, so the agent's prose is covered like the envelope.
+The raw failure fingerprint is computed before scrubbing so dedupe does not move when
+the redaction table changes.
 """
 
 from __future__ import annotations
@@ -316,8 +316,9 @@ def template_url(
     from the draft. ``PREFILLED_FIELDS`` says which, and a test holds it against the
     shipped form.
 
-    Every field goes through ``scrub`` first. A URL is not a private channel — it lands
-    in browser history, a screenshot and the clipboard — so raw input must not reach it,
+    The title, expected, actual and each step go through ``scrub`` first; the other
+    fields are caller-supplied identifiers. A URL is not a private channel — it lands in
+    browser history, a screenshot and the clipboard — so raw prose must not reach it,
     whoever built the link. Text already scrubbed comes out unchanged: the placeholders
     these rules leave behind are not shapes they match again.
     """

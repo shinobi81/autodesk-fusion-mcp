@@ -2,8 +2,8 @@
 
 A deque of the last ``JOURNAL_LIMIT`` routed calls: arguments and failure envelope,
 never a tool's answer, which can be an entire design tree.  It is never written to disk
-and it dies with the process (Fusion's or the standalone server's).  The one lock here
-guards only the deque, so a routed call's hot path cannot fail on a journal operation.
+and it dies with the process (Fusion's or the standalone server's).  The lock guards
+only the deque; ``record``'s ``try`` keeps a journal failure off the hot path.
 """
 
 from __future__ import annotations

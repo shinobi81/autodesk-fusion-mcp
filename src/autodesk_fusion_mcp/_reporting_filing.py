@@ -1,7 +1,10 @@
-"""The add-in's ``report_issue`` network filing, imported by path.
+"""The add-in's ``report_issue`` filing, imported by path.
 
 ``addon/server/reporting_filing.py`` is the only reporting module that shells out or
 opens an HTTP request; this module is the package's name for it (see ``_canonical``).
+
+``reporting`` is the caller-facing facade; this shim keeps the canonical-file
+import route uniform for tests and type checking.
 """
 
 from __future__ import annotations

@@ -31,7 +31,7 @@ thread.
 
 ``reload_handler`` re-executes ``RELOAD_ORDER``: the sibling modules a handler module
 imports at module scope, the canonical MCP surface and dispatch modules (``tools``,
-``schema_gate``, ``mcp_surface``, ``reporting``, ``dispatch``), then
+``schema_gate``, ``mcp_surface``, the ``reporting*`` modules, ``dispatch``), then
 ``COMMAND_MODULES``, that list being base first and ``command_handler`` last.  It
 does **not** reload ``event_bridge``,
 ``http_server`` or ``token`` (nor the entry module ``AutodeskFusionMCP.py``): a

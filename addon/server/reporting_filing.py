@@ -1,9 +1,10 @@
 """Best-effort network filing for an approved ``report_issue`` draft.
 
 This is the only reporting module that shells out (``gh``) or opens an HTTP request
-(``urllib``).  Both are reached through the injectable ``run`` and ``post`` seams on
-``file_issue``, so tests never touch the network or a real ``gh``; this module reads the
-credential from the process environment only when the filing call actually runs.
+(``urllib``).  The two child processes go through the injectable ``run`` seam and the
+HTTP request through ``post`` on ``file_issue``, so tests never touch the network or a
+real ``gh``; ``gh`` is located with ``shutil.which``.  This module reads the credential
+from the process environment only when the filing call actually runs.
 """
 
 from __future__ import annotations

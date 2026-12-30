@@ -1,7 +1,10 @@
-"""The add-in's in-memory ``report_issue`` journal, imported by path.
+"""The add-in's ``report_issue`` journal, imported by path.
 
 ``addon/server/reporting_journal.py`` is the one deque and lock; this module is the
 package's name for it (see ``_canonical``).
+
+``reporting`` is the caller-facing facade; this shim keeps the canonical-file
+import route uniform for tests and type checking.
 """
 
 from __future__ import annotations
