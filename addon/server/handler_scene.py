@@ -1032,7 +1032,9 @@ class SceneCommands(_Contract):
         # top of the traceback the envelope prints: one added frame, and no chained
         # second failure.  The fence must run *before* that re-raise: afterwards the
         # innermost frame is this function's, so a second judgement would decline.
-        failure: Exception | None = None
+        # ``BaseException`` too: a script's ``sys.exit()`` is not an ``Exception``,
+        # and catching only ``Exception`` let it unwind the request thread.
+        failure: BaseException | None = None
         try:
             if last_expr is not None:
                 tree.body.pop()
@@ -1056,13 +1058,15 @@ class SceneCommands(_Contract):
             else:
                 with redirect_stdout(buf):
                     exec(compile(tree, _rules.SCRIPT_FILENAME, "exec"), ns)
-        except Exception as exc:
+        except BaseException as exc:
             failure = exc
         if failure is not None:
             if runtime_refusal := _rules.script_runtime_refusal(
                 failure, seed_names, code
             ):
                 raise runtime_refusal
+            if termination_refusal := _rules.script_termination_refusal(failure):
+                raise termination_refusal
             raise failure
 
         output = buf.getvalue()

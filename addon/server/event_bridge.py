@@ -17,7 +17,7 @@ from typing import Protocol
 
 from . import fusion_api as adsk
 from . import get_logger
-from .hints import classify
+from . import hints as _hints
 
 log = get_logger("bridge")
 
@@ -215,7 +215,7 @@ class EventBridge:
 
         if item.error is not None:
             log.error("Command %s failed: %s", cmd_type, item.error)
-            kind, hints = classify(item.error)
+            kind, hints = _hints.classify(item.error)
             return {
                 "status": "error",
                 "error_kind": kind,
@@ -223,10 +223,20 @@ class EventBridge:
                 "message": item.error,
             }
 
+        if item.result is None:
+            # No result and no error is a handler defect.  The old ``assert`` raised
+            # here and vanished under ``-O``, where ``submit`` handed ``None`` back to
+            # the HTTP thread; answer the envelope the bridge promises instead.
+            message = f"Command {cmd_type} completed with no result"
+            log.error(message)
+            return {
+                "status": "error",
+                "error_kind": "INTERNAL_ERROR",
+                "hints": list(_hints._KIND_HINTS["INTERNAL_ERROR"]),
+                "message": message,
+            }
+
         log.debug("Command %s completed", cmd_type)
-        # The wait above succeeded and error is None, so the main thread
-        # stored a result; the assert documents that for the type checker.
-        assert item.result is not None
         return item.result
 
     # ------------------------------------------------------------------
@@ -256,7 +266,9 @@ class EventBridge:
                     }
                 else:
                     item.result = self._handler.execute_command(item.command)
-            except Exception as exc:
+            except BaseException as exc:
+                # Last resort: an exception that escapes every handler layer must not
+                # unwind Fusion's custom-event callback and leave the caller waiting.
                 item.error = f"{exc}\n{traceback.format_exc()}"
                 log.error("Main-thread exec of %s raised: %s", cmd_type, exc)
             finally:

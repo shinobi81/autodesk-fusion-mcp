@@ -164,6 +164,65 @@ def test_submit_survives_a_failing_fire_because_the_timer_retries():
     assert result == {"ok": True, "ran": "noop"}
 
 
+def test_drain_queue_records_a_base_exception_as_the_item_error():
+    """A ``BaseException`` must not escape the main-thread drain.
+
+    ``drain_queue`` caught only ``Exception``, so a ``SystemExit`` that escaped a
+    handler unwound the custom-event callback with no item error and no done signal -
+    the outer half of the same leak ``execute_code`` closes.  The last-resort
+    ``BaseException`` catch records the failure on the item instead.
+    """
+
+    class RaisingHandler(Handler):
+        def execute_command(self, command):
+            raise SystemExit(7)
+
+    app = FakeApplication()
+    bridge = event_bridge.EventBridge(app, RaisingHandler())
+    try:
+        item = event_bridge.WorkItem({"type": "execute_code"})
+        bridge._queue.put(item)
+        bridge.drain_queue()
+    finally:
+        bridge.stop()
+
+    assert item.done.is_set()
+    assert item.result is None
+    assert item.error is not None
+    assert "SystemExit" in item.error
+    assert "Traceback" in item.error
+
+
+def test_a_result_less_command_answers_an_internal_error_envelope():
+    """No result and no error is an add-in defect, not ``None`` on the wire.
+
+    The old ``assert item.result is not None`` raised ``AssertionError`` here and
+    vanished under ``python -O``, where ``submit`` handed ``None`` back to the HTTP
+    thread.  The bridge owns an envelope either way.
+    """
+
+    class NoneHandler(Handler):
+        def execute_command(self, command):
+            return None
+
+    app = FakeApplication()
+    bridge = event_bridge.EventBridge(app, NoneHandler())
+
+    def drain(event_id):
+        bridge.drain_queue()
+
+    app.fireCustomEvent = drain
+    try:
+        reply = bridge.submit({"type": "nothing"}, timeout=5.0)
+    finally:
+        bridge.stop()
+
+    assert reply["status"] == "error"
+    assert reply["error_kind"] == "INTERNAL_ERROR"
+    assert reply["hints"]
+    assert "nothing" in reply["message"]
+
+
 def test_a_permanently_dead_fire_times_out_instead_of_raising():
     """A nudge that never works is a timeout, not an exception at the caller.
 

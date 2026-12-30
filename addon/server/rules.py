@@ -1371,7 +1371,7 @@ def script_syntax_refusal(code: str) -> _hints.Refusal | None:
 
 
 def script_runtime_refusal(
-    exc: Exception,
+    exc: BaseException,
     namespace: Collection[str] | None = None,
     code: str = "",
 ) -> _hints.Refusal | None:
@@ -1445,6 +1445,37 @@ def script_runtime_refusal(
         "SCRIPT_ERROR",
         f"{type(exc).__name__}: {detail}" if detail else type(exc).__name__,
         hints=tuple(hints),
+    )
+
+
+#: The ``BaseException`` types a script must not unwind the add-in with.
+#: ``except Exception`` caught none of them, so ``sys.exit()`` escaped
+#: ``execute_code``, ``execute_command`` and the bridge's ``drain_queue``.
+SCRIPT_TERMINATIONS = (SystemExit, GeneratorExit, KeyboardInterrupt)
+
+
+def script_termination_refusal(exc: BaseException) -> _hints.Refusal | None:
+    """The ``SCRIPT_ERROR`` a terminating script earns, or None for anything else.
+
+    ``execute_code`` catches ``BaseException`` so none of these can leave the main
+    thread, and converts each into a refusal.  ``script_runtime_refusal`` already
+    answers one when the innermost frame is ``<mcp>``; this covers a ``SystemExit``
+    raised by a module the script called (``argparse --help`` calls ``sys.exit``) or a
+    ``KeyboardInterrupt`` from anywhere, where that frame check declines and
+    re-raising would escape every ``except Exception`` above.
+    """
+    if not isinstance(exc, SCRIPT_TERMINATIONS):
+        return None
+    name = type(exc).__name__
+    detail = str(exc).strip()
+    return _hints.Refusal(
+        "SCRIPT_ERROR",
+        f"{name}: {detail}" if detail else name,
+        hints=(
+            "The script cannot exit or interrupt the add-in; return a value instead.",
+            "The namespace is rebuilt on every call, so nothing local survives a "
+            "retry.",
+        ),
     )
 
 

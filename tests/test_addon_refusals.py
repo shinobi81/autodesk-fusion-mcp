@@ -565,6 +565,11 @@ _UNJUDGEABLE: Counter[tuple[str, str]] = Counter(
         ),
         (
             "handler_scene.py",
+            "raise termination_refusal: kind comes from "
+            + "_rules.script_termination_refusal",
+        ),
+        (
+            "handler_scene.py",
             "raise failure: local binding is not a Refusal call",
         ),
         (

@@ -156,6 +156,77 @@ def test_the_runtime_refusal_reaches_a_caller_as_an_envelope(bound_handler):
     )
 
 
+@pytest.mark.parametrize(
+    "code",
+    [
+        "import sys\nsys.exit(0)",
+        "raise SystemExit(3)",
+    ],
+)
+def test_execute_code_turns_a_script_exit_into_a_script_error(bound_handler, code):
+    """``sys.exit()`` must not unwind the request thread out of the bridge.
+
+    ``SystemExit`` is a ``BaseException``, so ``except Exception`` neither caught it
+    nor converted it: it escaped the handler, ``execute_command``, ``drain_queue`` and
+    the HTTP thread, and the caller got no envelope.  A script cannot end the add-in,
+    so the exit is the script's own failure and answers ``SCRIPT_ERROR``.
+    """
+    handler = bound_handler(FakeDesign())
+
+    with pytest.raises(addon_hints.Refusal) as raised:
+        handler.execute_code(code)
+
+    assert raised.value.error_kind == "SCRIPT_ERROR"
+    assert "SystemExit" in str(raised.value)
+    assert raised.value.__context__ is None
+
+
+@pytest.mark.parametrize("code", ["raise KeyboardInterrupt", "raise GeneratorExit"])
+def test_execute_code_converts_the_other_base_exceptions_too(bound_handler, code):
+    """A script cannot interrupt or close the add-in either: both answer a refusal."""
+    handler = bound_handler(FakeDesign())
+
+    with pytest.raises(addon_hints.Refusal) as raised:
+        handler.execute_code(code)
+
+    assert raised.value.error_kind == "SCRIPT_ERROR"
+    assert raised.value.__context__ is None
+
+
+def test_a_system_exit_from_a_module_the_script_called_is_still_a_script_error(
+    bound_handler,
+):
+    """The innermost frame is outside ``<mcp>``, so the frame rule declines it.
+
+    ``argparse`` calls ``sys.exit`` for ``--help``; ``script_runtime_refusal`` cannot
+    label that a script error by frame, and re-raising a ``BaseException`` would escape
+    every ``except Exception`` up to the request thread.  The termination rule
+    converts it instead.
+    """
+    handler = bound_handler(FakeDesign())
+
+    with pytest.raises(addon_hints.Refusal) as raised:
+        handler.execute_code(
+            "import argparse\nargparse.ArgumentParser().parse_args(['--help'])"
+        )
+
+    assert raised.value.error_kind == "SCRIPT_ERROR"
+    assert "SystemExit" in str(raised.value)
+    assert any("return a value" in h for h in raised.value.hints)
+
+
+def test_a_script_exit_reaches_a_caller_as_a_script_error_envelope(bound_handler):
+    """The conversion survives the envelope ``execute_command`` builds."""
+    handler = bound_handler(FakeDesign())
+
+    reply = handler.execute_command(
+        {"type": "execute_code", "params": {"code": "import sys; sys.exit(0)"}}
+    )["result"]
+
+    assert reply["ok"] is False
+    assert reply["error_kind"] == "SCRIPT_ERROR"
+
+
 def test_execute_code_reports_a_syntax_error_without_chaining_it(bound_handler):
     """The message carries the syntax error; the cause must not repeat it.
 
