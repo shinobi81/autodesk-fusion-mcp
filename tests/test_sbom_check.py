@@ -181,10 +181,14 @@ def test_requirement_markers_are_ignored_for_the_version():
 
 def test_requirement_names_are_normalized_and_extras_are_allowed():
     pins, findings = CHECK.requirement_pins(
-        "typing_extensions==4.16.0\nanyio[foo]==1.0\n"
+        "typing_extensions==4.16.0\nanyio[foo]==1.0\npre==1.0rc1\n"
     )
     assert findings == []
-    assert pins == {"typing-extensions": "4.16.0", "anyio": "1.0"}
+    assert pins == {
+        "typing-extensions": "4.16.0",
+        "anyio": "1.0",
+        "pre": "1.0rc1",
+    }
 
 
 def test_a_missing_runtime_component_is_a_finding():

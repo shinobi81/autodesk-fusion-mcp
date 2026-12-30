@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*")
 _REQUIREMENT = re.compile(
     r"^(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?\s*==\s*"
-    r"(?P<version>(?:[0-9]+!)?[0-9]+(?:[._+-]?[A-Za-z0-9]+)*)"
+    r"(?P<version>[0-9][0-9A-Za-z._+!-]*)"
     r"(?:\s*;\s*(?P<marker>.+))?$"
 )
 """A pinned requirement, with optional extras and an optional environment marker.
