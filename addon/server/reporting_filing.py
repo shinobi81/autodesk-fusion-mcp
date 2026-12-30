@@ -63,7 +63,10 @@ def _run(args: list[str]) -> RunResult:
         )
     except subprocess.TimeoutExpired:
         return subprocess.CompletedProcess(
-            args=args, returncode=-1, stdout="", stderr="timed out after 20 s"
+            args=args,
+            returncode=-1,
+            stdout="",
+            stderr=f"timed out after {FILE_TIMEOUT:g} s",
         )
 
 

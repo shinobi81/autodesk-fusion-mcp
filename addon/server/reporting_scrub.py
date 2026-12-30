@@ -83,6 +83,23 @@ def _file_name(match: re.Match[str]) -> str:
     return name or "<path>"
 
 
+def _replace_literal(text: str, value: str, placeholder: str) -> tuple[str, int]:
+    """Replace *value* only outside the placeholders this module produced.
+
+    `<path>`, `<host>` and `<user>` contain ordinary letters, so a host or user
+    name that matches part of one (`pat` inside `<path>`) must not rewrite the
+    placeholder itself; that keeps scrubbing an already-scrubbed text unchanged.
+    """
+    parts = re.split(r"(<(?:path|host|user)>)", text)
+    count = 0
+    for index in range(0, len(parts), 2):
+        hits = parts[index].count(value)
+        if hits:
+            count += hits
+            parts[index] = parts[index].replace(value, placeholder)
+    return "".join(parts), count
+
+
 def scrub(
     text: str,
     *,
@@ -130,8 +147,8 @@ def scrub(
     #    would rewrite ordinary prose instead of an identity.
     for key, value in (("host", host), ("user", user)):
         if value and len(value) >= 3:
-            fired[key] = fired.get(key, 0) + text.count(value)
-            text = text.replace(value, f"<{key}>")
+            text, count = _replace_literal(text, value, f"<{key}>")
+            fired[key] = fired.get(key, 0) + count
 
     counts = {key: fired[key] for key in REDACTION_LABELS if fired.get(key)}
     return text, counts

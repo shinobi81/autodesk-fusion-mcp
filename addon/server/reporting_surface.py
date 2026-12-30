@@ -3,8 +3,9 @@
 ``handle`` is the request entry point and ``reset_session`` clears the shared state.
 Pending drafts and filed fingerprints live here and are guarded by this module's
 own lock, not by the HTTP server's, so the state stays coherent for every caller
-(embedded HTTP endpoint, mock server, scripts) and concurrent confirmations cannot
-file the same draft or failure twice.
+(embedded HTTP endpoint, mock-mode server, scripts); a confirmation cannot file the
+same draft twice, and a failure is not refiled while its URL is remembered (within
+``FILED_LIMIT``).
 """
 
 from __future__ import annotations
@@ -103,17 +104,19 @@ def handle(
     call accepts that this text was printed at all, so a confirmation carrying a
     missing, unknown or already used id is refused instead of filing.
 
-    A failure this session already filed is not filed twice: the draft carries that
-    issue's URL as ``already_filed``, and confirming it answers ``filed: false`` with
-    the same URL. A draft built from no recorded failure has no fingerprint, and every
-    such report files — two "the geometry came out wrong" reports are two problems.
+    A failure this session already filed is not filed twice while its URL is remembered
+    (within ``FILED_LIMIT``): the draft carries that issue's URL as ``already_filed``,
+    and confirming it answers ``filed: false`` with the same URL. A draft built from no
+    recorded failure has no fingerprint, and every such report files — two "the geometry
+    came out wrong" reports are two problems.
 
     ``mode`` changes only the last step. Mock mode answers the filing itself, with
     ``via: "mock"``, so the whole flow is rehearsable without a repository; it never
     reaches ``file_issue`` and never reaches the network.  The whole call holds
-    ``_state_lock``, so one confirmation cannot race another over the pending draft or
-    file the same failure twice; ``http_server``'s own lock only serializes HTTP
-    callers and is not what protects this state.  A confirmed non-mock filing can
+    ``_state_lock``, so one confirmation cannot race another over the pending draft,
+    and cannot file the same failure twice while its URL is remembered;
+    ``http_server``'s own lock only serializes HTTP callers and is not what protects
+    this state.  A confirmed non-mock filing can
     therefore hold the lock for up to the two bounded ``gh``/API attempts (~40 s),
     the same worst-case wait the HTTP endpoint already imposed.
     """

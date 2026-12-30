@@ -298,6 +298,25 @@ class TestScrub:
         }
         assert reporting.REDACTION_LABELS["home"] == "home directory → ~"
 
+    def test_a_user_or_host_name_that_matches_a_placeholder_does_not_corrupt_it(self):
+        """Placeholders survive a user/host named after part of them."""
+        text, counts = reporting.scrub(
+            "saved C:/proj/Bracket v3.f3d and <user> <host> <path>",
+            home=self.HOME,
+            user="path",
+            host="user",
+        )
+
+        assert text == "saved <path> and <user> <host> <path>"
+        assert counts == {"design": 1}
+
+        text, counts = reporting.scrub(
+            "<path>", home=self.HOME, user="pat", host="machine"
+        )
+
+        assert text == "<path>"
+        assert counts == {}
+
 
 def _draft(entries, params=None, **kwargs):
     return reporting.build_draft(
@@ -609,9 +628,13 @@ class TestTemplateUrl:
         assert urllib.parse.quote(home) not in url
         assert "notes.txt" in url, "the file name is what makes it readable"
 
-    def test_text_that_is_already_scrubbed_is_unchanged(self):
+    def test_text_that_is_already_scrubbed_is_unchanged(self, monkeypatch):
         """`template_url` is handed scrubbed fields, so a second pass moves nothing."""
         import urllib.parse
+
+        scrub_module = _canonical.load("reporting_scrub")
+        monkeypatch.setattr(scrub_module.getpass, "getuser", lambda: "pat")
+        monkeypatch.setattr(scrub_module.socket, "gethostname", lambda: "machine")
 
         url = reporting.template_url(
             "shinji/repo",
@@ -935,7 +958,7 @@ class TestFiling:
         completed = canonical_filing._run(["gh", "issue", "create"])
 
         assert completed.returncode == -1
-        assert "timed out after 20 s" in completed.stderr
+        assert f"timed out after {reporting.FILE_TIMEOUT:g} s" in completed.stderr
 
     def test_the_api_post_sends_a_bearer_token_and_the_two_fields(self, monkeypatch):
         import json
