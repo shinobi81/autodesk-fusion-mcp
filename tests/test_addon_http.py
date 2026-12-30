@@ -352,6 +352,79 @@ def test_modern_tools_call_maps_a_bridge_error_envelope_to_is_error(http_server)
     assert "Command timed out" in text
 
 
+def test_timeout_envelopes_keep_distinct_error_kinds_at_the_mcp_surface(
+    http_server,
+):
+    """The bridge's two timeout outcomes render as TIMEOUT vs TIMEOUT_RUNNING.
+
+    The bridge distinguishes a still-PENDING timeout (``may_have_applied: false``)
+    from a CLAIMED/RUNNING one (``may_have_applied: true``); dispatch and the MCP
+    surface must pass the kind through so a client can branch on it instead of
+    parsing prose.
+    """
+    server, bridge = http_server
+    bridge.reply = {
+        "status": "error",
+        "error_kind": "TIMEOUT",
+        "may_have_applied": False,
+        "state": "pending",
+        "message": "Command timed out after 30.0s while pending; it was cancelled "
+        "and never ran",
+        "hints": [
+            "The command was cancelled while pending and never ran.",
+            "Nothing was written by this call; retry once the main thread responds.",
+        ],
+    }
+
+    status, _, reply = _json_response(
+        _modern_post(
+            server,
+            "tools/call",
+            {"name": "extrude", "arguments": {"height": 1.0}},
+            name="extrude",
+        )
+    )
+
+    assert status == 200
+    result = reply["result"]
+    assert result["isError"] is True
+    text = result["content"][0]["text"]
+    assert text.startswith("**extrude** ERROR (TIMEOUT)")
+    assert "ERROR (TIMEOUT_RUNNING)" not in text
+
+    bridge.reply = {
+        "status": "error",
+        "error_kind": "TIMEOUT_RUNNING",
+        "may_have_applied": True,
+        "state": "running",
+        "message": "Command timed out after 30.0s while running; it may still "
+        "complete and may have applied",
+        "hints": [
+            "The command had already started; it was not cancelled and its "
+            "result was discarded.",
+            "If this was a mutation, it may still be running or may already have "
+            "changed the design.",
+            "Call get_scene_info (and the family's verify check) before retrying.",
+        ],
+    }
+
+    status, _, reply = _json_response(
+        _modern_post(
+            server,
+            "tools/call",
+            {"name": "extrude", "arguments": {"height": 1.0}},
+            name="extrude",
+        )
+    )
+
+    assert status == 200
+    result = reply["result"]
+    assert result["isError"] is True
+    text = result["content"][0]["text"]
+    assert text.startswith("**extrude** ERROR (TIMEOUT_RUNNING)")
+    assert "get_scene_info" in text
+
+
 def test_modern_resources_and_prompts_use_the_canonical_surface(http_server):
     server, bridge = http_server
     status, _, reply = _json_response(_modern_post(server, "resources/list"))

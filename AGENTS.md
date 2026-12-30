@@ -258,10 +258,10 @@ exception: `ok: false`, `error_kind`, `error_message`, `hints`, `traceback`.
 
 `error_kind` is a stable tag to branch on — `PROFILE_NOT_CLOSED`, `SKETCH_NOT_FOUND`,
 `BODY_NOT_FOUND`, `BODY_AMBIGUOUS`, `SELF_INTERSECTION`, `REGEN_FAILED`, `BOOLEAN_NO_OP`,
-`AXIS_OUT_OF_PLANE`,
-`INVALID_INPUT`, `NO_ACTIVE_DESIGN`, `DESIGN_TYPE_MISMATCH`, `NOT_ENTITLED`, `TIMEOUT`,
-`UNKNOWN_COMMAND`, `NAME_NOT_FOUND`, `GEOMETRY_UNSUPPORTED`, `FUSION_REFUSED`,
-`WORKSPACE_UNAVAILABLE`, `SCRIPT_ERROR`, `INTERNAL_ERROR`, `UNAUTHORIZED`, `UNKNOWN`.
+`AXIS_OUT_OF_PLANE`, `INVALID_INPUT`, `NO_ACTIVE_DESIGN`, `DESIGN_TYPE_MISMATCH`,
+`NOT_ENTITLED`, `TIMEOUT`, `TIMEOUT_RUNNING`, `UNKNOWN_COMMAND`, `NAME_NOT_FOUND`,
+`GEOMETRY_UNSUPPORTED`, `FUSION_REFUSED`, `WORKSPACE_UNAVAILABLE`, `SCRIPT_ERROR`,
+`INTERNAL_ERROR`, `UNAUTHORIZED`, `UNKNOWN`.
 `NOT_ENTITLED` is Fusion refusing the API for this account (seen on `auto_constrain`:
 "not available since user is restricted") — not a parameter problem, so use an approach
 that does not need that API.

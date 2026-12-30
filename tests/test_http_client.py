@@ -159,6 +159,24 @@ def test_parse_error_reads_header_message_hints_and_traceback():
     assert str(fallback) == "plain failure"
 
 
+def test_parse_error_reads_timeout_running_kind():
+    text = "\n".join(
+        [
+            "**extrude** ERROR (TIMEOUT_RUNNING)",
+            "  Command timed out after 30.0s while running; it may still complete "
+            "and may have applied",
+            "  hints:",
+            "    - Call get_scene_info before retrying.",
+        ]
+    )
+
+    exc = _parse_error("extrude", text)
+
+    assert exc.error_kind == "TIMEOUT_RUNNING"
+    assert "may have applied" in str(exc)
+    assert exc.hints == ["Call get_scene_info before retrying."]
+
+
 def test_first_text_requires_a_text_block():
     with pytest.raises(HttpProtocolError) as raised:
         _first_text({"content": [{"type": "image", "data": "x"}]})

@@ -735,9 +735,10 @@ _RULES: list[tuple[str, str, list[str]]] = [
 #: Every ``error_kind`` this module can return, spelled out rather than derived from
 #: ``_RULES``: a literal is what makes a typo in a new rule's kind a red target.
 #:
-#: Twenty-two entries: the thirteen kinds ``_RULES`` returned before the six were
+#: Twenty-three entries: the thirteen kinds ``_RULES`` returned before the six were
 #: added, plus ``UNKNOWN``, plus the six new ones, plus ``BODY_AMBIGUOUS``, plus
-#: ``UNAUTHORIZED``.  ``FUSION_REFUSED`` is the easy one to drop - the first draft of
+#: ``UNAUTHORIZED``, plus ``TIMEOUT_RUNNING``.  ``FUSION_REFUSED`` is the easy one to
+#: drop - the first draft of
 #: this plan did, and the guard's ``kind in _KNOWN_KINDS`` assertion would have failed
 #: on every ``FUSION_REFUSED`` refusal until someone noticed.  ``UNAUTHORIZED`` never
 #: comes from ``_RULES`` at all: it is typed by the HTTP bearer gate and the add-in's
@@ -762,6 +763,7 @@ _KNOWN_KINDS: frozenset[str] = frozenset(
         "SELF_INTERSECTION",
         "SKETCH_NOT_FOUND",
         "TIMEOUT",
+        "TIMEOUT_RUNNING",
         "UNAUTHORIZED",
         "UNKNOWN",
         "UNKNOWN_COMMAND",
@@ -805,6 +807,17 @@ _KIND_HINTS: dict[str, tuple[str, ...]] = {
     "INTERNAL_ERROR": (
         "This is an add-in defect, not an input problem.",
         "Report it with the traceback; get_scene_info shows what was written.",
+    ),
+    "TIMEOUT": (
+        "The operation exceeded the 30s bridge timeout.",
+        "If a long operation is expected (CAM toolpath, complex fillet), "
+        "split it into smaller steps.",
+    ),
+    "TIMEOUT_RUNNING": (
+        "The command had already started when the bridge timed out; it was not "
+        "cancelled and may have applied.",
+        "If this was a mutation, call get_scene_info (and the family's verify check) "
+        "before retrying.",
     ),
     "UNAUTHORIZED": (
         "The add-in requires a token this caller did not present.",

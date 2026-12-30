@@ -205,6 +205,19 @@ def test_the_unauthorized_fallback_names_the_flag():
     assert any("Authorization: Bearer" in hint for hint in hints)
 
 
+def test_both_timeout_kinds_have_per_kind_hints():
+    """The bridge emits the two timeout kinds, and submit reads _KIND_HINTS.
+
+    A typed lookup ``_KIND_HINTS[item.error_kind]`` must not KeyError for either,
+    and the running entry must tell the caller the command may have applied and to
+    verify with get_scene_info before retrying.
+    """
+    assert addon_hints._KIND_HINTS["TIMEOUT"]
+    running = addon_hints._KIND_HINTS["TIMEOUT_RUNNING"]
+    assert any("may have applied" in hint for hint in running)
+    assert any("get_scene_info" in hint for hint in running)
+
+
 @pytest.mark.parametrize(
     ("message", "kind"),
     [

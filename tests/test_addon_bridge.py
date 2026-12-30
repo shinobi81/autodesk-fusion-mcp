@@ -328,18 +328,38 @@ def test_work_item_state_machine_only_cancels_pending_items():
     assert pending.claim() is False
     assert pending.state == event_bridge.WorkItem.CANCELLED
 
+    timed_out = event_bridge.WorkItem({"type": "extrude"})
+    assert timed_out.observe_timeout() == event_bridge.WorkItem.PENDING
+    assert timed_out.state == event_bridge.WorkItem.CANCELLED
+
+    unclaimed = event_bridge.WorkItem({"type": "extrude"})
+    with pytest.raises(RuntimeError, match="pending"):
+        unclaimed.start()
+    assert unclaimed.state == event_bridge.WorkItem.PENDING
+
     claimed = event_bridge.WorkItem({"type": "extrude"})
     assert claimed.claim() is True
+    assert claimed.state == event_bridge.WorkItem.CLAIMED
+    assert claimed.observe_timeout() == event_bridge.WorkItem.CLAIMED
     assert claimed.state == event_bridge.WorkItem.CLAIMED
     assert claimed.cancel("too late") is False
     assert claimed.state == event_bridge.WorkItem.CLAIMED
     assert claimed.error is None
     claimed.start()
     assert claimed.state == event_bridge.WorkItem.RUNNING
+    assert claimed.observe_timeout() == event_bridge.WorkItem.RUNNING
+    assert claimed.state == event_bridge.WorkItem.RUNNING
+    with pytest.raises(RuntimeError, match="running"):
+        claimed.start()
     assert claimed.cancel("too late") is False
     claimed.finish()
     assert claimed.state == event_bridge.WorkItem.DONE
     assert claimed.done.is_set()
+
+    abandoned = event_bridge.WorkItem({"type": "extrude"})
+    abandoned.finish()
+    assert abandoned.state == event_bridge.WorkItem.DONE
+    assert abandoned.done.is_set()
 
 
 def test_timeout_on_a_pending_item_cancels_it_before_it_ever_runs():
@@ -394,6 +414,7 @@ def test_timeout_on_a_claimed_item_does_not_cancel_it(monkeypatch):
     bridge = event_bridge.EventBridge(app, handler)
     drainers: list[threading.Thread] = []
     drain_lock = threading.Lock()
+    wait_results: list[bool] = []
 
     def fire(event_id):
         # Start the drain for the queued item and wait until it has claimed it, so
@@ -404,7 +425,7 @@ def test_timeout_on_a_claimed_item_does_not_cancel_it(monkeypatch):
                 thread = threading.Thread(target=bridge.drain_queue, daemon=True)
                 drainers.append(thread)
                 thread.start()
-        claimed.wait(timeout=5.0)
+        wait_results.append(claimed.wait(timeout=5.0))
 
     app.fireCustomEvent = fire
     try:
@@ -412,7 +433,7 @@ def test_timeout_on_a_claimed_item_does_not_cancel_it(monkeypatch):
 
         assert claimed.is_set(), "drain never claimed the item"
         assert reply["status"] == "error", reply
-        assert reply["error_kind"] == "TIMEOUT", reply
+        assert reply["error_kind"] == "TIMEOUT_RUNNING", reply
         assert reply["may_have_applied"] is True, reply
         assert reply["state"] == "claimed", reply
         hints = " ".join(reply["hints"])
@@ -420,9 +441,13 @@ def test_timeout_on_a_claimed_item_does_not_cancel_it(monkeypatch):
         assert handler.commands == [], "handler must not have started past the barrier"
 
         release.set()
-        for thread in drainers:
+        with drain_lock:
+            threads = list(drainers)
+        assert len(threads) == 1
+        for thread in threads:
             thread.join(timeout=5.0)
             assert not thread.is_alive()
+        assert wait_results and all(wait_results), "barrier wait timed out"
         assert handler.commands == [{"type": "extrude"}], (
             "a claimed item must still run after its timeout"
         )
@@ -453,6 +478,7 @@ def test_timeout_on_a_running_item_reports_that_it_may_have_applied():
     bridge = event_bridge.EventBridge(app, handler)
     drainers: list[threading.Thread] = []
     drain_lock = threading.Lock()
+    wait_results: list[bool] = []
 
     def fire(event_id):
         with drain_lock:
@@ -460,7 +486,7 @@ def test_timeout_on_a_running_item_reports_that_it_may_have_applied():
                 thread = threading.Thread(target=bridge.drain_queue, daemon=True)
                 drainers.append(thread)
                 thread.start()
-        started.wait(timeout=5.0)
+        wait_results.append(started.wait(timeout=5.0))
 
     app.fireCustomEvent = fire
     try:
@@ -468,7 +494,7 @@ def test_timeout_on_a_running_item_reports_that_it_may_have_applied():
 
         assert started.is_set(), "handler never started"
         assert reply["status"] == "error", reply
-        assert reply["error_kind"] == "TIMEOUT", reply
+        assert reply["error_kind"] == "TIMEOUT_RUNNING", reply
         assert reply["may_have_applied"] is True, reply
         assert reply["state"] == "running", reply
         hints = " ".join(reply["hints"])
@@ -476,10 +502,102 @@ def test_timeout_on_a_running_item_reports_that_it_may_have_applied():
         assert "result" not in reply, "the timed-out result must be discarded"
 
         release.set()
-        for thread in drainers:
+        with drain_lock:
+            threads = list(drainers)
+        assert len(threads) == 1
+        for thread in threads:
             thread.join(timeout=5.0)
             assert not thread.is_alive()
+        assert wait_results and all(wait_results), "handler start wait timed out"
         assert handler.commands == [{"type": "extrude"}]
     finally:
         release.set()
+        bridge.stop()
+
+
+@pytest.mark.parametrize("error", [None, "late failure"])
+def test_timeout_race_that_already_finished_returns_the_real_outcome(
+    monkeypatch, error
+):
+    """A DONE race between the wait timeout and observe_timeout is not a TIMEOUT.
+
+    If the main thread finishes the item just after ``done.wait`` gives up, the
+    observed state is DONE and submit returns the item's real result or error.
+    """
+    app = FakeApplication()
+    bridge = event_bridge.EventBridge(app, Handler())
+
+    def finish_before_observe(self):
+        if error is None:
+            self.result = {
+                "status": "success",
+                "result": {"ok": True, "late": True},
+            }
+        else:
+            self.error = error
+            self.error_kind = "INTERNAL_ERROR"
+        self.finish()
+        return event_bridge.WorkItem.DONE
+
+    monkeypatch.setattr(event_bridge.WorkItem, "observe_timeout", finish_before_observe)
+    try:
+        reply = bridge.submit({"type": "extrude"}, timeout=0)
+    finally:
+        bridge.stop()
+
+    if error is None:
+        assert reply == {
+            "status": "success",
+            "result": {"ok": True, "late": True},
+        }
+    else:
+        assert reply["status"] == "error"
+        assert reply["error_kind"] == "INTERNAL_ERROR"
+        assert reply["message"] == error
+
+
+def test_timeout_observing_a_cancelled_item_reports_that_it_never_ran(monkeypatch):
+    """A pending item already cancelled (e.g. by stop) answers may_have_applied false.
+
+    ``observe_timeout`` returns the state as observed before mutating; a CANCELLED
+    reading means the item was cancelled while pending and never ran, so the timeout
+    reply must say that rather than the generic "before it started" wording.
+    """
+    app = FakeApplication()
+    bridge = event_bridge.EventBridge(app, Handler())
+
+    def cancelled_before_observe(self):
+        self.cancel("Add-in stopped before the command executed")
+        return event_bridge.WorkItem.CANCELLED
+
+    monkeypatch.setattr(
+        event_bridge.WorkItem, "observe_timeout", cancelled_before_observe
+    )
+    try:
+        reply = bridge.submit({"type": "extrude"}, timeout=0)
+    finally:
+        bridge.stop()
+
+    assert reply["status"] == "error"
+    assert reply["error_kind"] == "TIMEOUT"
+    assert reply["may_have_applied"] is False
+    assert reply["state"] == "cancelled"
+    assert "cancelled while pending" in reply["message"]
+    assert "never ran" in reply["message"]
+    assert "before it started" not in reply["message"]
+
+
+def test_stopping_with_an_already_cancelled_item_is_a_no_op():
+    """``stop()`` cancels queued PENDING items; an already-cancelled one is left."""
+    app = FakeApplication()
+    bridge = event_bridge.EventBridge(app, Handler())
+    item = event_bridge.WorkItem({"type": "extrude"})
+    try:
+        assert item.cancel("first cancellation") is True
+        bridge._queue.put(item)
+        bridge.stop()
+        assert item.state == event_bridge.WorkItem.CANCELLED
+        assert item.error == "first cancellation"
+        assert item.done.is_set()
+    finally:
         bridge.stop()

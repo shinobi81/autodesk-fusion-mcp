@@ -132,10 +132,18 @@ class WorkItem:
     def start(self) -> None:
         """CLAIMED -> RUNNING, just before the handler is invoked."""
         with self._lock:
+            if self.state != self.CLAIMED:
+                raise _hints.Refusal(
+                    "INTERNAL_ERROR",
+                    f"cannot start a work item in state {self.state!r}; "
+                    "expected claimed",
+                )
             self.state = self.RUNNING
 
     def finish(self) -> None:
         """Mark the item DONE and wake any waiting request thread."""
+        # Unconditional: finish is the terminal finally path, so it must mark DONE
+        # even if start() refused a bad predecessor and the handler never ran.
         with self._lock:
             self.state = self.DONE
             self.done.set()
@@ -291,6 +299,16 @@ class EventBridge:
                     state,
                 )
                 if state in (WorkItem.PENDING, WorkItem.CANCELLED):
+                    if state == WorkItem.CANCELLED:
+                        message = (
+                            f"Command timed out after {timeout}s; it was cancelled "
+                            "while pending (e.g. by add-in stop) and never ran"
+                        )
+                    else:
+                        message = (
+                            f"Command timed out after {timeout}s while pending; "
+                            "it was cancelled and never ran"
+                        )
                     return {
                         "status": "error",
                         "error_kind": "TIMEOUT",
@@ -301,21 +319,18 @@ class EventBridge:
                             "Nothing was written by this call; retry once the main "
                             "thread responds.",
                         ],
-                        "message": (
-                            f"Command timed out after {timeout}s before it started; "
-                            "cancelled and never ran"
-                        ),
+                        "message": message,
                     }
                 return {
                     "status": "error",
-                    "error_kind": "TIMEOUT",
+                    "error_kind": "TIMEOUT_RUNNING",
                     "may_have_applied": True,
                     "state": state,
                     "hints": [
                         "The command had already started; it was not cancelled "
                         "and its result was discarded.",
-                        "It may still be running or may already have changed the "
-                        "design.",
+                        "If this was a mutation, it may still be running or may "
+                        "already have changed the design.",
                         "Call get_scene_info (and the family's verify check) before "
                         "retrying.",
                     ],
