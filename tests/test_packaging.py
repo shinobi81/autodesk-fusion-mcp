@@ -31,6 +31,7 @@ answering with `unknown` when there is none.
 from __future__ import annotations
 
 import base64
+import importlib.util
 import json
 import os
 import re
@@ -1688,18 +1689,32 @@ SBOM_EXPORT = (
     "uv export --frozen --no-hashes --no-dev --no-emit-project "
     "--format requirements-txt -o /tmp/req.txt"
 )
-SBOM_PIN = re.compile(r"uvx --from cyclonedx-bom==(?P<version>\d+\.\d+\.\d+)\b")
+CYCLONEDX_BOM_VERSION = "9.0.2"
+SBOM_UVX = (
+    f"uvx --from cyclonedx-bom=={CYCLONEDX_BOM_VERSION} "
+    "cyclonedx-py requirements /tmp/req.txt"
+)
 SBOM_CHECK = (
     "uv run --no-project python scripts/check_sbom.py assets/sbom.cdx.json /tmp/req.txt"
 )
+
+
+def _sbom_checker():
+    """Load `scripts/check_sbom.py` by path, since `scripts/` is not a package."""
+    path = REPO_ROOT / "scripts" / "check_sbom.py"
+    spec = importlib.util.spec_from_file_location("check_sbom_packaging", path)
+    assert spec is not None and spec.loader is not None, f"cannot load {path}"
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def test_the_release_sbom_is_runtime_only_and_checked():
     """The release SBOM describes the wheel's runtime dependencies, not the
     development environment.  The export must exclude the dev group and the project
     itself (whose ``-e .`` line CycloneDX turns into an ``unknown`` component), the
-    CycloneDX version must be pinned exactly, and the generated SBOM must pass the
-    contents check before it is published."""
+    CycloneDX version must be pinned to the exact expected release, and the generated
+    SBOM must pass the contents check before it is published."""
     step = _release_step_lines(SBOM_STEP)
     assert step, "release.yml has no SBOM step"
     text = "\n".join(step)
@@ -1707,15 +1722,18 @@ def test_the_release_sbom_is_runtime_only_and_checked():
         "the SBOM export must select only runtime dependencies: "
         "--no-dev --no-emit-project"
     )
-    assert "grep -v '^autodesk-fusion-mcp'" not in text
-    pins = SBOM_PIN.findall(text)
-    assert len(pins) == 1, (
-        "the cyclonedx-bom version must be pinned exactly once with ==X.Y.Z, "
-        f"found {pins}"
+    assert "grep" not in text, "the SBOM step must not filter the export with grep"
+    assert text.count("cyclonedx-bom") == 1
+    uvx_matches = re.findall(r"uvx --from (\S+)", text)
+    assert uvx_matches == [f"cyclonedx-bom=={CYCLONEDX_BOM_VERSION}"], (
+        "the CycloneDX generator must be pinned exactly once to "
+        f"{CYCLONEDX_BOM_VERSION}, found {uvx_matches}"
     )
+    assert SBOM_UVX in text
+    assert text.count("cyclonedx-py requirements") == 1
     assert SBOM_CHECK in text
-    assert text.index(SBOM_EXPORT) < text.index("cyclonedx-py requirements")
-    assert text.index("cyclonedx-py requirements") < text.index(SBOM_CHECK)
+    assert text.index(SBOM_EXPORT) < text.index(SBOM_UVX)
+    assert text.index(SBOM_UVX) < text.index(SBOM_CHECK)
 
     workflow = _release_workflow()
     sbom = workflow.index(f"- name: {SBOM_STEP}")
@@ -1743,19 +1761,18 @@ def test_the_release_sbom_is_runtime_only_and_checked():
         check=False,
     )
     assert completed.returncode == 0, completed.stderr
-    exported = completed.stdout.splitlines()
-    assert not any(line.startswith("-") for line in exported), (
+    checker = _sbom_checker()
+    pinned, findings = checker.requirement_pins(completed.stdout)
+    assert findings == [], findings
+    assert not any(line.startswith("-") for line in completed.stdout.splitlines()), (
         "the runtime export must not emit an option line such as -e ."
     )
-    pinned = {
-        line.split("==", 1)[0].strip().lower()
-        for line in exported
-        if "==" in line and not line.lstrip().startswith("#")
-    }
-    assert {"anyio", "click", "jsonschema", "mcp"} <= pinned
-    dev_tools = {"pytest", "pytest-cov", "hypothesis", "mypy", "ruff", "coverage"}
-    assert not (pinned & dev_tools), (
-        f"dev tools leaked into the runtime export: {sorted(pinned & dev_tools)}"
+    assert {"anyio", "click", "jsonschema", "mcp"} <= pinned.keys()
+    lock = tomllib.loads((REPO_ROOT / "uv.lock").read_text(encoding="utf-8"))
+    forbidden = checker.forbidden_names(_pyproject(), lock)
+    assert not (pinned.keys() & forbidden), (
+        f"dev closure leaked into the runtime export: "
+        f"{sorted(pinned.keys() & forbidden)}"
     )
 
 

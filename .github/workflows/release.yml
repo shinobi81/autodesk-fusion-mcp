@@ -60,7 +60,9 @@ jobs:
       # is generated from the exact dependency set the wheel resolves - runtime only.
       # `--no-dev` keeps test and lint tools out, and `--no-emit-project` keeps the
       # project's own `-e .` line out, which CycloneDX otherwise records as an
-      # `unknown` component; `scripts/check_sbom.py` refuses either if a flag is lost.
+      # `unknown` component; `scripts/check_sbom.py` checks the SBOM against the
+      # requirement file and `uv.lock`'s runtime closure before anything publishes.
+      # The generator CLI is pinned to one release; its own dependencies resolve via uvx.
       # Release assets live in `assets/`, not in `dist/`: `pypi-publish` uploads every
       # file in its packages directory and refuses one that is not a distribution
       # (`InvalidDistribution: Unknown distribution format: 'sbom.cdx.json'`, measured on

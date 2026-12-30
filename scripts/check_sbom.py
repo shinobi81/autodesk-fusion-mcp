@@ -5,9 +5,10 @@ so a requirements file that still carries the project itself (``-e .``) reaches 
 release SBOM as a component named ``unknown``, and one exported without ``--no-dev``
 adds every test and lint tool to an asset that claims to describe the wheel.  The
 release generates the requirement list with ``--no-dev --no-emit-project``; this
-checks the two artifacts together so a dropped flag or a changed export cannot ship
-the wrong SBOM: the requirement file must hold pinned packages only, none from a
-dependency group, and the SBOM's components must be exactly those packages.
+checks the two artifacts together: the requirement file must hold pinned packages
+only, none in a dependency group's lockfile closure outside the runtime closure, and
+the SBOM's components must carry exactly those packages and versions, with no
+``unknown`` or editable-install component.
 
 Stdlib only and 3.12-compatible syntax: the release job runs it on the runner's own
 Python, which is not this package's floor.
@@ -25,8 +26,11 @@ from typing import Any, NoReturn
 ROOT = Path(__file__).resolve().parents[1]
 
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*")
-_REQUIREMENT = re.compile(r"^(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?\s*==")
-"""A pinned requirement line, with an optional extras list before ``==``."""
+_REQUIREMENT = re.compile(
+    r"^(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?\s*==\s*"
+    r"(?P<version>[^\s;=]+)(?:\s*;\s*(?P<marker>.+))?$"
+)
+"""A pinned requirement, with optional extras and an optional environment marker."""
 
 
 def normalize(name: str) -> str:
@@ -34,13 +38,36 @@ def normalize(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
-def dependency_group_names(pyproject: dict[str, Any]) -> set[str]:
+def _requirement_roots(entries: Any) -> set[str]:
+    """Normalized package names in a pyproject requirement list, if it is a list."""
+    roots: set[str] = set()
+    if not isinstance(entries, list):
+        return roots
+    for entry in entries:
+        if isinstance(entry, str):
+            match = _NAME.match(entry)
+            if match is not None:
+                roots.add(normalize(match.group(0)))
+    return roots
+
+
+def project_dependency_roots(pyproject: dict[str, Any]) -> set[str]:
+    """The normalized runtime dependency names declared under ``[project]``."""
+    project = pyproject.get("project")
+    if not isinstance(project, dict):
+        return set()
+    return _requirement_roots(project.get("dependencies"))
+
+
+def dependency_group_roots(pyproject: dict[str, Any]) -> set[str]:
     """Every package named in any ``[dependency-groups]`` entry, normalized.
 
     Groups may include another group by reference, so follow those recursively; the
     ``visited`` set stops a cyclic include from recursing forever.
     """
     groups = pyproject.get("dependency-groups", {})
+    if not isinstance(groups, dict):
+        return set()
     names: set[str] = set()
     visited: set[str] = set()
 
@@ -48,27 +75,84 @@ def dependency_group_names(pyproject: dict[str, Any]) -> set[str]:
         if group in visited or group not in groups:
             return
         visited.add(group)
-        for entry in groups[group]:
+        entries = groups[group]
+        if not isinstance(entries, list):
+            return
+        for entry in entries:
             if isinstance(entry, str):
-                match = _NAME.match(entry)
-                if match is not None:
-                    names.add(normalize(match.group(0)))
+                names.update(_requirement_roots([entry]))
             elif isinstance(entry, dict) and "include-group" in entry:
-                visit(entry["include-group"])
+                included = entry["include-group"]
+                if isinstance(included, str):
+                    visit(included)
 
     for group in groups:
         visit(group)
     return names
 
 
-def requirement_names(text: str) -> tuple[set[str], list[str]]:
-    """The package names a requirements file pins, and anything that is not one.
+def lock_graph(lock: dict[str, Any]) -> dict[str, set[str]]:
+    """Adjacency of package name to normalized dependency names from ``uv.lock``."""
+    graph: dict[str, set[str]] = {}
+    packages = lock.get("package", [])
+    if not isinstance(packages, list):
+        return graph
+    for package in packages:
+        if not isinstance(package, dict):
+            continue
+        raw_name = package.get("name")
+        if not isinstance(raw_name, str):
+            continue
+        edges = graph.setdefault(normalize(raw_name), set())
+        dependencies = package.get("dependencies", [])
+        if not isinstance(dependencies, list):
+            continue
+        for dependency in dependencies:
+            if isinstance(dependency, dict):
+                dep_name = dependency.get("name")
+                if isinstance(dep_name, str):
+                    edges.add(normalize(dep_name))
+    return graph
 
-    Only blank lines, comments and pinned requirements are accepted; an option line
-    (``-e .``, ``--hash=...``) or an unreadable requirement is a finding rather than a
-    component.
+
+def closure(roots: set[str], graph: dict[str, set[str]]) -> set[str]:
+    """Every package reachable from *roots* in *graph*, roots included."""
+    seen: set[str] = set()
+    stack = list(roots)
+    while stack:
+        name = stack.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        stack.extend(graph.get(name, ()))
+    return seen
+
+
+def forbidden_names(pyproject: dict[str, Any], lock: dict[str, Any]) -> set[str]:
+    """Package names the runtime SBOM must not carry: dev closure, project name.
+
+    A package reachable from both a dependency group and the project's runtime
+    dependencies (``typing-extensions`` through ``mypy`` and ``anyio``) is allowed,
+    because the wheel installs it.
     """
-    names: set[str] = set()
+    graph = lock_graph(lock)
+    runtime = closure(project_dependency_roots(pyproject), graph)
+    development = closure(dependency_group_roots(pyproject), graph)
+    forbidden = development - runtime
+    project = pyproject.get("project")
+    if isinstance(project, dict) and isinstance(project.get("name"), str):
+        forbidden.add(normalize(project["name"]))
+    return forbidden
+
+
+def requirement_pins(text: str) -> tuple[dict[str, str], list[str]]:
+    """The pinned packages a requirements file names, and anything that is not one.
+
+    Only blank lines, comments and exact ``name==version`` requirements are accepted;
+    an option line (``-e .``, ``--hash=...``), an unpinned specifier or an unreadable
+    requirement is a finding rather than a component.
+    """
+    pins: dict[str, str] = {}
     findings: list[str] = []
     for number, raw in enumerate(text.splitlines(), 1):
         line = raw.split("#", 1)[0].strip()
@@ -79,7 +163,7 @@ def requirement_names(text: str) -> tuple[set[str], list[str]]:
                 f"requirements line {number}: {line!r} is not a pinned requirement"
             )
             continue
-        match = _REQUIREMENT.match(line)
+        match = _REQUIREMENT.fullmatch(line)
         if match is None:
             findings.append(
                 f"requirements line {number}: cannot read a pinned package from "
@@ -87,16 +171,16 @@ def requirement_names(text: str) -> tuple[set[str], list[str]]:
             )
             continue
         name = normalize(match.group("name"))
-        if name in names:
+        if name in pins:
             findings.append(f"requirements line {number}: repeats {name}")
-        names.add(name)
-    return names, findings
+        pins[name] = match.group("version")
+    return pins, findings
 
 
 def sbom_findings(
-    sbom: dict[str, Any], expected: set[str], forbidden: set[str]
+    sbom: dict[str, Any], expected: dict[str, str], forbidden: set[str]
 ) -> list[str]:
-    """How the SBOM's component list fails to be exactly *expected* runtime packages."""
+    """How the SBOM's components fail to be exactly *expected* at those versions."""
     findings: list[str] = []
     components = sbom.get("components")
     if not isinstance(components, list) or not components:
@@ -126,13 +210,19 @@ def sbom_findings(
                 f"SBOM component {raw_name!r} is from a dependency group or the "
                 "project itself, not a runtime dependency"
             )
+        version = component.get("version")
+        if name in expected and version != expected[name]:
+            findings.append(
+                f"SBOM component {raw_name!r} version {version!r} does not match "
+                f"requirement {expected[name]!r}"
+            )
         if name in present:
             findings.append(f"SBOM lists component {raw_name!r} more than once")
         present.add(name)
-    missing = sorted(expected - present)
+    missing = sorted(set(expected) - present)
     if missing:
         findings.append(f"runtime requirements missing from SBOM: {', '.join(missing)}")
-    extra = sorted(present - expected)
+    extra = sorted(present - set(expected))
     if extra:
         findings.append(
             f"SBOM components not in runtime requirements: {', '.join(extra)}"
@@ -149,40 +239,46 @@ def _refuse(message: str) -> NoReturn:
 def _read_text(path: Path, what: str) -> str:
     try:
         return path.read_text(encoding="utf-8")
-    except OSError as error:
+    except (OSError, UnicodeDecodeError) as error:
         _refuse(f"{path}: cannot be read as {what}: {error}")
 
 
-def check(sbom_path: Path, requirements_path: Path, root: Path = ROOT) -> list[str]:
-    """Every finding for one SBOM against the requirement list that produced it."""
+def _load_toml(path: Path, what: str) -> dict[str, Any]:
+    try:
+        data = tomllib.loads(_read_text(path, what))
+    except tomllib.TOMLDecodeError as error:
+        _refuse(f"{path}: not TOML: {error}")
+    return data
+
+
+def check(
+    sbom_path: Path, requirements_path: Path, root: Path | None = None
+) -> tuple[list[str], int]:
+    """Findings and runtime component count for one SBOM and its requirements file."""
+    base = ROOT if root is None else root
     try:
         sbom = json.loads(_read_text(sbom_path, "an SBOM"))
     except json.JSONDecodeError as error:
         _refuse(f"{sbom_path}: not JSON: {error}")
-    if not isinstance(sbom, dict):
+    if not isinstance(sbom, dict) or sbom.get("bomFormat") != "CycloneDX":
         _refuse(f"{sbom_path}: not a CycloneDX JSON object")
     requirements_text = _read_text(requirements_path, "a requirements file")
-    try:
-        pyproject = tomllib.loads(_read_text(root / "pyproject.toml", "pyproject.toml"))
-    except tomllib.TOMLDecodeError as error:
-        _refuse(f"{root / 'pyproject.toml'}: not TOML: {error}")
+    pyproject = _load_toml(base / "pyproject.toml", "pyproject.toml")
+    lock = _load_toml(base / "uv.lock", "uv.lock")
 
-    expected, findings = requirement_names(requirements_text)
-    forbidden = dependency_group_names(pyproject)
-    project_name = pyproject.get("project", {}).get("name")
-    if isinstance(project_name, str):
-        forbidden.add(normalize(project_name))
-    for name in sorted(expected & forbidden):
+    expected, findings = requirement_pins(requirements_text)
+    forbidden = forbidden_names(pyproject, lock)
+    for name in sorted(set(expected) & forbidden):
         findings.append(
             f"requirements name {name!r} is from a dependency group or the project "
             "itself, not a runtime dependency"
         )
     findings += sbom_findings(sbom, expected, forbidden)
-    return findings
+    return findings, len(expected)
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Exit 0 when the SBOM is the runtime closure, 1 on a finding, 2 if uncheckable."""
+    """Exit 0 when clean, 1 on a finding, 2 for usage or uncheckable input."""
     arguments = sys.argv[1:] if argv is None else argv
     if len(arguments) != 2:
         print(
@@ -191,13 +287,12 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
     sbom_path, requirements_path = (Path(argument) for argument in arguments)
-    findings = check(sbom_path, requirements_path)
+    findings, count = check(sbom_path, requirements_path)
     if findings:
         for finding in findings:
             print(" ".join(finding.split()), file=sys.stderr)
         return 1
-    expected, _ = requirement_names(_read_text(requirements_path, "requirements"))
-    print(f"{sbom_path}: {len(expected)} runtime components match {requirements_path}")
+    print(f"{sbom_path}: {count} runtime components match {requirements_path}")
     return 0
 
 
