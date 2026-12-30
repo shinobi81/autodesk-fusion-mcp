@@ -4,7 +4,10 @@ import hashlib
 
 import pytest
 
-from autodesk_fusion_mcp import reporting
+from autodesk_fusion_mcp import _canonical, reporting
+from autodesk_fusion_mcp import _reporting_filing as filing
+
+canonical_filing = _canonical.load("reporting_filing")
 
 
 @pytest.fixture(autouse=True)
@@ -294,6 +297,25 @@ class TestScrub:
             "design",
         }
         assert reporting.REDACTION_LABELS["home"] == "home directory → ~"
+
+    def test_a_user_or_host_name_that_matches_a_placeholder_does_not_corrupt_it(self):
+        """Placeholders survive a user/host named after part of them."""
+        text, counts = reporting.scrub(
+            "saved C:/proj/Bracket v3.f3d and <user> <host> <path>",
+            home=self.HOME,
+            user="path",
+            host="user",
+        )
+
+        assert text == "saved <path> and <user> <host> <path>"
+        assert counts == {"design": 1}
+
+        text, counts = reporting.scrub(
+            "<path>", home=self.HOME, user="pat", host="machine"
+        )
+
+        assert text == "<path>"
+        assert counts == {}
 
 
 def _draft(entries, params=None, **kwargs):
@@ -606,9 +628,13 @@ class TestTemplateUrl:
         assert urllib.parse.quote(home) not in url
         assert "notes.txt" in url, "the file name is what makes it readable"
 
-    def test_text_that_is_already_scrubbed_is_unchanged(self):
+    def test_text_that_is_already_scrubbed_is_unchanged(self, monkeypatch):
         """`template_url` is handed scrubbed fields, so a second pass moves nothing."""
         import urllib.parse
+
+        scrub_module = _canonical.load("reporting_scrub")
+        monkeypatch.setattr(scrub_module.getpass, "getuser", lambda: "pat")
+        monkeypatch.setattr(scrub_module.socket, "gethostname", lambda: "machine")
 
         url = reporting.template_url(
             "shinji/repo",
@@ -655,9 +681,7 @@ class TestTemplateUrl:
 
     def test_an_unreadable_manifest_is_unknown_not_a_crash(self, monkeypatch, tmp_path):
         """A source run still imports the module; the manifest may be missing."""
-        from autodesk_fusion_mcp import _canonical
-
-        canonical = _canonical.load("reporting")
+        canonical = _canonical.load("reporting_draft")
         monkeypatch.setattr(canonical, "MANIFEST_PATH", tmp_path / "missing.manifest")
 
         assert reporting.package_version() == "unknown"
@@ -677,7 +701,7 @@ class TestFiling:
     LINK = "https://github.com/shinji/repo/issues/new?template=bug_report.yml"
 
     def test_gh_is_used_when_it_is_installed_and_authenticated(self, monkeypatch):
-        monkeypatch.setattr(reporting.shutil, "which", lambda _name: "/usr/bin/gh")
+        monkeypatch.setattr(filing.shutil, "which", lambda _name: "/usr/bin/gh")
         calls = []
 
         def run(args):
@@ -703,7 +727,7 @@ class TestFiling:
     def test_gh_installed_but_not_authenticated_falls_through_to_the_token(
         self, monkeypatch
     ):
-        monkeypatch.setattr(reporting.shutil, "which", lambda _name: "/usr/bin/gh")
+        monkeypatch.setattr(filing.shutil, "which", lambda _name: "/usr/bin/gh")
         monkeypatch.setenv("GH_TOKEN", "t0ken")
         posted = []
 
@@ -729,7 +753,7 @@ class TestFiling:
         assert posted[0][2] == "t0ken"
 
     def test_no_credentials_degrades_to_the_link(self, monkeypatch):
-        monkeypatch.setattr(reporting.shutil, "which", lambda _name: None)
+        monkeypatch.setattr(filing.shutil, "which", lambda _name: None)
         monkeypatch.delenv("GH_TOKEN", raising=False)
         monkeypatch.delenv("GITHUB_TOKEN", raising=False)
 
@@ -744,7 +768,7 @@ class TestFiling:
         assert "GH_TOKEN" in result["reason"]
 
     def test_a_failed_gh_create_does_not_retry_through_the_token(self, monkeypatch):
-        monkeypatch.setattr(reporting.shutil, "which", lambda _name: "/usr/bin/gh")
+        monkeypatch.setattr(filing.shutil, "which", lambda _name: "/usr/bin/gh")
         monkeypatch.setenv("GH_TOKEN", "t0ken")
         posted = []
 
@@ -770,7 +794,7 @@ class TestFiling:
 
     def test_a_422_from_the_api_still_leaves_a_usable_link(self, monkeypatch):
         """A body past GitHub's limit is real: the human must still get the form."""
-        monkeypatch.setattr(reporting.shutil, "which", lambda _name: None)
+        monkeypatch.setattr(filing.shutil, "which", lambda _name: None)
         monkeypatch.setenv("GITHUB_TOKEN", "t0ken")
 
         result = reporting.file_issue(
@@ -787,7 +811,7 @@ class TestFiling:
         assert "too long" in result["reason"]
 
     def test_a_missing_gh_binary_is_not_an_exception(self, monkeypatch):
-        monkeypatch.setattr(reporting.shutil, "which", lambda _name: "/usr/bin/gh")
+        monkeypatch.setattr(filing.shutil, "which", lambda _name: "/usr/bin/gh")
         monkeypatch.delenv("GH_TOKEN", raising=False)
         monkeypatch.delenv("GITHUB_TOKEN", raising=False)
 
@@ -805,7 +829,7 @@ class TestFiling:
         self, monkeypatch
     ):
         """`gh` on PATH and `gh auth status` refused is not the same as no `gh`."""
-        monkeypatch.setattr(reporting.shutil, "which", lambda _name: "/usr/bin/gh")
+        monkeypatch.setattr(filing.shutil, "which", lambda _name: "/usr/bin/gh")
         monkeypatch.delenv("GH_TOKEN", raising=False)
         monkeypatch.delenv("GITHUB_TOKEN", raising=False)
 
@@ -828,7 +852,7 @@ class TestFiling:
         Both `gh` seams catch it: an auth check that raises leaves the call
         unauthenticated, and a create that raises answers as a failed attempt.
         """
-        monkeypatch.setattr(reporting.shutil, "which", lambda _name: "/usr/bin/gh")
+        monkeypatch.setattr(filing.shutil, "which", lambda _name: "/usr/bin/gh")
         monkeypatch.delenv("GH_TOKEN", raising=False)
         monkeypatch.delenv("GITHUB_TOKEN", raising=False)
 
@@ -868,7 +892,7 @@ class TestFiling:
         """gh's own config path names the account, and the human reads the reason."""
         from pathlib import Path
 
-        monkeypatch.setattr(reporting.shutil, "which", lambda _name: "/usr/bin/gh")
+        monkeypatch.setattr(filing.shutil, "which", lambda _name: "/usr/bin/gh")
         monkeypatch.delenv("GH_TOKEN", raising=False)
         monkeypatch.delenv("GITHUB_TOKEN", raising=False)
         home = str(Path.home())
@@ -887,7 +911,7 @@ class TestFiling:
 
     def test_a_gh_that_cannot_create_is_not_an_exception(self, monkeypatch):
         """A binary that answered auth status can still refuse to start."""
-        monkeypatch.setattr(reporting.shutil, "which", lambda _name: "/usr/bin/gh")
+        monkeypatch.setattr(filing.shutil, "which", lambda _name: "/usr/bin/gh")
         monkeypatch.delenv("GH_TOKEN", raising=False)
         monkeypatch.delenv("GITHUB_TOKEN", raising=False)
 
@@ -906,7 +930,7 @@ class TestFiling:
         assert result["url"] == self.LINK
 
     def test_an_unreachable_api_is_not_an_exception(self, monkeypatch):
-        monkeypatch.setattr(reporting.shutil, "which", lambda _name: None)
+        monkeypatch.setattr(filing.shutil, "which", lambda _name: None)
         monkeypatch.setenv("GH_TOKEN", "t0ken")
 
         def post(url, payload, token):
@@ -929,12 +953,12 @@ class TestFiling:
             assert kwargs["timeout"] == reporting.FILE_TIMEOUT
             raise subprocess.TimeoutExpired(cmd="gh", timeout=reporting.FILE_TIMEOUT)
 
-        monkeypatch.setattr(reporting.subprocess, "run", _timeout)
+        monkeypatch.setattr(filing.subprocess, "run", _timeout)
 
-        completed = reporting._run(["gh", "issue", "create"])
+        completed = canonical_filing._run(["gh", "issue", "create"])
 
         assert completed.returncode == -1
-        assert "timed out after 20 s" in completed.stderr
+        assert f"timed out after {reporting.FILE_TIMEOUT:g} s" in completed.stderr
 
     def test_the_api_post_sends_a_bearer_token_and_the_two_fields(self, monkeypatch):
         import json
@@ -957,9 +981,9 @@ class TestFiling:
             requests.append((request, timeout))
             return _Answer()
 
-        monkeypatch.setattr(reporting.urllib.request, "urlopen", urlopen)
+        monkeypatch.setattr(filing.urllib.request, "urlopen", urlopen)
 
-        status, answer = reporting._post(
+        status, answer = canonical_filing._post(
             "https://api.github.com/repos/shinji/repo/issues",
             {"title": "t", "body": "b"},
             "t0ken",
@@ -988,9 +1012,9 @@ class TestFiling:
                 io.BytesIO(b'{"message": "body is too long"}'),
             )
 
-        monkeypatch.setattr(reporting.urllib.request, "urlopen", urlopen)
+        monkeypatch.setattr(filing.urllib.request, "urlopen", urlopen)
 
-        status, answer = reporting._post("https://api.github.com/x", {}, "t0ken")
+        status, answer = canonical_filing._post("https://api.github.com/x", {}, "t0ken")
 
         assert status == 422
         assert answer["message"] == "body is too long"
@@ -998,12 +1022,12 @@ class TestFiling:
     def test_the_repo_comes_from_the_environment_when_it_is_set(self, monkeypatch):
         monkeypatch.setenv(reporting.REPO_ENV, "someone/fork")
 
-        assert reporting._repo() == "someone/fork"
+        assert canonical_filing._repo() == "someone/fork"
 
     def test_the_repo_defaults_to_this_one(self, monkeypatch):
         monkeypatch.delenv(reporting.REPO_ENV, raising=False)
 
-        assert reporting._repo() == reporting.DEFAULT_REPO
+        assert canonical_filing._repo() == reporting.DEFAULT_REPO
 
 
 def _no_run(args):
@@ -1180,7 +1204,7 @@ class TestHandle:
         self, monkeypatch
     ):
         """With no credential the human still gets the prefilled form, and its link."""
-        monkeypatch.setattr(reporting.shutil, "which", lambda _name: None)
+        monkeypatch.setattr(filing.shutil, "which", lambda _name: None)
         monkeypatch.delenv("GH_TOKEN", raising=False)
         monkeypatch.delenv("GITHUB_TOKEN", raising=False)
         self._fail_once()
@@ -1210,7 +1234,7 @@ class TestHandle:
 
     def test_the_body_and_title_filed_are_the_ones_the_draft_showed(self, monkeypatch):
         """A re-read journal, or a swapped title and body, files unreviewed text."""
-        monkeypatch.setattr(reporting.shutil, "which", lambda _name: "/usr/bin/gh")
+        monkeypatch.setattr(filing.shutil, "which", lambda _name: "/usr/bin/gh")
         self._fail_once()
         draft = reporting.handle(
             {"expected": "a fillet"},
@@ -1246,7 +1270,7 @@ class TestHandle:
         assert argv[argv.index("--body") + 1] == draft["body"]
 
     def test_the_token_post_carries_the_approved_body_and_title(self, monkeypatch):
-        monkeypatch.setattr(reporting.shutil, "which", lambda _name: None)
+        monkeypatch.setattr(filing.shutil, "which", lambda _name: None)
         monkeypatch.setenv("GH_TOKEN", "t0ken")
         self._fail_once()
         draft = reporting.handle(
@@ -1278,7 +1302,7 @@ class TestHandle:
 
     def test_a_filing_that_names_no_url_is_not_remembered(self, monkeypatch):
         """A URL-less filing cannot be shown again, so no draft may claim it."""
-        monkeypatch.setattr(reporting.shutil, "which", lambda _name: None)
+        monkeypatch.setattr(filing.shutil, "which", lambda _name: None)
         monkeypatch.setenv("GH_TOKEN", "t0ken")
         self._fail_once()
         draft = reporting.handle(

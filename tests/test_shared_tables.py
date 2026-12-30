@@ -16,6 +16,11 @@ from autodesk_fusion_mcp import (
     _dispatch,
     _mcp_surface,
     _mutation_commands,
+    _reporting_draft,
+    _reporting_filing,
+    _reporting_journal,
+    _reporting_scrub,
+    _reporting_surface,
     _rules,
     _schema_gate,
     _token,
@@ -147,6 +152,24 @@ def test_the_registry_gate_surface_reporting_and_dispatch_are_canonical_objects(
     assert _dispatch.failure_envelope is dispatch.failure_envelope
 
 
+def test_the_reporting_split_modules_are_the_canonicals_objects():
+    """The facade re-exports the canonical pieces, one object per role."""
+    assert reporting.record is _canonical.load("reporting_journal").record
+    assert reporting.scrub is _canonical.load("reporting_scrub").scrub
+    assert reporting.build_draft is _canonical.load("reporting_draft").build_draft
+    assert reporting.file_issue is _canonical.load("reporting_filing").file_issue
+    assert reporting.handle is _canonical.load("reporting_surface").handle
+    assert _reporting_journal.record is _canonical.load("reporting_journal").record
+    assert _reporting_scrub.scrub is _canonical.load("reporting_scrub").scrub
+    assert (
+        _reporting_draft.build_draft is _canonical.load("reporting_draft").build_draft
+    )
+    assert (
+        _reporting_filing.file_issue is _canonical.load("reporting_filing").file_issue
+    )
+    assert _reporting_surface.handle is _canonical.load("reporting_surface").handle
+
+
 def test_a_refusal_rules_builds_is_the_class_hints_classifies():
     """Two `Refusal` classes would send every refusal through the regex table."""
     refusal = _rules._hints.Refusal("INVALID_INPUT", "why")
@@ -171,7 +194,7 @@ def test_the_shim_keeps_its_own_identity_so_a_reload_reexecutes_it():
 
 
 def test_the_type_gate_is_configured_for_the_canonical_tables():
-    """`mypy_path`'s entry and the nine shims' ``TYPE_CHECKING`` imports.
+    """`mypy_path`'s entry and every shim's ``TYPE_CHECKING`` imports.
 
     That configuration is *sufficient* is the next test's job; this one pins what a
     future edit would have to keep in place for it to work at all.
@@ -186,6 +209,11 @@ def test_the_type_gate_is_configured_for_the_canonical_tables():
         "token": "_token.py",
         "tools": "tools.py",
         "reporting": "reporting.py",
+        "reporting_journal": "_reporting_journal.py",
+        "reporting_scrub": "_reporting_scrub.py",
+        "reporting_draft": "_reporting_draft.py",
+        "reporting_filing": "_reporting_filing.py",
+        "reporting_surface": "_reporting_surface.py",
         "schema_gate": "_schema_gate.py",
         "mcp_surface": "_mcp_surface.py",
         "dispatch": "_dispatch.py",
@@ -261,6 +289,11 @@ def test_every_name_the_canonical_module_exports_is_the_shims_object():
         "token": _token,
         "tools": tools,
         "reporting": reporting,
+        "reporting_journal": _reporting_journal,
+        "reporting_scrub": _reporting_scrub,
+        "reporting_draft": _reporting_draft,
+        "reporting_filing": _reporting_filing,
+        "reporting_surface": _reporting_surface,
         "schema_gate": _schema_gate,
         "mcp_surface": _mcp_surface,
         "dispatch": _dispatch,

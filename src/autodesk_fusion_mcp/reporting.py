@@ -1,7 +1,8 @@
 """``report_issue``, imported from the add-in's canonical file.
 
-``addon/server/reporting.py`` is the one copy: the journal, scrubber, draft and filing
-path live in the add-in so the embedded endpoint and the package's mock mode share them.
+``addon/server/reporting.py`` is the one facade: it re-exports the public names of the
+journal, scrubber, draft, filing and surface modules, which live in the add-in so the
+embedded endpoint and the package's mock mode share them.
 """
 
 from __future__ import annotations

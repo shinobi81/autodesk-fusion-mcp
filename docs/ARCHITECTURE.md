@@ -120,7 +120,8 @@ Rules applied to every version:
 | `src/autodesk_fusion_mcp/http_client.py` | client for the embedded HTTP endpoint used by the health/reload/audit scripts; bearer token and typed errors |
 | `src/autodesk_fusion_mcp/errors.py` | shared structured `FusionError` used by the package's HTTP client and MCP server layer |
 | `src/autodesk_fusion_mcp/tools.py` | package name for the add-in's canonical registry, plus its `mcp.types.Tool` conversion |
-| `src/autodesk_fusion_mcp/reporting.py` | package name for the add-in's canonical `report_issue` module |
+| `src/autodesk_fusion_mcp/reporting.py` | package name for the add-in's canonical `report_issue` facade |
+| `src/autodesk_fusion_mcp/_reporting_*.py` | package names for the add-in's split reporting modules (journal, scrub, draft, filing, surface), imported the same way |
 | `src/autodesk_fusion_mcp/_schema_gate.py` | package name for the add-in's stdlib JSON-Schema gate |
 | `src/autodesk_fusion_mcp/_mcp_surface.py` | package name for the add-in's result formatting, resources and prompts |
 | `src/autodesk_fusion_mcp/_dispatch.py` | package name for the add-in's shared transport dispatch layer |
@@ -140,7 +141,12 @@ Rules applied to every version:
 | `addon/server/tools.py` | the canonical 107-tool registry, as plain MCP wire dicts |
 | `addon/server/schema_gate.py` | canonical stdlib schema validator and `INVALID_INPUT` refusal |
 | `addon/server/mcp_surface.py` | canonical MCP result formatting, resource/template definitions and prompts |
-| `addon/server/reporting.py` | canonical `report_issue`: journal, scrubber, draft and best-effort filing |
+| `addon/server/reporting.py` | canonical `report_issue` facade, re-exporting the split reporting modules below |
+| `addon/server/reporting_journal.py` | memory-only report journal and its lock |
+| `addon/server/reporting_scrub.py` | the one scrubber for personal data in report text |
+| `addon/server/reporting_draft.py` | draft title, body, steps, fingerprint, form link and manifest version |
+| `addon/server/reporting_filing.py` | best-effort `gh`/token filing, the only reporting module with network I/O; injectable `run`/`post` seams |
+| `addon/server/reporting_surface.py` | two-phase `handle`, pending/filed state and its own lock |
 | `addon/server/dispatch.py` | canonical transport dispatch: argument filter, schema gate, `report_issue` interception, journaling and envelopes |
 
 `addon/` and `src/` are separate installables: the add-in is copied into Fusion's AddIns
@@ -148,8 +154,8 @@ directory and cannot import from the package, so `src/autodesk_fusion_mcp/_canon
 finds the add-in's `server/` directory and imports the canonical modules through it —
 beside the package inside a wheel, beside `src/` in a checkout. They are one object,
 not a copy, and `tests/test_shared_tables.py` fails if the two ever become two objects.
-`token.py`, `tools.py`, `schema_gate.py`, `mcp_surface.py`, `reporting.py` and
-`dispatch.py` are imported that way for the same reason: the HTTP endpoint and mock
+`token.py`, `tools.py`, `schema_gate.py`, `mcp_surface.py`, the `reporting*.py` modules
+and `dispatch.py` are imported that way for the same reason: the HTTP endpoint and mock
 mode must agree on the tool contract, the refusal wording, the payload shape, the
 report journal and the dispatch stages, and only one copy can guarantee that.
 

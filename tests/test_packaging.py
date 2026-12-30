@@ -2657,10 +2657,10 @@ def test_cli_answers_unknown_when_no_version_can_be_read(
 
     from autodesk_fusion_mcp import _canonical, reporting, server
 
-    canonical_reporting = _canonical.load("reporting")
+    canonical_draft = _canonical.load("reporting_draft")
     try:
         with monkeypatch.context() as patch:
-            patch.setattr(canonical_reporting, "MANIFEST_PATH", REPO_ROOT / "missing")
+            patch.setattr(canonical_draft, "MANIFEST_PATH", REPO_ROOT / "missing")
             importlib.reload(server)
             result = CliRunner().invoke(
                 server.main, ["--version"], prog_name="autodesk-fusion-mcp"

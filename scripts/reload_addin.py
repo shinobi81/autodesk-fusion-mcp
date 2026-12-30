@@ -31,7 +31,7 @@ thread.
 
 ``reload_handler`` re-executes ``RELOAD_ORDER``: the sibling modules a handler module
 imports at module scope, the canonical MCP surface and dispatch modules (``tools``,
-``schema_gate``, ``mcp_surface``, ``reporting``, ``dispatch``), then
+``schema_gate``, ``mcp_surface``, the ``reporting*`` modules, ``dispatch``), then
 ``COMMAND_MODULES``, that list being base first and ``command_handler`` last.  It
 does **not** reload ``event_bridge``,
 ``http_server`` or ``token`` (nor the entry module ``AutodeskFusionMCP.py``): a
@@ -81,13 +81,20 @@ RELOAD_ORDER: tuple[str, ...] = (
     # ``handler_cam`` imports this at module scope, so a reload has to re-execute it
     # too - otherwise an edit to the tool JSON keeps serving the loaded copy.
     "cam_tool",
-    # The canonical MCP surface and dispatch: tools/schema_gate/mcp_surface/reporting/
-    # dispatch are read by the embedded HTTP endpoint, and tools/schema_gate/dispatch
-    # also by the package's mock mode. The embedded HTTP server module itself is not
-    # reloaded - it needs an add-in restart.
+    # The canonical MCP surface and dispatch: tools/schema_gate/mcp_surface and the
+    # reporting* modules are read by the embedded HTTP endpoint; the package's mock
+    # mode also reads tools/schema_gate, dispatch and the mcp_surface/reporting* shims.
+    # ``reporting`` is a facade over focused modules, reloaded in dependency order so
+    # the facade re-binds the fresh pieces. The embedded HTTP server module itself is
+    # not reloaded - it needs an add-in restart.
     "tools",
     "schema_gate",
     "mcp_surface",
+    "reporting_journal",
+    "reporting_scrub",
+    "reporting_draft",
+    "reporting_filing",
+    "reporting_surface",
     "reporting",
     "dispatch",
     *COMMAND_MODULES,
