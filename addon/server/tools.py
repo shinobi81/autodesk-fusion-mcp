@@ -610,8 +610,9 @@ TOOLS: list[dict] = [
             "Pre-defined names: app, ui, design, component, adsk, math. "
             "A script the gate proves cannot write answers `read_only: true` and "
             "carries no `deltas`/warning; the judgement is syntactic and fails "
-            "closed (imports, decorators, callbacks and shadowed names answer may "
-            "write), so an unusual read may still carry them."
+            "closed (imports, decorators, class definitions, keyword/star call "
+            "arguments and shadowed names answer may write), so an unusual read may "
+            "still carry them."
         ),
         required=["code"],
         code={"type": "string"},

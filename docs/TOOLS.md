@@ -1084,16 +1084,17 @@ and `Operation.tool` takes the result without the library count changing.
 
 | Tool | Use cases | AutodeskFusion version | Description |
 | ---- | ---- | ---- | ---- |
-| `execute_code` | ✅ ran a script<br>✅ `design.rootComponent.bRepBodies.count` answered `read_only: true` with no `deltas` and no warning (#213 — on 2707.1.23)<br>✅ the same call with a script that assigns an attribute kept the `deltas` block and the no-op warning<br>✅ a `print`/local-assignment probe answered `read_only: true` and still returned its `output`<br>✅ a keyword callback script `sorted([2, 1], key=abs)` answered `result: "[1, 2]"` with no `read_only`, keeping the snapshot warning, where the gate used to call it read-only (2707.1.38) (#325)<br>❌ a `NameError` in the script — refused as `SCRIPT_ERROR` naming line 1 (2707.1.23) (#244)<br>❌ `bRepBodies.item(999)` inside the script — refused as `FUSION_REFUSED`, `3 : Bad index parameter`, not relabelled (2707.1.23) (#244) | 2707.1.38 | Run arbitrary Python in Fusion (REPL-style); a script that provably cannot write answers `read_only: true` and carries no `deltas`/warning; the judgement is syntactic and fails closed (imports, decorators, callbacks and shadowed names answer may write); `checkpoint=True` saves the document first where it can and reports `saved_before` (`checkpoint_skipped` says why not) |
+| `execute_code` | ✅ ran a script<br>✅ `design.rootComponent.bRepBodies.count` answered `read_only: true` with no `deltas` and no warning (#213 — on 2707.1.23)<br>✅ the same call with a script that assigns an attribute kept the `deltas` block and the no-op warning<br>✅ a `print`/local-assignment probe answered `read_only: true` and still returned its `output`<br>✅ a keyword callback script `sorted([2, 1], key=abs)` answered `result: [1, 2]` with no `read_only`, keeping the snapshot warning, where the gate used to call it read-only (2707.1.38) (#364, issue #325)<br>❌ a `NameError` in the script — refused as `SCRIPT_ERROR` naming line 1 (2707.1.23) (#244)<br>❌ `bRepBodies.item(999)` inside the script — refused as `FUSION_REFUSED`, `3 : Bad index parameter`, not relabelled (2707.1.23) (#244) | 2707.1.38 | Run arbitrary Python in Fusion (REPL-style); a script that provably cannot write answers `read_only: true` and carries no `deltas`/warning; the judgement is syntactic and fails closed (imports, decorators, class definitions, keyword/star call arguments and shadowed names answer may write); `checkpoint=True` saves the document first where it can and reports `saved_before` (`checkpoint_skipped` says why not) |
 
 <details><summary>Record</summary>
 
-**`execute_code` read-only bypasses** — 2026-12-30, `2707.1.38`, #325: the keyword
-callback script `sorted([2, 1], key=abs)` answered `executed: true`, `result:
-"[1, 2]"` and the "nothing changed in the snapshot" warning with **no** `read_only`
-key, where the old classifier proved it read-only and skipped the snapshot entirely.
-Imports, decorators, aliases, bound names and keyword/star arguments now fail closed
-the same way, so `deltas` and the warning stay on.
+**`execute_code` read-only bypasses** — 2026-12-30, `2707.1.38`, #364 (issue #325):
+the keyword callback script `sorted([2, 1], key=abs)` answered `executed: true`,
+`result: [1, 2]` and the "nothing changed in the snapshot" warning with **no**
+`read_only` key, where the old classifier proved it read-only and skipped the snapshot
+entirely. Imports, decorators, class definitions, aliases, bound names and
+keyword/star arguments now fail closed the same way, so `deltas` and the warning stay
+on.
 
 **`execute_code` script errors** — 2026-12-09, `2707.1.23`, #244 (issue #188):
 `answer = missing_name + 1` answered `SCRIPT_ERROR`, "NameError: name 'missing_name'

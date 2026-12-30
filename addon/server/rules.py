@@ -1495,14 +1495,18 @@ def _read_only_call(node: ast.Call, bound: set[str]) -> bool:
     An attribute is judged by its name as before.  A bare name must be a Python
     builtin from ``_READ_ONLY_BUILTINS`` that the script never bound or shadowed -
     ``get`` and ``item`` are collection accessors, not bare builtins.  A call that
-    passes keywords or ``*args`` is refused: ``key=app.activeDocument.saveAs`` hands a
-    write method to ``sorted``/``max``/``min``, which then calls it.
+    passes keywords (including ``**kwargs``), ``*args`` or another star argument is
+    refused: ``key=app.activeDocument.saveAs`` hands a write method to
+    ``sorted``/``max``/``min``, which then calls it.  ``type`` is accepted only in its
+    one-argument form; the three-argument form builds a class.
     """
     func = node.func
     if isinstance(func, ast.Attribute):
         callee_ok = func.attr in READ_ONLY_CALLS
     elif isinstance(func, ast.Name):
         callee_ok = func.id in _READ_ONLY_BUILTINS and func.id not in bound
+        if callee_ok and func.id == "type" and len(node.args) != 1:
+            callee_ok = False
     else:
         # A call on an expression - a factory's result, a subscript - is not
         # classifiable.
@@ -1529,14 +1533,16 @@ def script_may_write(code: str) -> bool:
 
     So it is judged statically and **fails closed**.  Anything this cannot classify
     answers "may write" and keeps the warning: a store or delete through an attribute
-    or subscript; a call whose callee is not a read-only name; a call with a keyword or
-    star argument (``key=`` hands a callback to the callee); a decorator (the decorator
-    expression is itself called, with the function as its argument); an import (module
-    code runs); a bare name that is not an untouched builtin (an alias such as
-    ``get = app.activeDocument.deleteMe`` is not ``get`` the collection accessor); and a
-    read-only name that appears anywhere other than as the callee of a safe call (so it
-    was passed around or captured).  A ``del`` of a *local name* is read-only: it
-    cannot reach the design.
+    or subscript; a call whose callee is not a read-only name; a call with a keyword
+    (including ``**kwargs``) or star argument (``key=`` hands a callback to the
+    callee); a decorator (the decorator expression is itself called, with the function
+    as its argument); a class definition (its body can bind arbitrary callables under
+    allowlisted attribute names); an import (module code runs); a bare name that is not
+    an untouched builtin (an alias such as ``get = app.activeDocument.deleteMe`` is not
+    ``get`` the collection accessor); and an unbound read-only name that appears as a
+    value rather than the callee of a safe call (so it was passed around or captured).
+    A ``del`` of a *local name* is read-only, and a local name read back is just a
+    local: neither can reach the design.
 
     ``code`` must parse.  ``execute_code`` refuses a broken script before it asks, so
     the SyntaxError this would raise never reaches a caller.
@@ -1555,9 +1561,13 @@ def script_may_write(code: str) -> bool:
         # Importing a module runs its top-level code, which may do anything.
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             return True
+        # Defining a class executes its body, which can bind a write callable under an
+        # allowlisted attribute name; the three-argument type() form does the same.
+        if isinstance(node, ast.ClassDef):
+            return True
         # Applying a decorator calls it with the decorated object.
         if (
-            isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+            isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
             and node.decorator_list
         ):
             return True
@@ -1569,14 +1579,16 @@ def script_may_write(code: str) -> bool:
             node.ctx, (ast.Store, ast.Del)
         ):
             return True
-        # A read-only name read as a value (not bound as a local) is an alias or a
-        # callback argument, not proof of a read.  ``count = 1`` only binds a local
-        # and stays read-only; calling it later hits the bound-name check above.
+        # A read-only name read as a value that the script did not bind is an alias or
+        # a callback argument, not proof of a read.  Locals like ``count = 1`` and
+        # loop targets like ``item`` stay read-only; calling a bound name later hits
+        # the bound-name check in ``_read_only_call``.
         if (
             isinstance(node, ast.Name)
             and isinstance(node.ctx, ast.Load)
             and node.id in READ_ONLY_CALLS
             and id(node) not in call_names
+            and node.id not in bound
         ):
             return True
         if isinstance(node, ast.Call) and not _read_only_call(node, bound):

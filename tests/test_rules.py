@@ -3112,8 +3112,9 @@ READ_ONLY_SCRIPTS = [
     "getattr(design, 'designType')",
     "[(k, v) for k, v in {'a': 1}.items()]",
     "x = 1\ndel x",
-    "count = 1",
+    "count = 1\nprint(count)",
     "for b in design.rootComponent.bRepBodies:\n    print(b.name)",
+    "for item in design.rootComponent.bRepBodies:\n    print(item.name)",
 ]
 
 #: Scripts that could write.  ``open`` writes a file, not a design, and the gate answers
@@ -3155,6 +3156,24 @@ MAY_WRITE_SCRIPTS = [
     "def f():\n    get = app.activeDocument.deleteMe\n    get()",
     "print(sorted)",
     "x = len",
+    # Class bodies and the three-argument type() bind a write method under an
+    # allowlisted attribute name (``get``), which the attribute-call check alone
+    # would accept.
+    (
+        "class C:\n    get = type(app.activeDocument).saveAs\n"
+        "C.get(app.activeDocument, 'x')"
+    ),
+    (
+        "type('C', (), {'get': type(app.activeDocument).saveAs})"
+        ".get(app.activeDocument, 'x')"
+    ),
+    "type('C', (), {})",
+    # Every binding construct in _bound_names shadows a callable name.
+    "try:\n    pass\nexcept Exception as sorted:\n    sorted([1])",
+    "match [1]:\n    case [sorted]:\n        sorted([1])",
+    "match [1]:\n    case [*sorted]:\n        sorted([1])",
+    "match {}:\n    case {**sorted}:\n        sorted([1])",
+    "def f():\n    global sorted\n    sorted([1])",
 ]
 
 
@@ -3313,8 +3332,11 @@ def test_a_script_with_a_lone_nul_is_refused_rather_than_escaping():
         ("import math", None),
     ],
 )
-def test_the_add_in_and_mock_agree_on_read_only(code, expected):
-    """One rule, both modes: ``read_only`` describes the script, not the run."""
+def test_mock_answers_read_only_from_the_shared_classifier(code, expected):
+    """Mock sits on the same classifier as the add-in, so its rehearsal matches.
+
+    The add-in path through ``execute_command`` is pinned in ``test_addon_no_op.py``.
+    """
     reply = mock.mock_command("execute_code", {"code": code})
 
     assert reply.get("read_only") is expected
