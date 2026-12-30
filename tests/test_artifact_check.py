@@ -846,6 +846,7 @@ def test_the_repository_tracks_every_add_on_file():
         "server/__init__.py",
         "server/cam_tool.py",
         "server/command_handler.py",
+        "server/dispatch.py",
         "server/event_bridge.py",
         "server/fusion_api.py",
         "server/handler_assembly.py",

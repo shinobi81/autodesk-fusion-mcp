@@ -123,6 +123,7 @@ Rules applied to every version:
 | `src/autodesk_fusion_mcp/reporting.py` | package name for the add-in's canonical `report_issue` module |
 | `src/autodesk_fusion_mcp/_schema_gate.py` | package name for the add-in's stdlib JSON-Schema gate |
 | `src/autodesk_fusion_mcp/_mcp_surface.py` | package name for the add-in's result formatting, resources and prompts |
+| `src/autodesk_fusion_mcp/_dispatch.py` | package name for the add-in's shared transport dispatch layer |
 | `src/autodesk_fusion_mcp/hints.py` | error-kind table, imported from the add-in's file by `_canonical.py` |
 | `src/autodesk_fusion_mcp/_mutation_commands.py` | mutation set, the no-op exemptions and their judgement (imported the same way) |
 | `src/autodesk_fusion_mcp/_rules.py` | validation the add-in and mock mode share: refusals, and the sketch-plane `z` note (imported the same way) |
@@ -140,16 +141,17 @@ Rules applied to every version:
 | `addon/server/schema_gate.py` | canonical stdlib schema validator and `INVALID_INPUT` refusal |
 | `addon/server/mcp_surface.py` | canonical MCP result formatting, resource/template definitions and prompts |
 | `addon/server/reporting.py` | canonical `report_issue`: journal, scrubber, draft and best-effort filing |
+| `addon/server/dispatch.py` | canonical transport dispatch: argument filter, schema gate, `report_issue` interception, journaling and envelopes |
 
 `addon/` and `src/` are separate installables: the add-in is copied into Fusion's AddIns
 directory and cannot import from the package, so `src/autodesk_fusion_mcp/_canonical.py`
 finds the add-in's `server/` directory and imports the canonical modules through it —
 beside the package inside a wheel, beside `src/` in a checkout. They are one object,
 not a copy, and `tests/test_shared_tables.py` fails if the two ever become two objects.
-`token.py`, `tools.py`, `schema_gate.py`, `mcp_surface.py` and `reporting.py` are
-imported that way for the same reason: the HTTP endpoint and mock mode must agree on
-the tool contract, the refusal wording, the payload shape and the report journal, and
-only one copy can guarantee that.
+`token.py`, `tools.py`, `schema_gate.py`, `mcp_surface.py`, `reporting.py` and
+`dispatch.py` are imported that way for the same reason: the HTTP endpoint and mock
+mode must agree on the tool contract, the refusal wording, the payload shape, the
+report journal and the dispatch stages, and only one copy can guarantee that.
 
 ## The error envelope
 

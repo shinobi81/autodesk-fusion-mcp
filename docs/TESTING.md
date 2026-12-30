@@ -191,7 +191,8 @@ anything, and goes no further unless the path is this checkout's
 passed `--check` it then sends one `execute_code` call that finds the running add-in
 bridge and invokes `reload_handler`, which re-executes the modules in `RELOAD_ORDER` -
 the sibling modules a handler module imports at module scope, the canonical MCP surface
-modules (`tools`, `schema_gate`, `mcp_surface`, `reporting`), then the command modules
+modules (`tools`, `schema_gate`, `mcp_surface`, `reporting`, `dispatch`), then the
+command modules
 `COMMAND_MODULES` lists, `command_handler` last - and prints that list, then the line
 naming the modules it does not reload; `--check` re-executes nothing, so it prints
 neither. It then compares the running class's **method names**, read up its `__mro__`,

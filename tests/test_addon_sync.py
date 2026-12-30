@@ -240,20 +240,15 @@ def test_tools_match_addon_dispatch():
 
 def test_the_server_local_tools_are_ones_the_add_in_must_not_carry():
     """Every exempted name is answered by the MCP server itself, before the wire."""
-    from autodesk_fusion_mcp import server
     from autodesk_fusion_mcp.tools import SERVER_LOCAL_TOOLS
 
     assert sorted(SERVER_LOCAL_TOOLS) == ["report_issue"]
-    source = Path(server.__file__).read_text(encoding="utf-8")
-    http_server = (
-        Path(__file__).resolve().parent.parent / "addon" / "server" / "http_server.py"
+    dispatch = (
+        Path(__file__).resolve().parent.parent / "addon" / "server" / "dispatch.py"
     ).read_text(encoding="utf-8")
     for name in SERVER_LOCAL_TOOLS:
-        assert f'command_type == "{name}"' in source, (
-            f"{name} is exempted from the add-in but _send does not intercept it"
-        )
-        assert f'name == "{name}"' in http_server, (
-            f"{name} is exempted from the add-in but the HTTP endpoint does not "
+        assert f'name == "{name}"' in dispatch, (
+            f"{name} is exempted from the add-in but the shared dispatch does not "
             "intercept it"
         )
 
