@@ -9,7 +9,7 @@ an invented ``activeProduct`` would change what ``_snapshot`` reports.
 from __future__ import annotations
 
 import types
-from typing import Any
+from typing import Any, ClassVar
 
 from .appearance import FakeMaterialLibraries
 
@@ -51,6 +51,9 @@ class FakeApplication:
     documents: Any
 
     _instance: "FakeApplication | None" = None
+    #: Every application constructed since the last reset, so ``doEvents`` can pump
+    #: registered events whether the test used ``get()`` or built one directly.
+    _instances: ClassVar[list["FakeApplication"]] = []
 
     def __init__(self):
         self.userInterface = types.SimpleNamespace()
@@ -62,11 +65,15 @@ class FakeApplication:
         #: every existing handler test already sees.
         self.activeProduct = None
         self.events: list[FakeCustomEvent] = []
+        #: Registered (event id, event) pairs; unregister drops them, so ``doEvents``
+        #: pumps only events Fusion still has registered.
+        self._registered_events: list[tuple[str, FakeCustomEvent]] = []
         self.unregistered: list[str] = []
         #: Fusion's appearance/material libraries. Empty, not invented: which
         #: libraries an install ships is not measured here, so a test that reaches
         #: ``set_appearance`` supplies its own.
         self.materialLibraries = FakeMaterialLibraries()
+        FakeApplication._instances.append(self)
 
     @staticmethod
     def get() -> "FakeApplication":
@@ -78,10 +85,12 @@ class FakeApplication:
     def reset(cls) -> None:
         """Forget the session instance - ``install()`` calls this per fixture."""
         cls._instance = None
+        cls._instances.clear()
 
     def registerCustomEvent(self, event_id: str) -> FakeCustomEvent:
         event = FakeCustomEvent()
         self.events.append(event)
+        self._registered_events.append((event_id, event))
         return event
 
     def fireCustomEvent(self, event_id: str) -> None:
@@ -89,3 +98,24 @@ class FakeApplication:
 
     def unregisterCustomEvent(self, event_id: str) -> None:
         self.unregistered.append(event_id)
+        self._registered_events = [
+            (registered_id, event)
+            for registered_id, event in self._registered_events
+            if registered_id != event_id
+        ]
+
+    def pump_custom_events(self) -> None:
+        """Run every registered handler the way Fusion's main-thread pump does.
+
+        A snapshot of the handler list is taken because a handler may remove itself
+        (``EventBridge.stop``).  With no event registered this is a no-op.
+        """
+        for _, event in list(self._registered_events):
+            for handler in list(event.handlers):
+                handler.notify(None)
+
+    @classmethod
+    def pump_all_custom_events(cls) -> None:
+        """``adsk.doEvents()`` for the fake runtime: pump every live fake app."""
+        for app in list(cls._instances):
+            app.pump_custom_events()
