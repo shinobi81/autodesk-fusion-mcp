@@ -21,13 +21,15 @@ its own:
 
 This file re-exports the caller-facing names unchanged: the public functions and
 constants (except ``MANIFEST_PATH``, which lives in ``reporting_draft``) keep their
-signatures, defaults, reply keys, scrub output and error messages.  Private helpers,
-imported stdlib modules and mutable state are not re-exported.  Composition is wired in
-the owning submodule, so patch ``reporting_surface.file_issue``,
-``reporting_draft.scrub`` or ``reporting_draft.MANIFEST_PATH`` there, not on this
-facade.  A journal entry is memory-only, ``scrub`` runs before anything is shown or
-leaves the process, nothing leaves the process until the user confirms a live draft id,
-and ``file_issue`` tries ``gh``, then a token, then the prefilled form link.
+signatures, defaults, reply keys and error messages, and scrub output apart from the
+placeholder-preservation fix in ``reporting_scrub``.  Private helpers, imported stdlib
+modules and the runtime session state (``_journal``, ``_pending``, ``_filed``) are not
+re-exported.  Composition is wired in the owning submodule, so patch
+``reporting_surface.file_issue``, ``reporting_draft.scrub`` or
+``reporting_draft.MANIFEST_PATH`` there, not on this facade.  A journal entry is
+memory-only, ``scrub`` runs before anything is shown or leaves the process, nothing
+leaves the process until the user confirms a live draft id, and ``file_issue`` tries
+``gh``, then a token, then the prefilled form link.
 """
 
 from __future__ import annotations

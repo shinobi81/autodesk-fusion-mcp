@@ -116,9 +116,9 @@ def handle(
     ``_state_lock``, so one confirmation cannot race another over the pending draft,
     and cannot file the same failure twice while its URL is remembered;
     ``http_server``'s own lock only serializes HTTP callers and is not what protects
-    this state.  A confirmed non-mock filing can
-    therefore hold the lock for up to the two bounded ``gh``/API attempts (~40 s),
-    the same worst-case wait the HTTP endpoint already imposed.
+    this state.  A confirmed non-mock filing can therefore hold the lock for up to
+    the two bounded ``gh``/API attempts (~40 s), the same worst-case wait the HTTP
+    endpoint already imposed.
     """
     with _state_lock:
         repo = repo or _repo()
