@@ -220,10 +220,10 @@ every call a collection accessor or an unshadowed read-only builtin with no keyw
 star argument — answers `read_only: true` with no `deltas` and no no-op `warning`;
 measured on Fusion 2707.1.23 (#213, issue #209). The judgement is syntactic and
 fails closed: anything it cannot classify (an unusual call, an assignment through an
-attribute, a callback or an alias) counts as "may write" and keeps the snapshot and
-warning. Fusion offers no
-better signal — `Document.isModified` is already true in a working session and there is
-no transaction counter (both measured on 2707.1.23).
+attribute, a callback or a call through an alias) counts as "may write" and keeps the
+snapshot and warning. Fusion offers no better signal — `Document.isModified` is
+already true in a working session and there is no transaction counter (both measured
+on 2707.1.23).
 
 **Bounded on purpose.**
 

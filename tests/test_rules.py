@@ -13,6 +13,8 @@ compared on kind and message.
 
 from __future__ import annotations
 
+import builtins
+
 import pytest
 
 from addon.server import hints as addon_hints
@@ -3137,8 +3139,8 @@ MAY_WRITE_SCRIPTS = [
     "exec(\"design.rootComponent.bRepBodies.item(0).name = 'X'\")",
     # No trailing call: the Store inside the ``def`` is what this row isolates.
     "def rename(b):\n    b.name = 'X'",
-    # Callback arguments: the callee invokes the method the read-only allowlist never
-    # inspected, because the callback arrived through a keyword.
+    # Keyword and star arguments: a keyword can hand the callee a callback, a star
+    # argument can carry anything.
     "sorted([False], key=app.documents.add)",
     "max(['/tmp/x'], key=app.activeDocument.saveAs)",
     "print('x', end='')",
@@ -3150,7 +3152,7 @@ MAY_WRITE_SCRIPTS = [
     # Imports run module code.
     "import math",
     "from math import pi",
-    # Aliases and shadowed builtins: the name no longer means what the allowlist thinks.
+    # Aliases, shadowed builtins and read-only names read as values.
     "get = app.activeDocument.deleteMe\nget()",
     "item = design.rootComponent.bRepBodies.item\nitem(0)",
     "sorted = app.activeDocument.deleteMe\nsorted([False])",
@@ -3197,6 +3199,16 @@ def test_a_script_that_could_write_is_not_called_read_only(code):
 def test_an_empty_script_is_read_only():
     """Nothing to run cannot have written; ``ast.parse`` of "" is an empty module."""
     assert rules.script_may_write("") is False
+
+
+def test_the_read_only_builtin_set_is_the_real_builtins():
+    """The set is derived by subtraction, so a non-builtin name added to the allowlist
+    without being listed as a collection accessor would become an accepted bare call."""
+    real_builtins = {n for n in rules.READ_ONLY_CALLS if hasattr(builtins, n)}
+    accessors = {n for n in rules.READ_ONLY_CALLS if not hasattr(builtins, n)}
+
+    assert real_builtins == set(rules._READ_ONLY_BUILTINS)
+    assert accessors == set(rules._COLLECTION_ACCESSORS)
 
 
 def test_an_unparseable_script_is_refused_by_both_modes_with_one_sentence(

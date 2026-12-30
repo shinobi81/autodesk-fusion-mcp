@@ -1463,8 +1463,10 @@ def _bound_names(tree: ast.AST) -> set[str]:
     """Every name *tree* binds, defines, imports or shadows.
 
     A bare ``ast.Name`` call is only safe when the name still means its builtin, so
-    any name the script binds anywhere disqualifies it - an alias like
-    ``get = app.activeDocument.deleteMe`` must not be matched against the allowlist.
+    any name the script binds anywhere disqualifies it - a shadowed builtin like
+    ``sorted = app.activeDocument.deleteMe`` must not be matched against the allowlist.
+    Imports and class definitions are included for the contract's sake even though
+    ``script_may_write`` rejects both before ``bound`` is consulted.
     """
     bound: set[str] = set()
     for node in ast.walk(tree):
@@ -1539,10 +1541,11 @@ def script_may_write(code: str) -> bool:
     (including ``**kwargs``) or star argument (``key=`` hands a callback to the
     callee); a decorator (the decorator expression is itself called, with the function
     as its argument); a class definition (its body can bind arbitrary callables under
-    allowlisted attribute names); an import (module code runs); a bare name that is not
-    an untouched builtin (an alias such as ``get = app.activeDocument.deleteMe`` is not
-    ``get`` the collection accessor); and an unbound read-only name that appears as a
-    value rather than the callee of a safe call (so it was passed around or captured).
+    allowlisted attribute names); an import (module code runs); a call whose bare-name
+    callee is not an untouched builtin (a shadowed name such as
+    ``sorted = app.activeDocument.deleteMe`` does not call the builtin); and an unbound
+    read-only name that appears as a value rather than the callee of a safe call (so it
+    was passed around or captured).
     A ``del`` of a *local name* is read-only, and a local name read back is just a
     local: neither can reach the design.
 
