@@ -77,13 +77,17 @@ def failure_envelope(
     hints: list[str] | None = None,
     traceback_text: str = "",
 ) -> dict:
-    """Build the full failure envelope both transports return as tool data."""
+    """Build the five-field failure envelope returned as tool data.
+
+    Both transports use it for a ``report_issue`` failure; the package also uses it
+    to shape the journal record for a delivery that raised.
+    """
     return {
         "ok": False,
         "error_kind": str(error_kind),
         "error_message": str(error_message),
         "hints": list(hints or []),
-        "traceback": str(traceback_text),
+        "traceback": str(traceback_text or ""),
     }
 
 
@@ -98,7 +102,7 @@ def error_fields(
         "error_kind": str(error_kind),
         "error_message": str(error_message),
         "hints": list(hints or []),
-        "traceback": str(traceback_text),
+        "traceback": str(traceback_text or ""),
     }
 
 
@@ -165,15 +169,22 @@ def bridge_result(envelope: object) -> dict | DeliveryFailure:
 
 
 def _record_error(
-    reporting_module: Any, name: str, params: dict, envelope: dict
+    reporting_module: Any,
+    name: str,
+    params: dict,
+    envelope: dict,
+    *,
+    traceback_text: str | None = None,
 ) -> None:
+    if traceback_text is None:
+        traceback_text = str(envelope.get("traceback") or "")
     reporting_module.record(
         name,
         params,
         error_kind=str(envelope.get("error_kind") or ""),
         error_message=str(envelope.get("error_message") or ""),
         hints=list(envelope.get("hints") or []),
-        traceback_text=str(envelope.get("traceback") or ""),
+        traceback_text=traceback_text,
     )
 
 
@@ -187,6 +198,7 @@ def dispatch_call(
     report_mode: str | None = None,
     report_lock: Any | None = None,
     error_builder: Callable[[BaseException], dict] | None = None,
+    journal_error_traceback: bool = True,
 ) -> Outcome:
     """Run one routed call through the shared dispatch stages.
 
@@ -196,7 +208,9 @@ def dispatch_call(
     such an exception into the failure record the journal stores - the default is
     :func:`exception_error_fields`; mock mode supplies its own so a raised
     ``FusionError`` keeps its structured kind and the raise reaches its caller through
-    ``Outcome.exception``.
+    ``Outcome.exception``.  ``journal_error_traceback`` keeps the bridge's old split
+    between the returned error record (which carries the traceback) and the journal
+    entry (which does not).
 
     Every call this function answers or fails is journalled once - a refusal, a
     delivery error and a successful reply alike - because the journal is what
@@ -210,7 +224,7 @@ def dispatch_call(
     refusal = gate(name, filtered)
     if refusal is not None:
         if name != "report_issue":
-            _record_error(journal, name, filtered, refusal)
+            _record_error(journal, name, filtered, refusal, traceback_text="")
         return Outcome(result=refusal)
     if name == "report_issue":
         lock = report_lock if report_lock is not None else nullcontext()
@@ -228,7 +242,18 @@ def dispatch_call(
     except Exception as exc:
         builder = error_builder or exception_error_fields
         envelope = builder(exc)
-        _record_error(journal, name, filtered, envelope)
+        journal_traceback = (
+            str(envelope.get("traceback") or "")
+            if journal_error_traceback
+            else ""
+        )
+        _record_error(
+            journal,
+            name,
+            filtered,
+            envelope,
+            traceback_text=journal_traceback,
+        )
         return Outcome(error=envelope, exception=exc)
     if isinstance(delivered, DeliveryFailure):
         _record_error(journal, name, filtered, delivered.envelope)

@@ -2,10 +2,10 @@
 
 Stdlib only: Fusion's embedded interpreter cannot import the package's ``mcp`` or
 ``jsonschema`` wheels, so this module owns the JSON-RPC/HTTP subset and drives the
-canonical tool registry, schema gate, surface formatting and reporting modules.  Every
-non-``ping`` tool command except ``report_issue`` (served in-process) is dispatched
-through :class:`EventBridge` to Fusion's main thread; list, discover and prompt
-metadata is answered on the HTTP handler thread as well.
+canonical tool registry, schema gate, surface formatting, reporting and dispatch
+modules.  Every non-``ping`` tool command except ``report_issue`` (served in-process)
+is dispatched through :class:`EventBridge` to Fusion's main thread; list, discover and
+prompt metadata is answered on the HTTP handler thread as well.
 
 The endpoint serves both protocol eras on one path (``/mcp``):
 
@@ -844,7 +844,9 @@ class StreamableHTTPServer:
         envelope = self._submit({"type": name, "params": params})
         return _dispatch.bridge_result(envelope)
 
-    def _send_command(self, name: str, params: dict) -> tuple[dict | None, dict | None]:
+    def _send_command(
+        self, name: str, params: dict | None
+    ) -> tuple[dict | None, dict | None]:
         """Run one tool call through the shared dispatch, as the bridge transport.
 
         The filter, schema gate, ``report_issue`` interception, journal and envelopes
@@ -858,6 +860,7 @@ class StreamableHTTPServer:
             schema_refusal=_schema_gate.schema_refusal,
             reporting_module=_reporting,
             report_lock=self._report_lock,
+            journal_error_traceback=False,
         )
         return outcome.result, outcome.error
 
