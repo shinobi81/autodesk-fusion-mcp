@@ -372,7 +372,8 @@ def test_timeout_envelopes_keep_distinct_error_kinds_at_the_mcp_surface(
         "and never ran",
         "hints": [
             "The command was cancelled while pending and never ran.",
-            "Nothing was written by this call; retry once the main thread responds.",
+            "Nothing was written by this call.",
+            "Retry once the main thread responds.",
         ],
     }
 
@@ -400,11 +401,12 @@ def test_timeout_envelopes_keep_distinct_error_kinds_at_the_mcp_surface(
         "message": "Command timed out after 30.0s while running; if this was a "
         "mutation, it may still complete and may have applied",
         "hints": [
-            "The command had already started; it was not cancelled and its "
-            "result was discarded.",
-            "If this was a mutation, it may still be running or may already have "
-            "changed the design.",
-            "Call get_scene_info (and the family's verify check) before retrying.",
+            "The command had already started.",
+            "It was not cancelled and its result was discarded.",
+            "If this was a mutation, it may still be running.",
+            "It may already have changed the design.",
+            "Call get_scene_info before retrying.",
+            "Also run the family's verify check.",
         ],
     }
 

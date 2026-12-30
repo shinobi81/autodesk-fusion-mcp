@@ -322,8 +322,8 @@ class EventBridge:
                         "state": state,
                         "hints": [
                             "The command was cancelled while pending and never ran.",
-                            "Nothing was written by this call; retry once the main "
-                            "thread responds.",
+                            "Nothing was written by this call.",
+                            "Retry once the main thread responds.",
                         ],
                         "message": message,
                     }
@@ -333,12 +333,12 @@ class EventBridge:
                     "may_have_applied": True,
                     "state": state,
                     "hints": [
-                        "The command had already started; it was not cancelled "
-                        "and its result was discarded.",
-                        "If this was a mutation, it may still be running or may "
-                        "already have changed the design.",
-                        "Call get_scene_info (and the family's verify check) before "
-                        "retrying.",
+                        "The command had already started.",
+                        "It was not cancelled and its result was discarded.",
+                        "If this was a mutation, it may still be running.",
+                        "It may already have changed the design.",
+                        "Call get_scene_info before retrying.",
+                        "Also run the family's verify check.",
                     ],
                     "message": (
                         f"Command timed out after {timeout}s while {state}; "
