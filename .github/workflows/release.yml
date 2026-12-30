@@ -57,7 +57,10 @@ jobs:
           uv run --no-project python scripts/check_artifacts_ship_addon.py "$zip"
 
       # Scorecard's SBOM check looks for an SBOM among the release assets, so it
-      # is generated from the exact dependency set the wheel resolves.
+      # is generated from the exact dependency set the wheel resolves - runtime only.
+      # `--no-dev` keeps test and lint tools out, and `--no-emit-project` keeps the
+      # project's own `-e .` line out, which CycloneDX otherwise records as an
+      # `unknown` component; `scripts/check_sbom.py` refuses either if a flag is lost.
       # Release assets live in `assets/`, not in `dist/`: `pypi-publish` uploads every
       # file in its packages directory and refuses one that is not a distribution
       # (`InvalidDistribution: Unknown distribution format: 'sbom.cdx.json'`, measured on
@@ -65,10 +68,10 @@ jobs:
       - name: Generate SBOM (CycloneDX)
         run: |
           mkdir -p assets
-          uv export --no-hashes --format requirements-txt -o /tmp/req.txt
-          grep -v '^autodesk-fusion-mcp' /tmp/req.txt > /tmp/req-audited.txt || true
-          uvx --from cyclonedx-bom cyclonedx-py requirements /tmp/req-audited.txt \
+          uv export --frozen --no-hashes --no-dev --no-emit-project --format requirements-txt -o /tmp/req.txt
+          uvx --from cyclonedx-bom==9.0.2 cyclonedx-py requirements /tmp/req.txt \
             --output-format JSON -o assets/sbom.cdx.json
+          uv run --no-project python scripts/check_sbom.py assets/sbom.cdx.json /tmp/req.txt
 
       # SLSA-style provenance for the wheel, sdist and Community Store zip: proves
       # they were built by this workflow from this commit, not uploaded by hand.

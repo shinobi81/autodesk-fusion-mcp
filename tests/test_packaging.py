@@ -1683,6 +1683,82 @@ def test_the_release_builds_checks_and_attaches_the_community_store_zip():
     ) in normalized
 
 
+SBOM_STEP = "Generate SBOM (CycloneDX)"
+SBOM_EXPORT = (
+    "uv export --frozen --no-hashes --no-dev --no-emit-project "
+    "--format requirements-txt -o /tmp/req.txt"
+)
+SBOM_PIN = re.compile(r"uvx --from cyclonedx-bom==(?P<version>\d+\.\d+\.\d+)\b")
+SBOM_CHECK = (
+    "uv run --no-project python scripts/check_sbom.py assets/sbom.cdx.json /tmp/req.txt"
+)
+
+
+def test_the_release_sbom_is_runtime_only_and_checked():
+    """The release SBOM describes the wheel's runtime dependencies, not the
+    development environment.  The export must exclude the dev group and the project
+    itself (whose ``-e .`` line CycloneDX turns into an ``unknown`` component), the
+    CycloneDX version must be pinned exactly, and the generated SBOM must pass the
+    contents check before it is published."""
+    step = _release_step_lines(SBOM_STEP)
+    assert step, "release.yml has no SBOM step"
+    text = "\n".join(step)
+    assert SBOM_EXPORT in text, (
+        "the SBOM export must select only runtime dependencies: "
+        "--no-dev --no-emit-project"
+    )
+    assert "grep -v '^autodesk-fusion-mcp'" not in text
+    pins = SBOM_PIN.findall(text)
+    assert len(pins) == 1, (
+        "the cyclonedx-bom version must be pinned exactly once with ==X.Y.Z, "
+        f"found {pins}"
+    )
+    assert SBOM_CHECK in text
+    assert text.index(SBOM_EXPORT) < text.index("cyclonedx-py requirements")
+    assert text.index("cyclonedx-py requirements") < text.index(SBOM_CHECK)
+
+    workflow = _release_workflow()
+    sbom = workflow.index(f"- name: {SBOM_STEP}")
+    assert sbom < workflow.index("uses: actions/attest-build-provenance@")
+    assert sbom < workflow.index("uses: pypa/gh-action-pypi-publish@")
+    assert sbom < workflow.index("gh release create")
+
+    # Run the export here: a lock that reintroduced a dev package or the project's
+    # editable line would still satisfy the workflow text above only if the command
+    # were changed; this pins what the command actually emits on this tree.
+    completed = subprocess.run(
+        [
+            "uv",
+            "export",
+            "--frozen",
+            "--no-hashes",
+            "--no-dev",
+            "--no-emit-project",
+            "--format",
+            "requirements-txt",
+        ],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    exported = completed.stdout.splitlines()
+    assert not any(line.startswith("-") for line in exported), (
+        "the runtime export must not emit an option line such as -e ."
+    )
+    pinned = {
+        line.split("==", 1)[0].strip().lower()
+        for line in exported
+        if "==" in line and not line.lstrip().startswith("#")
+    }
+    assert {"anyio", "click", "jsonschema", "mcp"} <= pinned
+    dev_tools = {"pytest", "pytest-cov", "hypothesis", "mypy", "ruff", "coverage"}
+    assert not (pinned & dev_tools), (
+        f"dev tools leaked into the runtime export: {sorted(pinned & dev_tools)}"
+    )
+
+
 def _release_step_lines(name: str) -> list[str]:
     """The lines of release.yml's ``- name: <name>`` step, header to the next step."""
     return _step_lines(_release_workflow().splitlines(), name, "- ")
