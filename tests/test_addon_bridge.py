@@ -355,6 +355,8 @@ def test_work_item_state_machine_only_cancels_pending_items():
     claimed.finish()
     assert claimed.state == event_bridge.WorkItem.DONE
     assert claimed.done.is_set()
+    assert claimed.observe_timeout() == event_bridge.WorkItem.DONE
+    assert claimed.state == event_bridge.WorkItem.DONE
 
     abandoned = event_bridge.WorkItem({"type": "extrude"})
     abandoned.finish()
@@ -425,7 +427,7 @@ def test_timeout_on_a_claimed_item_does_not_cancel_it(monkeypatch):
                 thread = threading.Thread(target=bridge.drain_queue, daemon=True)
                 drainers.append(thread)
                 thread.start()
-        wait_results.append(claimed.wait(timeout=5.0))
+            wait_results.append(claimed.wait(timeout=5.0))
 
     app.fireCustomEvent = fire
     try:
@@ -443,11 +445,12 @@ def test_timeout_on_a_claimed_item_does_not_cancel_it(monkeypatch):
         release.set()
         with drain_lock:
             threads = list(drainers)
+            waits = list(wait_results)
         assert len(threads) == 1
         for thread in threads:
             thread.join(timeout=5.0)
             assert not thread.is_alive()
-        assert wait_results and all(wait_results), "barrier wait timed out"
+        assert waits and all(waits), "barrier wait timed out"
         assert handler.commands == [{"type": "extrude"}], (
             "a claimed item must still run after its timeout"
         )
@@ -486,7 +489,7 @@ def test_timeout_on_a_running_item_reports_that_it_may_have_applied():
                 thread = threading.Thread(target=bridge.drain_queue, daemon=True)
                 drainers.append(thread)
                 thread.start()
-        wait_results.append(started.wait(timeout=5.0))
+            wait_results.append(started.wait(timeout=5.0))
 
     app.fireCustomEvent = fire
     try:
@@ -499,16 +502,18 @@ def test_timeout_on_a_running_item_reports_that_it_may_have_applied():
         assert reply["state"] == "running", reply
         hints = " ".join(reply["hints"])
         assert "get_scene_info" in hints, reply
+        assert "if this was a mutation" in reply["message"], reply
         assert "result" not in reply, "the timed-out result must be discarded"
 
         release.set()
         with drain_lock:
             threads = list(drainers)
+            waits = list(wait_results)
         assert len(threads) == 1
         for thread in threads:
             thread.join(timeout=5.0)
             assert not thread.is_alive()
-        assert wait_results and all(wait_results), "handler start wait timed out"
+        assert waits and all(waits), "handler start wait timed out"
         assert handler.commands == [{"type": "extrude"}]
     finally:
         release.set()

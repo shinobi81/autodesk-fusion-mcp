@@ -215,6 +215,7 @@ def test_both_timeout_kinds_have_per_kind_hints():
     assert addon_hints._KIND_HINTS["TIMEOUT"]
     running = addon_hints._KIND_HINTS["TIMEOUT_RUNNING"]
     assert any("may have applied" in hint for hint in running)
+    assert any("if this was a mutation" in hint for hint in running)
     assert any("get_scene_info" in hint for hint in running)
 
 

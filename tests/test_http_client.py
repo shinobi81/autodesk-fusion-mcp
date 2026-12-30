@@ -163,8 +163,8 @@ def test_parse_error_reads_timeout_running_kind():
     text = "\n".join(
         [
             "**extrude** ERROR (TIMEOUT_RUNNING)",
-            "  Command timed out after 30.0s while running; it may still complete "
-            "and may have applied",
+            "  Command timed out after 30.0s while running; if this was a mutation, "
+            "it may still complete and may have applied",
             "  hints:",
             "    - Call get_scene_info before retrying.",
         ]

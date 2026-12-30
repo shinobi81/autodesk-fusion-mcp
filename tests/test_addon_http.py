@@ -397,8 +397,8 @@ def test_timeout_envelopes_keep_distinct_error_kinds_at_the_mcp_surface(
         "error_kind": "TIMEOUT_RUNNING",
         "may_have_applied": True,
         "state": "running",
-        "message": "Command timed out after 30.0s while running; it may still "
-        "complete and may have applied",
+        "message": "Command timed out after 30.0s while running; if this was a "
+        "mutation, it may still complete and may have applied",
         "hints": [
             "The command had already started; it was not cancelled and its "
             "result was discarded.",

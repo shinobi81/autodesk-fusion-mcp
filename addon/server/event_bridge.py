@@ -130,9 +130,15 @@ class WorkItem:
             return True
 
     def start(self) -> None:
-        """CLAIMED -> RUNNING, just before the handler is invoked."""
+        """CLAIMED -> RUNNING, just before the handler is invoked.
+
+        Raises ``INTERNAL_ERROR`` on a non-CLAIMED predecessor: a bad start is a
+        state-machine defect, not an input error.
+        """
         with self._lock:
             if self.state != self.CLAIMED:
+                # Typed as a Refusal so the repo's raise-site kind guard sees the
+                # internal-defect kind; INTERNAL_ERROR here is not an input error.
                 raise _hints.Refusal(
                     "INTERNAL_ERROR",
                     f"cannot start a work item in state {self.state!r}; "
@@ -336,7 +342,8 @@ class EventBridge:
                     ],
                     "message": (
                         f"Command timed out after {timeout}s while {state}; "
-                        "it may still complete and may have applied"
+                        "if this was a mutation, it may still complete and may "
+                        "have applied"
                     ),
                 }
 

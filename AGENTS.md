@@ -266,7 +266,7 @@ exception: `ok: false`, `error_kind`, `error_message`, `hints`, `traceback`.
 "not available since user is restricted") — not a parameter problem, so use an approach
 that does not need that API.
 
-Eight of these say what the caller's next move is:
+Nine of these say what the caller's next move is:
 
 - `NAME_NOT_FOUND` — enumerate the design (`get_scene_info`, `list_components`), then retry
   by name; for a CAM name, `cam_list_setups` then `cam_list_operations`, since no scene
@@ -286,6 +286,10 @@ Eight of these say what the caller's next move is:
 - `UNAUTHORIZED` — the add-in requires the token and this request did not present it
   (`Authorization: Bearer <token>`): run `autodesk-fusion-mcp --init-token` (once),
   then restart the add-in. Nothing was dispatched, so no design state changed.
+- `TIMEOUT_RUNNING` — the command was already claimed or running when the bridge gave
+  up, so it may have applied: run `get_scene_info` (and the family's verify check)
+  before retrying. `TIMEOUT` means it was cancelled while pending and never ran, so it
+  is safe to retry once the main thread responds.
 
 Seven measured behaviours, worth reading instead of guessing:
 

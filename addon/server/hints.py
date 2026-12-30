@@ -738,11 +738,13 @@ _RULES: list[tuple[str, str, list[str]]] = [
 #: Twenty-three entries: the thirteen kinds ``_RULES`` returned before the six were
 #: added, plus ``UNKNOWN``, plus the six new ones, plus ``BODY_AMBIGUOUS``, plus
 #: ``UNAUTHORIZED``, plus ``TIMEOUT_RUNNING``.  ``FUSION_REFUSED`` is the easy one to
-#: drop - the first draft of
-#: this plan did, and the guard's ``kind in _KNOWN_KINDS`` assertion would have failed
-#: on every ``FUSION_REFUSED`` refusal until someone noticed.  ``UNAUTHORIZED`` never
-#: comes from ``_RULES`` at all: it is typed by the HTTP bearer gate and the add-in's
-#: start-up refusals (``addon/server/token.py``), which no regex sees.
+#: drop - the first draft of this plan did, and the guard's ``kind in _KNOWN_KINDS``
+#: assertion would have failed on every ``FUSION_REFUSED`` refusal until someone
+#: noticed.  ``UNAUTHORIZED`` never comes from ``_RULES`` at all: it is typed by the
+#: HTTP bearer gate and the add-in's start-up refusals (``addon/server/token.py``),
+#: which no regex sees.  ``TIMEOUT_RUNNING`` is typed by the bridge timeout path
+#: (``addon/server/event_bridge.py``) and has no ``_RULES`` entry either, so
+#: ``classify`` never produces it.
 _KNOWN_KINDS: frozenset[str] = frozenset(
     {
         "AXIS_OUT_OF_PLANE",
@@ -815,9 +817,8 @@ _KIND_HINTS: dict[str, tuple[str, ...]] = {
     ),
     "TIMEOUT_RUNNING": (
         "The command had already started when the bridge timed out; it was not "
-        "cancelled and may have applied.",
-        "If this was a mutation, call get_scene_info (and the family's verify check) "
-        "before retrying.",
+        "cancelled, and if this was a mutation it may have applied.",
+        "Call get_scene_info (and the family's verify check) before retrying.",
     ),
     "UNAUTHORIZED": (
         "The add-in requires a token this caller did not present.",
