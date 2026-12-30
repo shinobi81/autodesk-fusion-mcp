@@ -19,18 +19,23 @@ joined on top.
 
 ## What's new
 
-### 0.24.0 — 2026-12-29
+### 0.25.0 — 2026-12-30
 
-- **The deprecated stdio sidecar and its transport are gone.** The add-in starts only
-  its embedded Streamable HTTP endpoint at `http://127.0.0.1:9877/mcp`, and the CLI
-  has no live server mode: the mock fixture, add-in installer, token and help
-  commands remain ([docs/DEPRECATIONS.md](docs/DEPRECATIONS.md)).
-- **`create_base_flange`**, the 107th tool, makes a sheet-metal body from a closed
-  sketch profile, and **`save_document`** takes an optional `as_name` to branch a named
-  copy and keep working on it.
-- **Fusion's editable-document limit is named** when a save fails with
-  `3 : Failed to get temporary file`, with hints for freeing a slot (10 editable
-  documents at once on the free/personal plan).
+- **Bridge timeouts are explicit and timing-aware.** `TIMEOUT` now means a still-queued
+  command was cancelled (`may_have_applied: false`); a command that had started shows
+  `TIMEOUT_RUNNING` with `may_have_applied: true` and a verify-first hint. The bridge
+  waits up to 10 s in the queue, gives a started command its own 30 s execution budget,
+  reports `queued_s`/`elapsed_s`, and scales CAM waits to leave room for snapshots.
+- **`health` answers while a command is executing.** The bridge watchdog returns
+  `busy: true`, `current_command`, `elapsed_s`, `queue_depth` and
+  `main_thread_answered: false` instead of timing out behind a long command; idle
+  health still proves the main thread, and `scripts/health_check.py` reports the new
+  fields.
+- **Re-entrancy and fail-closed guards.** A handler pumping `adsk.doEvents()` can no
+  longer run a second command nested inside the first, each drain pass is bounded (1 s /
+  64 items), `execute_code`'s `read_only` gate fails closed on imports, decorators,
+  class definitions, keyword arguments and shadowed names, and a script's `SystemExit`
+  is a typed `SCRIPT_ERROR` instead of unwinding Fusion's event callback.
 
 Older releases are in [CHANGELOG.md](CHANGELOG.md).
 
@@ -58,7 +63,7 @@ without a shell; Option B installs the add-in from the pinned tag with `uvx`.
 
 ```bash
 # 1. Copy the add-in into Fusion's AddIns folder — from the pinned tag, no clone
-uvx --from 'git+https://github.com/shinobi81/autodesk-fusion-mcp@v0.24.0' autodesk-fusion-mcp --install-addon
+uvx --from 'git+https://github.com/shinobi81/autodesk-fusion-mcp@v0.25.0' autodesk-fusion-mcp --install-addon
 
 # 2. In Fusion: Shift+S → Add-Ins → AutodeskFusionMCP → Run
 #    The TEXT COMMANDS window should show:

@@ -4,8 +4,8 @@
 
 | Version | Supported |
 | ------- | --------- |
-| 0.24.x  | Yes       |
-| < 0.24  | No        |
+| 0.25.x  | Yes       |
+| < 0.25  | No        |
 
 This project is pre-1.0: fixes land on `main` and are released as tags. Releases from
 0.16.0 publish to PyPI as `autodesk-fusion-mcp`; the 0.1.0 that was published under the

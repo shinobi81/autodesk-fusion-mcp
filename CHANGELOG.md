@@ -7,6 +7,86 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 Versions before 0.3.0 use the shared date 2026-11-01, the day this project was tagged
 and published; they are the fork history.
 
+## [0.25.0] - 2026-12-30
+
+A **minor**: #368 gives a bridge timeout that already started its own kind,
+`TIMEOUT_RUNNING`, so `TIMEOUT` no longer classifies every bridge timeout - a caller
+branching on the old `TIMEOUT` meaning has to read the new kind (the minor row's "an
+`error_kind` that was already classified, renamed or repurposed"). The rest of the
+range is patch: #370 adds `health` reply keys (`busy`, `main_thread_answered`,
+`current_command`, `elapsed_s`) and reports the split queue/execution budgets as
+`queued_s`/`elapsed_s` (a key added; the timeout defect fixed), #369 guards
+`drain_queue` against `doEvents` re-entrancy and bounds a drain pass, #365 turns a
+script's `SystemExit` into a `SCRIPT_ERROR` refusal instead of escaping the bridge (a
+refusal typed where it used to escape or answer `UNKNOWN`), #364 makes `execute_code`'s
+`read_only` gate fail closed (a wrong `read_only: true` replaced by the answer the
+call promised), #367 and #366 share the transport dispatch and split reporting
+without a contract change, and #363 fixes the release SBOM to the runtime closure;
+PRs #366 and #367 would be `none` alone.
+
+### Added
+
+- **A bridge timeout says whether the command may have applied** (#368). `WorkItem`
+  carries a locked `PENDING -> CLAIMED -> RUNNING -> DONE` state machine (`CANCELLED`
+  only from `PENDING`). A timeout that cancels a still-`PENDING` item answers
+  `TIMEOUT` with `may_have_applied: false` and `state: pending`; a `CLAIMED`/`RUNNING`
+  item keeps running, its result is discarded, and the reply carries the new
+  `TIMEOUT_RUNNING` kind, `may_have_applied: true`, the observed state and
+  verify-before-retry hints. `stop()` cancels only queued `PENDING` items.
+- **The bridge splits queue and execution time** (#370). `submit(command,
+  timeout=30.0, queue_timeout=None)` waits `queue_timeout` (default `min(timeout,
+  10 s)`) for the item to start, then gives execution the `timeout` budget measured
+  from its start (worst case 40 s, inside the client's 45 s). Both timeout envelopes
+  carry `queued_s` and `elapsed_s` and state them in the message. CAM generation waits
+  scale to the remaining execution budget minus a 5 s snapshot reserve
+  (`_generation_wait_timeout`), and the timeout hint names the bound actually used.
+- **`health` answers from a bridge watchdog while a command executes** (#370). A
+  running command yields `busy: true`, `current_command`, `elapsed_s`, `queue_depth`,
+  `main_thread_answered: false` and cached `app_version`/`active_document` without
+  queueing; idle `health` still runs on the main thread and adds `busy: false`,
+  `main_thread_answered: true`. `scripts/health_check.py` reports the fields while
+  keeping its exit codes, and the HTTP client parses decimal fields as floats.
+
+### Changed
+
+- **A handler pumping `adsk.doEvents()` cannot re-enter `drain_queue`** (#369). A
+  non-blocking drain lock makes the nested `notify` return immediately, and each pass
+  is bounded by 1 s (`DRAIN_BUDGET_S`) and 64 items (`DRAIN_MAX_ITEMS`, checked
+  between items so one long command still finishes), leaving the remainder for the
+  next `notify` or the 200 ms timer. The fake runtime's `doEvents` now delivers
+  `notify` to registered custom-event handlers instead of being a no-op.
+
+### Fixed
+
+- **`execute_code` fails closed on read-only classification** (#364). Imports,
+  decorators, class definitions (and the three-argument `type()` form), keyword and
+  star call arguments and calls through aliases or shadowed names now answer may
+  write and earn no `read_only: true`; bare read-only names must be untouched Python
+  builtins in callee position. Handler and mock tests cover the bypasses, and
+  `docs/TOOLS.md` records the live probe (#325).
+- **A script's `SystemExit` no longer escapes the bridge** (#365). `execute_code`
+  catches `BaseException` and turns `SystemExit`, `KeyboardInterrupt` and
+  `GeneratorExit` into a `SCRIPT_ERROR` refusal with the namespace and may-write
+  hints; `drain_queue` records any remaining `BaseException` as `INTERNAL_ERROR` on
+  the item, and `submit` answers the typed envelope with hints instead of raising (or
+  vanishing under `-O`) on a `None` result.
+- **The release SBOM lists runtime dependencies only** (#363). `release.yml` exports
+  the runtime closure with `--no-hashes --no-dev --no-emit-project` and checks it
+  with `scripts/check_sbom.py`, so test and lint tools and the project's own `-e .`
+  line no longer appear.
+
+### Under the hood
+
+- **Shared transport dispatch** (#367). Mock mode and the HTTP endpoint now share
+  `addon/server/dispatch.py` for schema-declared `None` filtering, schema gate
+  refusals, journaling, `report_issue` interception and failure envelopes, with
+  parity tests over both adapters. No contract change.
+- **Reporting split into focused modules** (#366). `addon/server/reporting.py`
+  becomes the unchanged public facade over `reporting_journal`, `reporting_scrub`,
+  `reporting_draft`, `reporting_filing` and `reporting_surface`; scrubbing an
+  already-scrubbed field stays unchanged and the network-isolation tests pin the
+  filing module's seams.
+
 ## [0.24.0] - 2026-12-29
 
 A **minor**: #315 adds the `create_base_flange` tool (the minor row's "a tool added"
@@ -2056,6 +2136,7 @@ left as the tag shipped it, and this paragraph is the correction.
 - First tagged release: the MCP server, the Fusion add-in, 90+ tools, mock mode, and
   the structured error envelope (`ok`, `error_kind`, `hints`, `traceback`).
 
+[0.25.0]: https://github.com/shinobi81/autodesk-fusion-mcp/compare/v0.24.0...v0.25.0
 [0.24.0]: https://github.com/shinobi81/autodesk-fusion-mcp/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/shinobi81/autodesk-fusion-mcp/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/shinobi81/autodesk-fusion-mcp/compare/v0.21.0...v0.22.0
