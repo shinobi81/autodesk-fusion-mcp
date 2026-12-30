@@ -30,9 +30,10 @@ locates the running add-in's bridge and invokes ``reload_handler`` on Fusion's m
 thread.
 
 ``reload_handler`` re-executes ``RELOAD_ORDER``: the sibling modules a handler module
-imports at module scope, the canonical MCP surface modules (``tools``, ``schema_gate``,
-``mcp_surface``, ``reporting``), then ``COMMAND_MODULES``, that list being base first
-and ``command_handler`` last.  It does **not** reload ``event_bridge``,
+imports at module scope, the canonical MCP surface and dispatch modules (``tools``,
+``schema_gate``, ``mcp_surface``, ``reporting``, ``dispatch``), then
+``COMMAND_MODULES``, that list being base first and ``command_handler`` last.  It
+does **not** reload ``event_bridge``,
 ``http_server`` or ``token`` (nor the entry module ``AutodeskFusionMCP.py``): a
 change in any of them still needs the add-in stopped and restarted.
 """
@@ -80,13 +81,15 @@ RELOAD_ORDER: tuple[str, ...] = (
     # ``handler_cam`` imports this at module scope, so a reload has to re-execute it
     # too - otherwise an edit to the tool JSON keeps serving the loaded copy.
     "cam_tool",
-    # The canonical MCP surface: tools/schema_gate/mcp_surface/reporting are read by the
-    # embedded HTTP endpoint, and tools/schema_gate also by the package's mock mode.
-    # embedded HTTP server module itself is not reloaded - it needs an add-in restart.
+    # The canonical MCP surface and dispatch: tools/schema_gate/mcp_surface/reporting/
+    # dispatch are read by the embedded HTTP endpoint, and tools/schema_gate/dispatch
+    # also by the package's mock mode. The embedded HTTP server module itself is not
+    # reloaded - it needs an add-in restart.
     "tools",
     "schema_gate",
     "mcp_surface",
     "reporting",
+    "dispatch",
     *COMMAND_MODULES,
 )
 

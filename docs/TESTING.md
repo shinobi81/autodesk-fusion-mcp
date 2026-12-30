@@ -171,6 +171,14 @@ wrong-scheme headers all 401 before dispatch, loopback parity, startup refusal a
 token value in logs), and `tests/test_http_client.py` drives the real HTTP endpoint from
 the package client side (bearer auth, typed tool errors, `health`/audit field parsing).
 
+**The transport dispatch is shared and parity-tested.** `addon/server/dispatch.py`
+owns the argument filter, schema gate, `report_issue` interception, journal and
+failure envelopes used by both `server._send` and the add-in's `_send_command`.
+`tests/test_dispatch.py` drives both adapters over `None` filtering, schema refusals,
+refused/failed/intercepted `report_issue`, delivery errors and success journaling;
+`tests/test_shared_tables.py` pins the package shim to the canonical objects, and
+`tests/test_addon_importable.py` imports it without `adsk`.
+
 ## Checking the running add-in
 
 The add-in loads `command_handler` from the checkout and keeps it in memory, so a
@@ -193,10 +201,11 @@ anything, and goes no further unless the path is this checkout's
 passed `--check` it then sends one `execute_code` call that finds the running add-in
 bridge and invokes `reload_handler`, which re-executes the modules in `RELOAD_ORDER` -
 the sibling modules a handler module imports at module scope, the canonical MCP surface
-modules (`tools`, `schema_gate`, `mcp_surface`, `reporting`), then the command modules
-`COMMAND_MODULES` lists, `command_handler` last - and prints that list, then the line
-naming the modules it does not reload; `--check` re-executes nothing, so it prints
-neither. It then compares the running class's **method names**, read up its `__mro__`,
+modules (`tools`, `schema_gate`, `mcp_surface`, `reporting`, `dispatch`), then the
+command modules `COMMAND_MODULES` lists, `command_handler` last - and prints that
+list, then the line naming the modules it does not reload; `--check` re-executes
+nothing, so it prints neither. It then compares the running class's **method
+names**, read up its `__mro__`,
 with the methods the command modules declare. `COMMAND_MODULES` is the one list of
 command modules, and `tests/test_reload_addin.py` fails if the add-in's copy of the
 reload order drifts from the script's, or if a module that declares commands is in

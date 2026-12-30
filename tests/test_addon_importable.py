@@ -175,13 +175,14 @@ def test_the_bridge_imports_without_adsk(tmp_path):
 
 
 def test_the_canonical_mcp_modules_import_without_adsk(tmp_path):
-    """The canonical MCP surface and embedded HTTP endpoint import without adsk."""
+    """The canonical MCP surface, dispatch and embedded HTTP endpoint import clean."""
     result = _import_in_subprocess(
         tmp_path,
         "addon.server.tools",
         "addon.server.schema_gate",
         "addon.server.mcp_surface",
         "addon.server.reporting",
+        "addon.server.dispatch",
         "addon.server.http_server",
     )
 

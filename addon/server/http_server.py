@@ -2,10 +2,10 @@
 
 Stdlib only: Fusion's embedded interpreter cannot import the package's ``mcp`` or
 ``jsonschema`` wheels, so this module owns the JSON-RPC/HTTP subset and drives the
-canonical tool registry, schema gate, surface formatting and reporting modules.  Every
-non-``ping`` tool command except ``report_issue`` (served in-process) is dispatched
-through :class:`EventBridge` to Fusion's main thread; list, discover and prompt
-metadata is answered on the HTTP handler thread as well.
+canonical tool registry, schema gate, surface formatting, reporting and dispatch
+modules.  Every non-``ping`` tool command except ``report_issue`` (served in-process)
+is dispatched through :class:`EventBridge` to Fusion's main thread; list, discover and
+prompt metadata is answered on the HTTP handler thread as well.
 
 The endpoint serves both protocol eras on one path (``/mcp``):
 
@@ -49,6 +49,7 @@ from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import cast
 
+from . import dispatch as _dispatch
 from . import get_logger
 from . import hints as _hints
 from . import mcp_surface as _surface
@@ -836,104 +837,32 @@ class StreamableHTTPServer:
                 "isError": True,
             }
 
-    def _send_command(self, name: str, params: dict) -> tuple[dict | None, dict | None]:
-        spec = _tools.get_tool_by_name(name) or {}
-        declared = set((spec.get("inputSchema") or {}).get("properties") or ())
-        params = {
-            key: value
-            for key, value in params.items()
-            if value is not None or key not in declared
-        }
-        refusal = _schema_gate.schema_refusal(name, params)
-        if refusal is not None:
-            if name != "report_issue":
-                _reporting.record(
-                    name,
-                    params,
-                    error_kind=str(refusal["error_kind"]),
-                    error_message=str(refusal["error_message"]),
-                    hints=list(refusal["hints"]),
-                )
-            return refusal, None
-        if name == "report_issue":
-            with self._report_lock:
-                try:
-                    result = _reporting.handle(params)
-                except Exception as exc:
-                    result = {
-                        "ok": False,
-                        "error_kind": "INTERNAL_ERROR",
-                        "error_message": str(exc) or type(exc).__name__,
-                        "hints": list(_hints._KIND_HINTS["INTERNAL_ERROR"]),
-                        "traceback": traceback.format_exc(),
-                    }
-            return result, None
-        try:
-            envelope = self._submit({"type": name, "params": params})
-        except Exception as exc:
-            failed_kind, failed_hints = _hints.classify(exc)
-            message = str(exc) or type(exc).__name__
-            _reporting.record(
-                name,
-                params,
-                error_kind=failed_kind,
-                error_message=message,
-                hints=list(failed_hints),
-            )
-            return None, {
-                "error_kind": failed_kind,
-                "error_message": message,
-                "hints": list(failed_hints),
-                "traceback": traceback.format_exc(),
-            }
-        if not isinstance(envelope, dict):
-            message = (
-                f"bridge returned a non-object response: {type(envelope).__name__}"
-            )
-            hints = list(_hints._KIND_HINTS["INTERNAL_ERROR"])
-            _reporting.record(
-                name,
-                params,
-                error_kind="INTERNAL_ERROR",
-                error_message=message,
-                hints=hints,
-            )
-            return None, {
-                "error_kind": "INTERNAL_ERROR",
-                "error_message": message,
-                "hints": hints,
-                "traceback": "",
-            }
-        if envelope.get("status") == "error":
-            message = str(envelope.get("message") or "Unknown error")
-            error_kind = envelope.get("error_kind")
-            raw_hints = envelope.get("hints")
-            if not error_kind:
-                classified_kind, classified_hints = _hints.classify(message)
-                error_kind = classified_kind
-                if raw_hints is None:
-                    raw_hints = classified_hints
-            error_hints = list(raw_hints or [])
-            traceback_text = str(envelope.get("traceback") or "")
-            _reporting.record(
-                name,
-                params,
-                error_kind=str(error_kind),
-                error_message=message,
-                hints=error_hints,
-                traceback_text=traceback_text,
-            )
-            return None, {
-                "error_kind": str(error_kind),
-                "error_message": message,
-                "hints": error_hints,
-                "traceback": traceback_text,
-            }
-        result = envelope.get("result", {})
-        if not isinstance(result, dict):
-            result = {"value": result}
-        _reporting.record(name, params, result=result)
-        return result, None
+    def _bridge_deliver(
+        self, name: str, params: dict
+    ) -> dict | _dispatch.DeliveryFailure:
+        """Submit one command to the bridge and unwrap its envelope."""
+        envelope = self._submit({"type": name, "params": params})
+        return _dispatch.bridge_result(envelope)
+
+    def _send_command(
+        self, name: str, params: dict | None
+    ) -> tuple[dict | None, dict | None]:
+        """Run one tool call through the shared dispatch, as the bridge transport.
+
+        The filter, schema gate, ``report_issue`` interception, journal and envelopes
+        are the add-in's canonical ``dispatch.py``; this adapter supplies bridge
+        delivery and its ``(result, error)`` convention.
+        """
+        outcome = _dispatch.dispatch_call(
+            name,
+            params,
+            deliver=self._bridge_deliver,
+            schema_refusal=_schema_gate.schema_refusal,
+            reporting_module=_reporting,
+            report_lock=self._report_lock,
+            journal_error_traceback=False,
+        )
+        return outcome.result, outcome.error
 
     def _resource_fetch(
         self, command: str, params: dict | None = None

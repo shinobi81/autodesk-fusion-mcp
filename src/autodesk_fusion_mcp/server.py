@@ -8,7 +8,6 @@ and ``--install-addon`` / ``--init-token`` remain one-shot commands.
 """
 
 import logging
-import traceback
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import TypedDict
@@ -19,8 +18,7 @@ import mcp.types as types
 from mcp.server import Server, ServerRequestContext
 from mcp.shared.exceptions import MCPError
 
-from . import _mcp_surface, _schema_gate, _token, addon_install, reporting
-from . import hints as _hints
+from . import _dispatch, _mcp_surface, _schema_gate, _token, addon_install, reporting
 from .errors import FusionError
 from .http_client import format_endpoint
 from .mock import mock_command
@@ -50,89 +48,42 @@ def _deliver(mode: str, command_type: str, params: dict) -> dict:
     return mock_command(command_type, params)
 
 
+def _error_envelope(exc: BaseException) -> dict:
+    """The failure record mock mode's journal stores for a delivery that raised."""
+    if isinstance(exc, FusionError):
+        return _dispatch.failure_envelope(
+            exc.error_kind, str(exc), exc.hints, exc.traceback
+        )
+    return _dispatch.failure_envelope("INTERNAL_ERROR", str(exc))
+
+
 def _send(mode: str, command_type: str, params: dict | None = None) -> dict:
-    """Route a command through mock mode, journalling it.
+    """Route a command through mock mode via the shared dispatch, journalling it.
 
-    The tool's schema is enforced first, so mock sees no arguments it declares
-    invalid.  ``params=None`` is what some callers pass; validating it as
-    ``None`` against the schema's ``{"type": "object"}`` would refuse ``ping``,
-    so it is normalised to ``{}`` before validation.  An explicit ``null`` for a
-    declared optional property means the same as omitting it, so that ``None`` is
-    dropped and the handler's default applies; a required property left ``null`` is
-    still refused as missing.  Only declared keys are dropped: an undeclared key
-    stays in the call, so ``additionalProperties: false`` still refuses it by name
-    however its value is spelled.
-
-    Every call this function answers or fails is journalled once — the refusal, the
-    error and the successful reply alike — because the journal is what
-    ``report_issue`` prints to the human.  ``report_issue`` itself is the one
-    exception, on the refusal path as much as on the draft one.
+    The filter, schema gate, ``report_issue`` interception, journal and envelopes are
+    the add-in's canonical ``dispatch.py``; this adapter supplies mock mode's
+    delivery and converts the outcome to mock mode's return-or-raise convention.
     """
-    if params is None:
-        params = {}
-    spec = get_tool_by_name(command_type) or {}
-    declared = set((spec.get("inputSchema") or {}).get("properties") or ())
-    params = {
-        name: value
-        for name, value in params.items()
-        if value is not None or name not in declared
-    }
-    refusal = _schema_refusal(command_type, params)
-    if refusal is not None:
-        # Fusion never saw this call and it is still part of the story a report tells:
-        # the arguments are what the agent tried, and the message is why it stopped.
-        # A refused `report_issue` is the exception: its arguments are the agent's own
-        # prose, which journalling would put into the next draft's steps.
-        if command_type != "report_issue":
-            reporting.record(
-                command_type,
-                params,
-                error_kind=str(refusal["error_kind"]),
-                error_message=str(refusal["error_message"]),
-                hints=list(refusal["hints"]),
-            )
-        return refusal
-    if command_type == "report_issue":
-        # Intercepted after the gate and before the mode split, so each mode journals
-        # its own calls and the draft is built from them — mock mode rehearses the
-        # whole two-phase flow with no repository behind it. (The `mock._DISPATCH`
-        # entry serves callers that go straight to `mock_command`; an MCP client takes
-        # this branch.) Never journalled itself: a report must not become a step of the
-        # next draft.
-        try:
-            return reporting.handle(params, mode=mode)
-        except Exception as exc:
-            # The one route that never touches Fusion, and so the one place a raise
-            # must not reach `call_tool`'s generic handler: that answers a generic
-            # error result for a call this route never sent to Fusion. The traceback
-            # is the one the hint tells the human to report, and a bare exception
-            # carries no text, so its type name stands in for one.
-            return {
-                "ok": False,
-                "error_kind": "INTERNAL_ERROR",
-                "error_message": str(exc) or type(exc).__name__,
-                "hints": list(_hints._KIND_HINTS["INTERNAL_ERROR"]),
-                "traceback": traceback.format_exc(),
-            }
-    try:
-        result = _deliver(mode, command_type, params)
-    except FusionError as exc:
-        reporting.record(
-            command_type,
-            params,
-            error_kind=exc.error_kind,
-            error_message=str(exc),
-            hints=exc.hints,
-            traceback_text=exc.traceback,
+    outcome = _dispatch.dispatch_call(
+        command_type,
+        params,
+        deliver=lambda command, values: _deliver(mode, command, values),
+        schema_refusal=_schema_refusal,
+        reporting_module=reporting,
+        report_mode=mode,
+        error_builder=_error_envelope,
+    )
+    if outcome.exception is not None:
+        raise outcome.exception
+    if outcome.error is not None:
+        return _dispatch.failure_envelope(
+            str(outcome.error.get("error_kind") or "UNKNOWN"),
+            str(outcome.error.get("error_message") or ""),
+            list(outcome.error.get("hints") or []),
+            str(outcome.error.get("traceback") or ""),
         )
-        raise
-    except Exception as exc:
-        reporting.record(
-            command_type, params, error_kind="INTERNAL_ERROR", error_message=str(exc)
-        )
-        raise
-    reporting.record(command_type, params, result=result)
-    return result
+    assert outcome.result is not None
+    return outcome.result
 
 
 def _wire_blocks(content: list[dict]) -> list[types.ContentBlock]:
