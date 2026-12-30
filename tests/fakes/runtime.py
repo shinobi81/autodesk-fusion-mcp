@@ -566,6 +566,16 @@ def _primitives() -> types.ModuleType:
     return importlib.import_module("tests.fakes.bodies")
 
 
+def _pump_events() -> None:
+    """Fusion's main-thread pump: deliver registered fake custom events.
+
+    With no ``EventBridge`` registered this is a no-op (most handler tests).  A
+    handler that calls ``adsk.doEvents()`` while a bridge is live re-enters the
+    bridge's ``drain_queue`` the way Fusion's event pump does.
+    """
+    FakeApplication.pump_all_custom_events()
+
+
 def install() -> None:
     """Point the add-in's one import site at the fake API.
 
@@ -659,7 +669,7 @@ def install() -> None:
     fusion_api.core = core
     fusion_api.fusion = fusion
     fusion_api.cam = cam
-    fusion_api.doEvents = lambda: None
+    fusion_api.doEvents = _pump_events
 
 
 @contextmanager

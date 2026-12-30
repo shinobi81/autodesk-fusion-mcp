@@ -68,6 +68,27 @@ class StubBridge:
         self.drained += 1
 
 
+def _pump_registered_events(app):
+    """Deliver ``notify(None)`` the way Fusion's main-thread event pump does."""
+    for event in list(app.events):
+        for event_handler in list(event.handlers):
+            event_handler.notify(None)
+
+
+def _count_bridge_notifies(monkeypatch, app):
+    """Record ``notify`` calls reaching the bridge handler registered on *app*."""
+    (event_handler,) = app.events[0].handlers
+    deliveries = []
+    original_notify = event_handler.notify
+
+    def notify(args):
+        deliveries.append(args)
+        original_notify(args)
+
+    monkeypatch.setattr(event_handler, "notify", notify)
+    return deliveries
+
+
 def test_health_is_queued_where_ping_is_answered_on_the_spot():
     """The whole point of ``health``: it reaches the main thread, or it does not answer.
 
@@ -606,3 +627,286 @@ def test_stopping_with_an_already_cancelled_item_is_a_no_op():
         assert item.done.is_set()
     finally:
         bridge.stop()
+
+
+def test_do_events_during_a_command_does_not_run_a_queued_command_nested(monkeypatch):
+    """A handler pumping events must not nest the next queued command inside it.
+
+    ``adsk.doEvents()`` on the main thread pumps Fusion's event queue, which runs the
+    bridge's own CustomEvent handler -> ``notify`` -> ``drain_queue``.  Without a
+    re-entrancy guard the outer pass pops the next queued item and runs it mid-command,
+    breaking FIFO order and leaving the outer command's state polluted.
+    """
+    app = FakeApplication()
+    order = []
+
+    class ReentrantHandler(Handler):
+        def execute_command(self, command):
+            self.commands.append(command)
+            if command["type"] == "first":
+                order.append("first-start")
+                fusion_api.doEvents()
+                order.append("first-end")
+            else:
+                order.append("second-start")
+                order.append("second-end")
+            return {"ok": True, "ran": command["type"]}
+
+    monkeypatch.setattr(
+        fusion_api, "doEvents", lambda: _pump_registered_events(app), raising=False
+    )
+    handler = ReentrantHandler()
+    bridge = event_bridge.EventBridge(app, handler)
+    deliveries = _count_bridge_notifies(monkeypatch, app)
+    try:
+        first = event_bridge.WorkItem({"type": "first"})
+        second = event_bridge.WorkItem({"type": "second"})
+        bridge._queue.put(first)
+        bridge._queue.put(second)
+
+        bridge.drain_queue()
+    finally:
+        bridge.stop()
+
+    assert len(deliveries) >= 1, "doEvents never re-entered the bridge handler"
+    assert order == ["first-start", "first-end", "second-start", "second-end"]
+    assert handler.commands == [{"type": "first"}, {"type": "second"}]
+    assert first.state == event_bridge.WorkItem.DONE
+    assert second.state == event_bridge.WorkItem.DONE
+
+
+def test_a_nested_command_cannot_land_inside_another_commands_delta_window(monkeypatch):
+    """A nested B would change the design between A's before/after readings.
+
+    Command A reads the state, calls ``doEvents``, then reads it again to compute its
+    delta.  If B can run inside that window the delta reports B's change as A's.
+    """
+    app = FakeApplication()
+    counts = {"bodies": 1}
+    observed = {}
+
+    class SnapshotHandler(Handler):
+        def execute_command(self, command):
+            self.commands.append(command)
+            if command["type"] == "mutate":
+                before = counts["bodies"]
+                fusion_api.doEvents()
+                after = counts["bodies"]
+                observed["delta"] = after - before
+                return {
+                    "ok": True,
+                    "deltas": {"body_count_delta": after - before},
+                }
+            counts["bodies"] += 1
+            return {"ok": True, "body_count": counts["bodies"]}
+
+    monkeypatch.setattr(
+        fusion_api, "doEvents", lambda: _pump_registered_events(app), raising=False
+    )
+    handler = SnapshotHandler()
+    bridge = event_bridge.EventBridge(app, handler)
+    deliveries = _count_bridge_notifies(monkeypatch, app)
+    try:
+        bridge._queue.put(event_bridge.WorkItem({"type": "mutate"}))
+        bridge._queue.put(event_bridge.WorkItem({"type": "other"}))
+
+        bridge.drain_queue()
+    finally:
+        bridge.stop()
+
+    assert len(deliveries) >= 1, "doEvents never re-entered the bridge handler"
+    assert observed["delta"] == 0, "the second command ran inside the first's window"
+    assert counts["bodies"] == 2
+    assert handler.commands == [{"type": "mutate"}, {"type": "other"}]
+
+
+def test_a_second_drain_while_a_pass_is_running_returns_without_running_work(
+    monkeypatch,
+):
+    """A drain call made while another pass holds the bridge must not block or run.
+
+    The first pass is parked inside its handler; a second ``drain_queue()`` runs in a
+    worker thread so a blocking acquire fails the test instead of hanging the suite.
+    It must return without touching the queued item, which stays PENDING until a later
+    pass.  The budget is set to zero so the outer pass stops before the remainder.
+    """
+    monkeypatch.setattr(event_bridge, "DRAIN_BUDGET_S", 0.0, raising=False)
+    app = FakeApplication()
+    started = threading.Event()
+    release = threading.Event()
+    probe_errors: list = []
+    probe_done = threading.Event()
+
+    class BlockingHandler(Handler):
+        def execute_command(self, command):
+            self.commands.append(command)
+            if command["type"] == "first":
+                started.set()
+                assert release.wait(timeout=5.0), "test never released the first item"
+            return {"ok": True, "ran": command["type"]}
+
+    handler = BlockingHandler()
+    bridge = event_bridge.EventBridge(app, handler)
+    first = event_bridge.WorkItem({"type": "first"})
+    second = event_bridge.WorkItem({"type": "second"})
+    bridge._queue.put(first)
+    drainer = threading.Thread(target=bridge.drain_queue, daemon=True)
+    drainer.start()
+
+    def probe_drain():
+        try:
+            bridge.drain_queue()
+        except BaseException as exc:
+            probe_errors.append(exc)
+        finally:
+            probe_done.set()
+
+    probe = threading.Thread(target=probe_drain, daemon=True)
+    try:
+        assert started.wait(timeout=5.0), "first pass never started the first item"
+        bridge._queue.put(second)
+
+        probe.start()
+        probe.join(timeout=2.0)
+
+        assert not probe.is_alive(), (
+            "a second drain blocked while another pass held the bridge"
+        )
+        assert probe_done.is_set()
+        assert probe_errors == []
+        assert handler.commands == [{"type": "first"}]
+        assert second.state == event_bridge.WorkItem.PENDING
+        assert bridge.queue_depth() == 1
+    finally:
+        release.set()
+        drainer.join(timeout=5.0)
+        probe.join(timeout=2.0)
+    try:
+        assert not drainer.is_alive()
+        assert handler.commands == [{"type": "first"}]
+        assert second.state == event_bridge.WorkItem.PENDING
+
+        bridge.drain_queue()
+
+        assert handler.commands == [{"type": "first"}, {"type": "second"}]
+        assert second.state == event_bridge.WorkItem.DONE
+    finally:
+        bridge.stop()
+
+
+def test_a_drain_pass_stops_at_the_budget_and_leaves_the_remainder_queued(monkeypatch):
+    """One pass handles a bounded number of items; later passes pick up the rest."""
+    monkeypatch.setattr(event_bridge, "DRAIN_BUDGET_S", 0.0, raising=False)
+    app = FakeApplication()
+    handler = Handler()
+    bridge = event_bridge.EventBridge(app, handler)
+    items = [event_bridge.WorkItem({"type": f"cmd{i}"}) for i in range(3)]
+    try:
+        for item in items:
+            bridge._queue.put(item)
+
+        bridge.drain_queue()
+
+        assert [c["type"] for c in handler.commands] == ["cmd0"]
+        assert bridge.queue_depth() == 2
+        assert [item.state for item in items] == [
+            event_bridge.WorkItem.DONE,
+            event_bridge.WorkItem.PENDING,
+            event_bridge.WorkItem.PENDING,
+        ]
+
+        bridge.drain_queue()
+        bridge.drain_queue()
+
+        assert [c["type"] for c in handler.commands] == ["cmd0", "cmd1", "cmd2"]
+        assert bridge.queue_depth() == 0
+        assert all(item.state == event_bridge.WorkItem.DONE for item in items)
+    finally:
+        bridge.stop()
+
+
+def test_a_drain_pass_stops_at_the_item_cap_and_leaves_the_remainder_queued(
+    monkeypatch,
+):
+    """The item cap bounds a pass even when the wall-time budget is generous."""
+    monkeypatch.setattr(event_bridge, "DRAIN_BUDGET_S", 60.0, raising=False)
+    monkeypatch.setattr(event_bridge, "DRAIN_MAX_ITEMS", 2, raising=False)
+    app = FakeApplication()
+    handler = Handler()
+    bridge = event_bridge.EventBridge(app, handler)
+    items = [event_bridge.WorkItem({"type": f"cmd{i}"}) for i in range(3)]
+    try:
+        for item in items:
+            bridge._queue.put(item)
+
+        bridge.drain_queue()
+
+        assert [c["type"] for c in handler.commands] == ["cmd0", "cmd1"]
+        assert bridge.queue_depth() == 1
+        assert [item.state for item in items] == [
+            event_bridge.WorkItem.DONE,
+            event_bridge.WorkItem.DONE,
+            event_bridge.WorkItem.PENDING,
+        ]
+
+        bridge.drain_queue()
+
+        assert [c["type"] for c in handler.commands] == ["cmd0", "cmd1", "cmd2"]
+        assert bridge.queue_depth() == 0
+        assert all(item.state == event_bridge.WorkItem.DONE for item in items)
+    finally:
+        bridge.stop()
+
+
+def test_a_single_command_longer_than_the_budget_still_finishes_in_one_pass(
+    monkeypatch,
+):
+    """The budget is checked between items, so one long command runs to DONE."""
+    monkeypatch.setattr(event_bridge, "DRAIN_BUDGET_S", 0.0, raising=False)
+    app = FakeApplication()
+    handler = Handler()
+    bridge = event_bridge.EventBridge(app, handler)
+    item = event_bridge.WorkItem({"type": "slow"})
+    try:
+        bridge._queue.put(item)
+
+        bridge.drain_queue()
+
+        assert item.state == event_bridge.WorkItem.DONE
+        assert item.result == {"ok": True, "ran": "slow"}
+        assert handler.commands == [{"type": "slow"}]
+        assert bridge.queue_depth() == 0
+    finally:
+        bridge.stop()
+
+
+def test_fake_runtime_do_events_pumps_registered_custom_event_handlers():
+    """The fake ``adsk.doEvents`` runs the bridge handler registered on the fake app."""
+    from tests.fakes.runtime import fake_runtime
+
+    with fake_runtime():
+        app = FakeApplication.get()
+        handler = Handler()
+        bridge = event_bridge.EventBridge(app, handler)
+        try:
+            bridge._queue.put(event_bridge.WorkItem({"type": "via-do-events"}))
+
+            fusion_api.doEvents()
+
+            assert handler.commands == [{"type": "via-do-events"}]
+            assert bridge.queue_depth() == 0
+        finally:
+            bridge.stop()
+
+
+def test_fake_runtime_do_events_is_a_no_op_with_no_registered_handler():
+    """Most handler tests never register an event, so doEvents must stay harmless."""
+    from tests.fakes.runtime import fake_runtime
+
+    with fake_runtime():
+        app = FakeApplication.get()
+        assert app.events == []
+
+        fusion_api.doEvents()
+
+        assert app.events == []

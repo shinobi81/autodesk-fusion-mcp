@@ -29,10 +29,20 @@ thread hand-builds a work item, raises the event, and waits on a per-item
 explains most of the system's design:
 
 - **one operation per tool call** — each tool call that reaches Fusion is one
-  work item, and each CustomEvent drains every queued item on the main thread (an
-  item cancelled while PENDING is skipped). The Fusion API is not thread-safe and a
-  long script blocks the queue behind it, so batch scripts risk timeouts or crashes
-  and are not allowed.
+  work item, and each CustomEvent drains queued items on the main thread in bounded
+  passes (see below; an item cancelled while PENDING is skipped). The Fusion API is
+  not thread-safe and a long script blocks the queue behind it, so batch scripts
+  risk timeouts or crashes and are not allowed.
+- **a drain pass is guarded and bounded** — a handler may call `adsk.doEvents()` on
+  the main thread, which pumps Fusion's event queue back into the bridge's custom
+  event handler and `drain_queue`. A non-blocking drain lock makes that re-entrant
+  call return immediately, so a second queued command never runs nested inside the
+  first: FIFO order holds and a command's before/after snapshot window (and its
+  `deltas`) cannot include another command's work. One outer pass also stops after
+  `DRAIN_BUDGET_S` (1 s, checked between items, so a single long command always
+  finishes) or `DRAIN_MAX_ITEMS` (64) items and leaves the rest queued for the
+  200 ms backup timer's next `notify`, so a command flood cannot starve Fusion's
+  message pump.
 - **the 30 s bridge timeout** — a blocked main thread (modal dialog) cannot answer.
   A still-PENDING item is cancelled and skipped: the bridge envelope is `TIMEOUT`
   with `may_have_applied: false`. A CLAIMED/RUNNING item cannot be cancelled: it

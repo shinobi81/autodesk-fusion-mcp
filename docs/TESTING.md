@@ -101,6 +101,12 @@ surface, `app.py` for the application, `sketch.py` and `design.py` for geometry 
 document tree). `bound_handler` then wires a handler to a fake design, which is how most
 add-in tests reach a method.
 
+**`adsk.doEvents()` pumps the fake CustomEvent handlers.** The fake adapter's
+`doEvents` delivers `notify(None)` to every handler registered through
+`FakeApplication.registerCustomEvent`; a handler that pumps events while an
+`EventBridge` is live exercises the bridge's re-entrant `drain_queue` path the way
+Fusion does, and with no bridge registered the call is a no-op (most handler tests).
+
 `tests/test_addon_importable.py` pins the invariant in a subprocess: the package, the
 handler and the bridge all import with no `adsk` installed, and importing them creates no
 files.

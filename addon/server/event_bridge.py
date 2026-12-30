@@ -4,6 +4,9 @@ EventBridge — dispatches work from request threads to Fusion's main thread.
 Uses adsk.core.CustomEvent + a thread-safe queue so all Fusion API calls
 happen on the main thread.  A 200 ms backup timer fires the custom event
 periodically in case fireCustomEvent from a daemon thread is unreliable.
+A drain pass is guarded against re-entry (a handler pumping adsk.doEvents()
+re-enters notify) and bounded by DRAIN_BUDGET_S / DRAIN_MAX_ITEMS so Fusion's
+message pump is not starved.
 """
 
 from __future__ import annotations
@@ -23,6 +26,13 @@ log = get_logger("bridge")
 
 CUSTOM_EVENT_ID = "AutodeskFusionMCP_BridgeEvent"
 TIMER_INTERVAL_MS = 200  # backup polling interval
+
+#: One ``drain_queue`` pass stops once this much wall time has been spent (checked
+#: between items, so a single longer command always finishes) or ``DRAIN_MAX_ITEMS``
+#: items have been handled.  Leftover items stay queued for the 200 ms backup timer or
+#: the next ``notify``, so a flood of commands cannot starve Fusion's message pump.
+DRAIN_BUDGET_S = 1.0
+DRAIN_MAX_ITEMS = 64
 
 #: The modules under ``server/`` that declare command methods, in reload order:
 #: anything the next module inherits from first, ``command_handler`` last, because a
@@ -254,6 +264,10 @@ class EventBridge:
         self._app = app
         self._handler = command_handler
         self._queue: queue.Queue = queue.Queue()
+        # Non-reentrant on purpose: a handler calling ``adsk.doEvents()`` on the main
+        # thread pumps the bridge's custom event back into ``drain_queue``, and the
+        # non-blocking acquire must see the lock already held by the outer pass.
+        self._drain_lock = threading.Lock()
         #: The `health` command reports how many commands are waiting; the queue lives
         #: here, so the handler is handed the bridge - after the queue it will read.  A
         #: handler built without one (a unit test) answers `queue_depth: None`.
@@ -389,39 +403,75 @@ class EventBridge:
     # ------------------------------------------------------------------
 
     def drain_queue(self) -> None:
-        """Execute every queued work item (main thread only)."""
-        while True:
-            try:
-                item: WorkItem = self._queue.get_nowait()
-            except queue.Empty:
-                break
+        """Execute queued work items on the main thread in one bounded pass.
 
-            cmd_type = item.command.get("type", "?")
-            if not item.claim():
-                log.info("Skipping cancelled command %s", cmd_type)
-                continue
-            try:
-                item.start()
-                if cmd_type == "reload_handler":
-                    # Must run on the main thread — CommandHandler's
-                    # constructor touches the Fusion API.
-                    self.reload_handler()
-                    item.result = {
-                        "status": "success",
-                        "result": {"ok": True, "reloaded": True},
-                    }
-                else:
-                    item.result = self._handler.execute_command(item.command)
-            except BaseException as exc:
-                # Last resort: a BaseException that escapes every handler layer must
-                # not unwind Fusion's main-thread custom-event callback.  Mark the
-                # item as an add-in defect so submit does not classify the traceback
-                # text as UNKNOWN.
-                item.error_kind = "INTERNAL_ERROR"
-                item.error = f"{exc}\n{traceback.format_exc()}"
-                log.error("Main-thread exec of %s raised: %s", cmd_type, exc)
-            finally:
-                item.finish()
+        Re-entrant calls return immediately: a handler pumping ``adsk.doEvents()`` (or
+        the backup timer firing ``notify``) while a pass is already running must not
+        run the next command nested inside the current one.  The outer pass keeps
+        draining FIFO until the queue is empty, ``DRAIN_BUDGET_S`` has elapsed since
+        the pass started (checked between items, so one long command still finishes),
+        or ``DRAIN_MAX_ITEMS`` items have been handled; anything left stays queued for
+        the next ``notify`` or the 200 ms timer.
+        """
+        if not self._drain_lock.acquire(blocking=False):
+            log.debug(
+                "drain_queue already in progress; leaving work for the active pass"
+            )
+            return
+        try:
+            deadline = time.monotonic() + DRAIN_BUDGET_S
+            drained = 0
+            while True:
+                if drained >= DRAIN_MAX_ITEMS:
+                    if self._queue.qsize():
+                        log.debug(
+                            "Drain item cap (%d) reached; %d left queued",
+                            DRAIN_MAX_ITEMS,
+                            self._queue.qsize(),
+                        )
+                    break
+                if drained > 0 and time.monotonic() >= deadline:
+                    if self._queue.qsize():
+                        log.debug(
+                            "Drain budget reached after %d item(s); %d left queued",
+                            drained,
+                            self._queue.qsize(),
+                        )
+                    break
+                try:
+                    item: WorkItem = self._queue.get_nowait()
+                except queue.Empty:
+                    break
+                drained += 1
+
+                cmd_type = item.command.get("type", "?")
+                if not item.claim():
+                    log.info("Skipping cancelled command %s", cmd_type)
+                    continue
+                try:
+                    item.start()
+                    if cmd_type == "reload_handler":
+                        # Must run on the main thread — CommandHandler's
+                        # constructor touches the Fusion API.
+                        self.reload_handler()
+                        item.result = {
+                            "status": "success",
+                            "result": {"ok": True, "reloaded": True},
+                        }
+                    else:
+                        item.result = self._handler.execute_command(item.command)
+                except BaseException as exc:
+                    # Last resort: a BaseException that escapes every handler layer must
+                    # not unwind Fusion's main-thread custom-event callback.  Mark the
+                    # item as an add-in defect so submit does not classify the traceback
+                    # text as UNKNOWN.
+                    item.error_kind = "INTERNAL_ERROR"
+                    item.error = f"{exc}\n{traceback.format_exc()}"
+                    log.error("Main-thread exec of %s raised: %s", cmd_type, exc)
+                finally:
+                    item.finish()
+        finally:
+            self._drain_lock.release()
 
     # ------------------------------------------------------------------
     # Backup timer
