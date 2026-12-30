@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import types
 from typing import Any, ClassVar
+from weakref import WeakSet
 
 from .appearance import FakeMaterialLibraries
 
@@ -51,9 +52,9 @@ class FakeApplication:
     documents: Any
 
     _instance: "FakeApplication | None" = None
-    #: Every application constructed since the last reset, so ``doEvents`` can pump
-    #: registered events whether the test used ``get()`` or built one directly.
-    _instances: ClassVar[list["FakeApplication"]] = []
+    #: Live applications constructed since the last reset, weakly held so old test
+    #: apps are not retained and cannot be pumped later by a stale reference.
+    _instances: ClassVar[WeakSet["FakeApplication"]] = WeakSet()
 
     def __init__(self):
         self.userInterface = types.SimpleNamespace()
@@ -73,7 +74,7 @@ class FakeApplication:
         #: libraries an install ships is not measured here, so a test that reaches
         #: ``set_appearance`` supplies its own.
         self.materialLibraries = FakeMaterialLibraries()
-        FakeApplication._instances.append(self)
+        FakeApplication._instances.add(self)
 
     @staticmethod
     def get() -> "FakeApplication":
@@ -97,6 +98,12 @@ class FakeApplication:
         """Nothing to record: firing the event is a nudge, not the dispatch itself."""
 
     def unregisterCustomEvent(self, event_id: str) -> None:
+        """Remove every registration for *event_id*.
+
+        One unregister drops all handlers registered under that id, so two
+        simultaneous bridges on one app would unregister each other; the fake keeps
+        a list of id/event pairs instead of refusing a duplicate id.
+        """
         self.unregistered.append(event_id)
         self._registered_events = [
             (registered_id, event)

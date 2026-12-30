@@ -421,7 +421,15 @@ class EventBridge:
         try:
             deadline = time.monotonic() + DRAIN_BUDGET_S
             drained = 0
-            while drained < DRAIN_MAX_ITEMS:
+            while True:
+                if drained >= DRAIN_MAX_ITEMS:
+                    if self._queue.qsize():
+                        log.debug(
+                            "Drain item cap (%d) reached; %d left queued",
+                            DRAIN_MAX_ITEMS,
+                            self._queue.qsize(),
+                        )
+                    break
                 if drained > 0 and time.monotonic() >= deadline:
                     if self._queue.qsize():
                         log.debug(

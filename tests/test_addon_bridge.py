@@ -75,6 +75,20 @@ def _pump_registered_events(app):
             event_handler.notify(None)
 
 
+def _count_bridge_notifies(monkeypatch, app):
+    """Record ``notify`` calls reaching the bridge handler registered on *app*."""
+    (event_handler,) = app.events[0].handlers
+    deliveries = []
+    original_notify = event_handler.notify
+
+    def notify(args):
+        deliveries.append(args)
+        original_notify(args)
+
+    monkeypatch.setattr(event_handler, "notify", notify)
+    return deliveries
+
+
 def test_health_is_queued_where_ping_is_answered_on_the_spot():
     """The whole point of ``health``: it reaches the main thread, or it does not answer.
 
@@ -643,6 +657,7 @@ def test_do_events_during_a_command_does_not_run_a_queued_command_nested(monkeyp
     )
     handler = ReentrantHandler()
     bridge = event_bridge.EventBridge(app, handler)
+    deliveries = _count_bridge_notifies(monkeypatch, app)
     try:
         first = event_bridge.WorkItem({"type": "first"})
         second = event_bridge.WorkItem({"type": "second"})
@@ -653,6 +668,7 @@ def test_do_events_during_a_command_does_not_run_a_queued_command_nested(monkeyp
     finally:
         bridge.stop()
 
+    assert len(deliveries) >= 1, "doEvents never re-entered the bridge handler"
     assert order == ["first-start", "first-end", "second-start", "second-end"]
     assert handler.commands == [{"type": "first"}, {"type": "second"}]
     assert first.state == event_bridge.WorkItem.DONE
@@ -689,6 +705,7 @@ def test_a_nested_command_cannot_land_inside_another_commands_delta_window(monke
     )
     handler = SnapshotHandler()
     bridge = event_bridge.EventBridge(app, handler)
+    deliveries = _count_bridge_notifies(monkeypatch, app)
     try:
         bridge._queue.put(event_bridge.WorkItem({"type": "mutate"}))
         bridge._queue.put(event_bridge.WorkItem({"type": "other"}))
@@ -697,6 +714,7 @@ def test_a_nested_command_cannot_land_inside_another_commands_delta_window(monke
     finally:
         bridge.stop()
 
+    assert len(deliveries) >= 1, "doEvents never re-entered the bridge handler"
     assert observed["delta"] == 0, "the second command ran inside the first's window"
     assert counts["bodies"] == 2
     assert handler.commands == [{"type": "mutate"}, {"type": "other"}]
@@ -707,14 +725,17 @@ def test_a_second_drain_while_a_pass_is_running_returns_without_running_work(
 ):
     """A drain call made while another pass holds the bridge must not block or run.
 
-    The first pass is parked inside its handler; a second ``drain_queue()`` returns
-    immediately without touching the queued item, which stays PENDING until a later
+    The first pass is parked inside its handler; a second ``drain_queue()`` runs in a
+    worker thread so a blocking acquire fails the test instead of hanging the suite.
+    It must return without touching the queued item, which stays PENDING until a later
     pass.  The budget is set to zero so the outer pass stops before the remainder.
     """
     monkeypatch.setattr(event_bridge, "DRAIN_BUDGET_S", 0.0, raising=False)
     app = FakeApplication()
     started = threading.Event()
     release = threading.Event()
+    probe_errors: list = []
+    probe_done = threading.Event()
 
     class BlockingHandler(Handler):
         def execute_command(self, command):
@@ -731,18 +752,35 @@ def test_a_second_drain_while_a_pass_is_running_returns_without_running_work(
     bridge._queue.put(first)
     drainer = threading.Thread(target=bridge.drain_queue, daemon=True)
     drainer.start()
+
+    def probe_drain():
+        try:
+            bridge.drain_queue()
+        except BaseException as exc:
+            probe_errors.append(exc)
+        finally:
+            probe_done.set()
+
+    probe = threading.Thread(target=probe_drain, daemon=True)
     try:
         assert started.wait(timeout=5.0), "first pass never started the first item"
         bridge._queue.put(second)
 
-        bridge.drain_queue()
+        probe.start()
+        probe.join(timeout=2.0)
 
+        assert not probe.is_alive(), (
+            "a second drain blocked while another pass held the bridge"
+        )
+        assert probe_done.is_set()
+        assert probe_errors == []
         assert handler.commands == [{"type": "first"}]
         assert second.state == event_bridge.WorkItem.PENDING
         assert bridge.queue_depth() == 1
     finally:
         release.set()
         drainer.join(timeout=5.0)
+        probe.join(timeout=2.0)
     try:
         assert not drainer.is_alive()
         assert handler.commands == [{"type": "first"}]
@@ -778,6 +816,39 @@ def test_a_drain_pass_stops_at_the_budget_and_leaves_the_remainder_queued(monkey
         ]
 
         bridge.drain_queue()
+        bridge.drain_queue()
+
+        assert [c["type"] for c in handler.commands] == ["cmd0", "cmd1", "cmd2"]
+        assert bridge.queue_depth() == 0
+        assert all(item.state == event_bridge.WorkItem.DONE for item in items)
+    finally:
+        bridge.stop()
+
+
+def test_a_drain_pass_stops_at_the_item_cap_and_leaves_the_remainder_queued(
+    monkeypatch,
+):
+    """The item cap bounds a pass even when the wall-time budget is generous."""
+    monkeypatch.setattr(event_bridge, "DRAIN_BUDGET_S", 60.0, raising=False)
+    monkeypatch.setattr(event_bridge, "DRAIN_MAX_ITEMS", 2, raising=False)
+    app = FakeApplication()
+    handler = Handler()
+    bridge = event_bridge.EventBridge(app, handler)
+    items = [event_bridge.WorkItem({"type": f"cmd{i}"}) for i in range(3)]
+    try:
+        for item in items:
+            bridge._queue.put(item)
+
+        bridge.drain_queue()
+
+        assert [c["type"] for c in handler.commands] == ["cmd0", "cmd1"]
+        assert bridge.queue_depth() == 1
+        assert [item.state for item in items] == [
+            event_bridge.WorkItem.DONE,
+            event_bridge.WorkItem.DONE,
+            event_bridge.WorkItem.PENDING,
+        ]
+
         bridge.drain_queue()
 
         assert [c["type"] for c in handler.commands] == ["cmd0", "cmd1", "cmd2"]
