@@ -178,11 +178,12 @@ Failures are data, not exceptions:
 
 `error_kind` comes from `hints.py`: a raised `Refusal` carries its own kind and only
 asks the table for hints, while any other exception is matched by regex against its text,
-in order — first match wins. `TIMEOUT_RUNNING`, like `UNAUTHORIZED`, is typed by the
-bridge itself and has no `_RULES` entry, so `classify` never produces it. Adding a
-failure mode means adding a rule to `addon/server/hints.py`, plus a test; several kinds
-exist purely so an agent can branch instead of parsing prose (`TIMEOUT`,
-`TIMEOUT_RUNNING`, `NOT_ENTITLED`, `DESIGN_TYPE_MISMATCH`).
+in order — first match wins. `TIMEOUT_RUNNING`, like `UNAUTHORIZED`, never comes from
+`_RULES`: it is typed at the point that emits it (the bridge timeout path / the bearer
+gate), so `classify` never produces it. Adding a failure mode means adding a rule to
+`addon/server/hints.py`, plus a test; several kinds exist purely so an agent can branch
+instead of parsing prose (`TIMEOUT`, `TIMEOUT_RUNNING`, `NOT_ENTITLED`,
+`DESIGN_TYPE_MISMATCH`).
 
 Mutations additionally carry `deltas` (body count, mass, bbox before/after) so a no-op
 is visible without a render, and a mutation that left all three identical carries a

@@ -288,8 +288,9 @@ Nine of these say what the caller's next move is:
   then restart the add-in. Nothing was dispatched, so no design state changed.
 - `TIMEOUT_RUNNING` — the command was already claimed or running when the bridge gave
   up, so it may have applied: run `get_scene_info` (and the family's verify check)
-  before retrying. `TIMEOUT` means it was cancelled while pending and never ran, so it
-  is safe to retry once the main thread responds.
+  before retrying. A bridge `TIMEOUT` means it was cancelled while pending and never
+  ran, so it is safe to retry once the main thread responds; other `TIMEOUT`s (e.g.
+  the CAM generation bound) carry their own hints and are not this guarantee.
 
 Seven measured behaviours, worth reading instead of guessing:
 
