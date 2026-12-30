@@ -3115,6 +3115,7 @@ READ_ONLY_SCRIPTS = [
     "count = 1\nprint(count)",
     "for b in design.rootComponent.bRepBodies:\n    print(b.name)",
     "for item in design.rootComponent.bRepBodies:\n    print(item.name)",
+    "type(design)",
 ]
 
 #: Scripts that could write.  ``open`` writes a file, not a design, and the gate answers
@@ -3142,6 +3143,7 @@ MAY_WRITE_SCRIPTS = [
     "max(['/tmp/x'], key=app.activeDocument.saveAs)",
     "print('x', end='')",
     "print(*[design])",
+    "max([1], **{'key': app.documents.add})",
     # Decorators are calls too, and their expression is not a call node of its own.
     "@app.activeDocument.close\ndef f():\n    pass",
     "@app.activeDocument.close\nclass C:\n    pass",
@@ -3168,7 +3170,12 @@ MAY_WRITE_SCRIPTS = [
         ".get(app.activeDocument, 'x')"
     ),
     "type('C', (), {})",
-    # Every binding construct in _bound_names shadows a callable name.
+    "design.type('C', (), {})",
+    # Binding constructs in _bound_names - def, del, except, match and global - shadow
+    # a callable name.
+    "def sorted():\n    pass\nsorted([1])",
+    "async def sorted():\n    pass\nsorted([1])",
+    "del sorted\nsorted([1])",
     "try:\n    pass\nexcept Exception as sorted:\n    sorted([1])",
     "match [1]:\n    case [sorted]:\n        sorted([1])",
     "match [1]:\n    case [*sorted]:\n        sorted([1])",

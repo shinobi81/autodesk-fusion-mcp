@@ -611,8 +611,8 @@ TOOLS: list[dict] = [
             "A script the gate proves cannot write answers `read_only: true` and "
             "carries no `deltas`/warning; the judgement is syntactic and fails "
             "closed (imports, decorators, class definitions, keyword/star call "
-            "arguments and shadowed names answer may write), so an unusual read may "
-            "still carry them."
+            "arguments and calls through shadowed names answer may write), so an "
+            "unusual read may still carry them."
         ),
         required=["code"],
         code={"type": "string"},

@@ -61,8 +61,9 @@ def _script_read_only(params: Mapping[str, Any]) -> bool:
     fail.
     ``ValueError`` covers the strings ``ast.parse`` refuses for a reason that is not
     syntax, a lone NUL among them: uncaught, it would escape the dispatch envelope.
-    The classifier fails closed: imports, decorators, callbacks, shadowed names and
-    aliases all answer "may write", so the snapshot and deltas stay on.
+    The classifier fails closed: imports, decorators, class definitions, keyword/star
+    call arguments, aliases and calls through shadowed names all answer "may write",
+    so the snapshot and deltas stay on.
     """
     try:
         return not _rules.script_may_write(str(params.get("code") or ""))

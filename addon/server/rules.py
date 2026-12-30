@@ -1502,15 +1502,17 @@ def _read_only_call(node: ast.Call, bound: set[str]) -> bool:
     """
     func = node.func
     if isinstance(func, ast.Attribute):
-        callee_ok = func.attr in READ_ONLY_CALLS
+        callee = func.attr
+        callee_ok = callee in READ_ONLY_CALLS
     elif isinstance(func, ast.Name):
-        callee_ok = func.id in _READ_ONLY_BUILTINS and func.id not in bound
-        if callee_ok and func.id == "type" and len(node.args) != 1:
-            callee_ok = False
+        callee = func.id
+        callee_ok = callee in _READ_ONLY_BUILTINS and callee not in bound
     else:
         # A call on an expression - a factory's result, a subscript - is not
         # classifiable.
         return False
+    if callee_ok and callee == "type" and len(node.args) != 1:
+        callee_ok = False
     return (
         callee_ok
         and not node.keywords
@@ -1549,9 +1551,9 @@ def script_may_write(code: str) -> bool:
     """
     tree = ast.parse(code)
     bound = _bound_names(tree)
-    # A read-only builtin is accepted only in callee position of a call.  A Name node
-    # anywhere else is a value - passed as a callback argument, captured in a list, or
-    # bound as an alias - so it answers "may write".
+    # A read-only builtin is accepted only in callee position of a call.  An unbound
+    # Name node anywhere else is a value - passed as a callback argument, captured in
+    # a list, or an alias of a builtin - so it answers "may write".
     call_names = {
         id(node.func)
         for node in ast.walk(tree)
