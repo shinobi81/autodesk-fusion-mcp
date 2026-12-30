@@ -658,8 +658,8 @@ _RULES: list[tuple[str, str, list[str]]] = [
         r"timeout|did not finish within",
         "TIMEOUT",
         [
-            "The operation exceeded the bridge's timeout budget (up to 10 s "
-            "queued, then 30 s execution).",
+            "The operation exceeded the bridge's timeout budget.",
+            "The budget is up to 10 s queued, then 30 s execution.",
             "If a long operation is expected (CAM toolpath, complex fillet), "
             "split it into smaller steps.",
         ],
@@ -812,8 +812,8 @@ _KIND_HINTS: dict[str, tuple[str, ...]] = {
         "Report it with the traceback; get_scene_info shows what was written.",
     ),
     "TIMEOUT": (
-        "The operation exceeded the bridge's timeout budget (up to 10 s "
-        "queued, then 30 s execution).",
+        "The operation exceeded the bridge's timeout budget.",
+        "The budget is up to 10 s queued, then 30 s execution.",
         "If a long operation is expected (CAM toolpath, complex fillet), "
         "split it into smaller steps.",
     ),
