@@ -51,11 +51,15 @@ explains most of the system's design:
   `elapsed_s: 0.0`. A CLAIMED/RUNNING item cannot be cancelled: it runs to
   completion, its result is discarded, and the bridge envelope is `TIMEOUT_RUNNING`
   with `may_have_applied: true`, the state observed, `queued_s` and `elapsed_s`;
-  both messages also state the timings. While a command owns the main thread,
+  both messages also state both timings. While a command is actually executing,
   `health` is answered by a bridge watchdog without queueing (`busy: true`,
   `main_thread_answered: false`, `current_command`, `elapsed_s`, `queue_depth`, and
-  cached `app_version`/`active_document`); idle `health` still queues as the
-  main-thread proof.
+  cached `app_version`/`active_document`).  The watchdog only covers an executing
+  command, not one merely queued, and `busy: true` says a command is running, not
+  that it progresses - a hung command keeps it set.  Idle `health` still queues as
+  the main-thread proof; its execution budget is 5 s after up to 5 s queue wait, so
+  the package client's 5 s health timeout can expire while it waits behind pending
+  work.
 - **mutations are never retried automatically** — the client observes `error_kind`
   `TIMEOUT` or `TIMEOUT_RUNNING` plus the rendered message and hints; dispatch
   forwards only kind, message, hints and traceback, so `may_have_applied` and `state`

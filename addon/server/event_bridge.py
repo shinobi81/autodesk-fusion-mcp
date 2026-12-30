@@ -301,9 +301,10 @@ class EventBridge:
     """
     Bridge between daemon request threads and Fusion's main thread.
 
-    Request thread calls ``submit(command)`` which blocks (up to *timeout*
-    seconds) until the main thread has executed the command and stored the
-    result.
+    Request thread calls ``submit(command)`` which blocks for up to
+    ``queue_timeout`` seconds waiting for the item to start, then up to
+    *timeout* seconds of execution measured from that start, until the main
+    thread has executed the command and stored the result.
     """
 
     def __init__(self, app: _EventSource, command_handler):
@@ -402,7 +403,9 @@ class EventBridge:
 
         # CLAIMED or RUNNING: it started during the queue wait, so wait out the
         # remaining execution budget measured from its start (or claim, if CLAIMED).
-        origin = item.execution_origin()
+        # Snapshot the origin and queued_at here, once, so the reply's timings cannot
+        # shift if start() runs while the second wait is under way.
+        _observed, queued_at, origin = item.timing()
         if origin is None:
             origin = time.monotonic()
         remaining = (origin + timeout) - time.monotonic()
@@ -413,7 +416,9 @@ class EventBridge:
         state = item.observe_timeout()
         if state == WorkItem.DONE:
             return self._completed_reply(item, cmd_type)
-        return self._running_timeout_reply(item, cmd_type, state, timeout)
+        return self._running_timeout_reply(
+            cmd_type, state, timeout, queued_at, origin
+        )
 
     def _completed_reply(self, item: WorkItem, cmd_type: str) -> dict:
         """The item's own result or error once it is DONE."""
@@ -475,15 +480,16 @@ class EventBridge:
         )
         if state == WorkItem.CANCELLED:
             message = (
-                f"Command timed out after {queued_s:.3f}s queued (queue budget "
-                f"{queue_timeout}s, execution budget {timeout}s); it was cancelled "
-                "while pending (e.g. by add-in stop) and never ran"
+                f"Command timed out while pending: queued {queued_s:.3f}s, "
+                f"elapsed 0.000s (queue budget {queue_timeout}s, execution budget "
+                f"{timeout}s); it was cancelled while pending (e.g. by add-in stop) "
+                "and never ran"
             )
         else:
             message = (
-                f"Command timed out after {queued_s:.3f}s queued (queue budget "
-                f"{queue_timeout}s, execution budget {timeout}s) while pending; it "
-                "was cancelled and never ran"
+                f"Command timed out while pending: queued {queued_s:.3f}s, "
+                f"elapsed 0.000s (queue budget {queue_timeout}s, execution budget "
+                f"{timeout}s); it was cancelled and never ran"
             )
         return {
             "status": "error",
@@ -501,21 +507,24 @@ class EventBridge:
         }
 
     def _running_timeout_reply(
-        self, item: WorkItem, cmd_type: str, state: str, timeout: float
+        self,
+        cmd_type: str,
+        state: str,
+        timeout: float,
+        queued_at: float,
+        origin: float,
     ) -> dict:
         """TIMEOUT_RUNNING envelope for an item that started but exceeded its budget."""
-        _state, queued_at, origin = item.timing()
         now = time.monotonic()
-        if origin is None:
-            origin = now
         queued_s = round(max(0.0, origin - queued_at), 3)
         elapsed_s = round(max(0.0, now - origin), 3)
         log.warning(
-            "Command %s timed out after %.3fs running (queued %.3fs, execution "
-            "budget %ss; state=%s)",
+            "Command %s timed out after %.3fs running (queued %.3fs, elapsed "
+            "%.3fs, execution budget %ss; state=%s)",
             cmd_type,
             elapsed_s,
             queued_s,
+            elapsed_s,
             timeout,
             state,
         )
@@ -536,8 +545,9 @@ class EventBridge:
             ],
             "message": (
                 f"Command timed out after {elapsed_s:.3f}s running (queued "
-                f"{queued_s:.3f}s, execution budget {timeout}s) while {state}; if "
-                "this was a mutation, it may still complete and may have applied"
+                f"{queued_s:.3f}s, elapsed {elapsed_s:.3f}s, execution budget "
+                f"{timeout}s) while {state}; if this was a mutation, it may still "
+                "complete and may have applied"
             ),
         }
 

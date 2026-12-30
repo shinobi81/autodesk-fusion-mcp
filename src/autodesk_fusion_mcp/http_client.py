@@ -44,6 +44,7 @@ _HEALTH_TIMEOUT = 5.0
 
 _ERROR_HEADER = re.compile(r"^\*\*(?P<name>.+)\*\* ERROR \((?P<kind>[^()]+)\)$")
 _INTEGER = re.compile(r"^-?[0-9]+$")
+_FLOAT = re.compile(r"^-?[0-9]+\.[0-9]+$")
 
 
 def default_host() -> str:
@@ -89,6 +90,8 @@ def _coerce_value(text: str) -> object:
         return False
     if _INTEGER.fullmatch(text):
         return int(text)
+    if _FLOAT.fullmatch(text):
+        return float(text)
     return text
 
 

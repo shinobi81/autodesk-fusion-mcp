@@ -133,6 +133,56 @@ def test_parse_fields_handles_scalars_and_ignores_nested_sections():
     }
 
 
+def test_parse_fields_coerces_decimals_but_not_multi_dot_versions():
+    text = "\n".join(
+        [
+            "**health** OK",
+            "  elapsed_s: 12.345",
+            "  app_version: 2707.1.38",
+            "  negative: -0.5",
+            "  whole: 2",
+        ]
+    )
+
+    assert _parse_fields(text) == {
+        "elapsed_s": 12.345,
+        "app_version": "2707.1.38",
+        "negative": -0.5,
+        "whole": 2,
+    }
+
+
+def test_busy_health_round_trip_parses_elapsed_s_as_float(endpoint, clean_token):
+    server, bridge = endpoint
+    bridge.reply = {
+        "status": "success",
+        "result": {
+            "ok": True,
+            "busy": True,
+            "current_command": "execute_code",
+            "elapsed_s": 12.345,
+            "queue_depth": 2,
+            "main_thread_answered": False,
+            "app_version": "2707.1.38",
+            "active_document": "Plate",
+        },
+    }
+    conn = HttpConnection(host="127.0.0.1", port=server.port)
+    assert conn.connect() is True
+    try:
+        reply = conn.health(timeout=3.0)
+    finally:
+        conn.disconnect()
+
+    assert reply["elapsed_s"] == pytest.approx(12.345)
+    assert isinstance(reply["elapsed_s"], float)
+    assert reply["app_version"] == "2707.1.38"
+    assert reply["busy"] is True
+    assert reply["main_thread_answered"] is False
+    assert reply["current_command"] == "execute_code"
+    assert reply["queue_depth"] == 2
+
+
 def test_parse_error_reads_header_message_hints_and_traceback():
     text = "\n".join(
         [

@@ -717,7 +717,8 @@ class CamCommands(_Contract):
             # A reply rather than a refusal: the operation is usable and a tool can
             # arrive later.  Generation, however, will not: Fusion answers this exact
             # sentence (measured on 2706.1.17), so the reply says so now rather than
-            # leaving it to a 25 s wait after the caller's next call.
+            # leaving it to a generation wait (up to 25 s, scaled to the remaining
+            # execution budget) after the caller's next call.
             result["tool"] = None
             result["tool_warning"] = _rules.CAM_NO_TOOL_WARNING
         if applied:

@@ -78,9 +78,11 @@ SERVER_INFO_META = "io.modelcontextprotocol/serverInfo"
 PROTOCOL_VERSION_META = "io.modelcontextprotocol/protocolVersion"
 CLIENT_CAPABILITIES_META = "io.modelcontextprotocol/clientCapabilities"
 
-#: Bound for an idle ``health`` (queued on the main thread).  While a command owns
-#: the main thread the bridge's busy watchdog answers without queueing, so this bound
-#: is not spent behind the running command.
+#: Execution bound for an idle ``health`` (queued on the main thread).  Its queue
+#: wait defaults to min(timeout, QUEUE_WAIT_TIMEOUT_S) = 5 s too, so an idle health
+#: queued behind pending work can take up to 10 s inside the bridge while the package
+#: client's health timeout is 5 s.  The busy watchdog covers only a command that is
+#: already executing; it answers immediately and does not spend this bound.
 _HEALTH_TIMEOUT = 5.0
 _REQUEST_TIMEOUT = 30.0
 _MAX_BODY_BYTES = 16 * 1024 * 1024

@@ -7,12 +7,17 @@ Uses the add-in's embedded Streamable HTTP endpoint (``FUSION_MCP_HTTP_HOST`` /
 Fusion blocked on a modal dialog still answers ``pong``.  When the main thread is idle,
 ``health`` is a normal queued command: its reply proves the *main thread* executed
 something (`main_thread_answered: true`), and it carries the app version, the open
-document and how many commands are waiting behind the poll.  While a command owns the
-main thread, the add-in's bridge answers from a busy watchdog without queueing:
-`busy: true`, `current_command`, `elapsed_s`, `main_thread_answered: false`, plus the
-cached `app_version` / `active_document` from an earlier main-thread health (or null).
-That reply is still an answer (exit 0): it says the main thread is busy executing a
-command, not wedged.
+document and how many commands are waiting behind the poll.  While a command is
+executing on the main thread, the add-in's bridge answers from a busy watchdog without
+queueing: `busy: true`, `current_command`, `elapsed_s`, `main_thread_answered: false`,
+plus the cached `app_version` / `active_document` from an earlier main-thread health
+(or null).  That is still an answer (exit 0), but it proves only that a command is
+executing on the main thread, not that it is progressing: a hung command keeps the
+watchdog set, so `busy: true` can persist forever.  Compare `elapsed_s` and
+`queue_depth` across polls.  The watchdog also only covers a command that is already
+executing: a ``health`` submitted while earlier work is still queued waits in the queue
+behind it, and the idle path's own 5 s execution budget follows a queue wait of up to
+5 s while this script's client bound defaults to 5 s.
 
     uv run python scripts/health_check.py                  # one poll
     uv run python scripts/health_check.py --interval 5 -n 12   # watch for a minute
@@ -20,11 +25,12 @@ command, not wedged.
 
 Exit codes are the contract, because a supervisor scripts against them:
 
-    0  the main thread answered, or the busy watchdog answered while a command was
-       running (`busy: true`, `main_thread_answered: false`)
-    1  it did not answer inside the bound (wedged, or a modal dialog is up front), or
-       it answered with a failure, or the HTTP endpoint refused/faulted before a tool
-       result (`error_kind` says which)
+    0  answered: the idle main thread answered, or the busy watchdog answered while
+       a command was executing (`busy: true`, `main_thread_answered: false`) - that
+       says a command is running, not that it is progressing
+    1  no answer inside the bound when no command was executing (wedged, or a modal
+       dialog is up front), or it answered with a failure, or the HTTP endpoint
+       refused/faulted before a tool result (`error_kind` says which)
     2  there is no add-in to ask (nothing listening on the port) - `argparse` also
        exits 2 on a usage error, so read the message, not only the code
     3  the add-in is running but has no `health` command: reload or restart it
@@ -37,12 +43,12 @@ What this cannot do, and does not pretend to:
 * **Reload or restart Fusion.**  ``scripts/reload_addin.py`` is itself a main-thread
   command, so it cannot run while the thread it would fix is blocked - and a process
   that kills Fusion takes the user's unsaved document with it.
-* **Tell every kind of busy main thread from a dead one.**  While the add-in itself
-  has a command executing, the busy watchdog answers instead of timing out; a
-  ``NO_ANSWER`` with no current command cannot tell a modal dialog (or a wedged event
-  loop outside the add-in) from a dead thread.  ``queue_depth`` rising over several
-  polls is the other hint that a backlog is being worked through rather than stuck,
-  which is why every poll prints it.
+* **Tell a wedged command from a long one.**  While the add-in has a command
+  executing, the busy watchdog answers `busy: true` (exit 0) instead of timing out -
+  even if that command is hung for good.  Growing `elapsed_s` and a rising
+  `queue_depth` are hints, never proof.  A ``NO_ANSWER`` with no current command
+  cannot tell a modal dialog (or a wedged event loop outside the add-in) from a dead
+  thread.
 """
 
 from __future__ import annotations

@@ -99,9 +99,11 @@ backlog only shrinks: a row nobody can demonstrate is not a tool to merge.
 The add-in forwards tool calls 1:1 — there is no mapping layer to touch — with one
 documented exception: `health` has its own short bound (the embedded HTTP endpoint's
 `_submit` uses 5 s instead of the generic 30 s), because its whole point is proving
-the main thread answers; while a command owns the main thread the bridge answers
-`health` from a busy watchdog without queueing (`busy: true`,
-`main_thread_answered: false`).
+the main thread answers; while a command is executing the bridge answers `health`
+from a busy watchdog without queueing (`busy: true`, `main_thread_answered: false`) -
+that says a command is running, not that it progresses, and it does not cover a
+command still queued. Idle health's own budget is 5 s execution after up to 5 s queue
+wait.
 
 ## Conventions
 

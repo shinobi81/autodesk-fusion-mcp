@@ -10,14 +10,19 @@ pull request merges. Why the fakes exist and what they model is in
 Streamable HTTP endpoint (`FUSION_MCP_HTTP_HOST` / `FUSION_MCP_HTTP_PORT`, default
 `http://127.0.0.1:9877/mcp`), which runs on the main thread: `ping` is answered by the
 HTTP handler thread before a command is queued, so a Fusion blocked on a modal dialog
-still says `pong`. The script's exit codes are its contract — `0` answered, `1` did not
-answer inside `--timeout` or answered with a failure, `2` nothing is listening
-(`argparse` uses 2 for a usage error too), `3` the add-in has no `health` command and
-needs reloading — and its docstring says what it cannot do: reload the add-in (itself a
-main-thread command), kill Fusion (that takes the unsaved document), or tell every kind
-of busy main thread from a dead one. While a command owns the main thread the bridge's
-busy watchdog answers `health` (`busy: true`, `main_thread_answered: false`), which is
-an answer (exit 0), not a wedge.
+still says `pong`. The script's exit codes are its contract — `0` answered (either the
+idle main thread or the busy watchdog while a command is executing), `1` no answer
+inside `--timeout` when no command was executing or a failure answer, `2` nothing is
+listening (`argparse` uses 2 for a usage error too), `3` the add-in has no `health`
+command and needs reloading — and its docstring says what it cannot do: reload the
+add-in (itself a main-thread command), kill Fusion (that takes the unsaved document),
+or tell a wedged command from a long one. While a command is executing the bridge's
+busy watchdog answers `health` (`busy: true`, `main_thread_answered: false`): that is
+an answer (exit 0), but it says a command is running, not that it progresses — a hung
+command keeps `busy: true` indefinitely, so compare `elapsed_s` and `queue_depth`
+across polls. The watchdog covers only an executing command, not one still queued;
+idle `health` has a 5 s execution bound after up to 5 s queue wait while the client's
+health timeout defaults to 5 s.
 
 The dev scripts use the HTTP endpoint: `scripts/reload_addin.py` sends
 `execute_code` over HTTP to locate the running add-in bridge and invoke

@@ -48,6 +48,22 @@ _GENERATION_HINTS = (
 #: turns an applied mutation into ``TIMEOUT_RUNNING``.
 SNAPSHOT_RESERVE_S = 5.0
 
+
+def _generation_bound_hint(timeout: float) -> str:
+    """Hint naming the CAM wait bound actually passed to ``_wait_future``."""
+    if timeout < 25.0:
+        return (
+            f"The wait is the add-in's own bound ({timeout:g}s), scaled to stay "
+            "inside the bridge's execution budget minus the "
+            f"{SNAPSHOT_RESERVE_S:g}s snapshot reserve."
+        )
+    return (
+        f"The wait is the add-in's own bound ({timeout:g}s), inside the "
+        f"bridge's 30 s execution budget (keeping the "
+        f"{SNAPSHOT_RESERVE_S:g}s snapshot reserve)."
+    )
+
+
 def _same_occurrence(stored: str, label: str) -> bool:
     """Whether *label* names the occurrence *stored* was taken from.
 
@@ -910,7 +926,9 @@ class HandlerBase:
         if not callable(remaining_fn):
             return 25.0
         remaining = remaining_fn()
-        if remaining is None or not isinstance(remaining, (int, float)):
+        if remaining is None:
+            return 25.0
+        if not isinstance(remaining, (int, float)):
             return 25.0
         return min(25.0, max(0.0, float(remaining) - SNAPSHOT_RESERVE_S))
 
@@ -1047,8 +1065,7 @@ class HandlerBase:
                     "The operation may still complete in the background — "
                     "check with cam_list_operations before regenerating.",
                     hints=(
-                        "The wait is the add-in's own bound (25 s), not the "
-                        "bridge's 30 s timeout.",
+                        _generation_bound_hint(timeout),
                         "cam_list_operations reports whether the toolpath "
                         "finished in the background.",
                     ),

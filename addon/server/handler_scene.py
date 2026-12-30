@@ -822,10 +822,11 @@ class SceneCommands(_Contract):
 
         Idle ``health`` runs through the work queue, so ``main_thread_answered: true``
         proves the main thread executed something - unlike ``ping``, which the HTTP
-        handler answers without touching Fusion.  While a command owns the main thread
-        the bridge's busy watchdog answers instead, with ``busy: true`` and
-        ``main_thread_answered: false``.  No document is not a failure: "answering,
-        and nothing is open" is a different fact from "wedged".
+        handler answers without touching Fusion.  While a command is executing on the
+        main thread the bridge's busy watchdog answers instead, with ``busy: true`` and
+        ``main_thread_answered: false`` (it says a command is running, not that it
+        progresses).  No document is not a failure: "answering, and nothing is open"
+        is a different fact from "wedged".
         """
         doc = self.app.activeDocument
         result = {

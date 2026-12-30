@@ -579,7 +579,8 @@ def test_wait_future_times_out_when_generation_never_starts(handler_module):
         "regenerating."
     )
     assert raised.value.hints == (
-        "The wait is the add-in's own bound (25 s), not the bridge's 30 s timeout.",
+        "The wait is the add-in's own bound (0.01s), scaled to stay inside the "
+        "bridge's execution budget minus the 5s snapshot reserve.",
         "cam_list_operations reports whether the toolpath finished in the background.",
     )
 
@@ -612,6 +613,17 @@ def test_wait_future_polls_through_not_started_counters(handler_module):
 
 def test_snapshot_reserve_is_five_seconds():
     assert handler_base.SNAPSHOT_RESERVE_S == 5.0
+
+
+def test_generation_bound_hint_names_scaled_and_unscaled_bounds():
+    assert handler_base._generation_bound_hint(12.5) == (
+        "The wait is the add-in's own bound (12.5s), scaled to stay inside the "
+        "bridge's execution budget minus the 5s snapshot reserve."
+    )
+    assert handler_base._generation_bound_hint(25.0) == (
+        "The wait is the add-in's own bound (25s), inside the bridge's 30 s "
+        "execution budget (keeping the 5s snapshot reserve)."
+    )
 
 
 def test_generation_wait_timeout_defaults_to_the_25s_bound_without_a_budget(
