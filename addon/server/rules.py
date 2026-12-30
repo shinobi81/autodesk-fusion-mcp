@@ -357,7 +357,7 @@ MOCK_DIVERGENCES: dict[str, str] = {
         "mock never runs the script, so a script that would raise answers executed: "
         "true where the add-in answers SCRIPT_ERROR - it refuses the one class it can "
         "read from the source alone, a syntax error, and the rest is the class only a "
-        "traceback frame can type (#188)"
+        "traceback frame or a terminal BaseException type can type (#188)"
     ),
     "parameters_failed": (
         "mock applies every parameter it is given; Fusion refuses some names, and only "
@@ -1370,9 +1370,7 @@ def script_syntax_refusal(code: str) -> _hints.Refusal | None:
     return None
 
 
-def _script_advice(
-    namespace: Collection[str] | None, code: str
-) -> list[str]:
+def _script_advice(namespace: Collection[str] | None, code: str) -> list[str]:
     """The namespace and may-write advice both script refusal rules carry.
 
     Kept in one place so the frame rule and the termination fallback cannot drift:

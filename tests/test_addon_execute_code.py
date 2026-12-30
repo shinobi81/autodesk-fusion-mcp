@@ -157,13 +157,21 @@ def test_the_runtime_refusal_reaches_a_caller_as_an_envelope(bound_handler):
 
 
 @pytest.mark.parametrize(
-    "code",
+    ("code", "line_hint"),
     [
-        "import sys\nsys.exit(0)",
-        "raise SystemExit(3)",
+        (
+            "import sys\nsys.exit(0)",
+            "The script raised this at its line 2: sys.exit(0)",
+        ),
+        (
+            "raise SystemExit(3)",
+            "The script raised this at its line 1: raise SystemExit(3)",
+        ),
     ],
 )
-def test_execute_code_turns_a_script_exit_into_a_script_error(bound_handler, code):
+def test_execute_code_turns_a_script_exit_into_a_script_error(
+    bound_handler, code, line_hint
+):
     """``sys.exit()`` must not unwind Fusion's main-thread callback out of the bridge.
 
     ``SystemExit`` is a ``BaseException``, so ``except Exception`` neither caught it
@@ -180,17 +188,28 @@ def test_execute_code_turns_a_script_exit_into_a_script_error(bound_handler, cod
 
     assert raised.value.error_kind == "SCRIPT_ERROR"
     assert "SystemExit" in str(raised.value)
+    assert raised.value.hints[0] == line_hint
     assert raised.value.__context__ is None
 
 
 @pytest.mark.parametrize(
-    ("code", "name"),
+    ("code", "name", "line_hint"),
     [
-        ("raise KeyboardInterrupt", "KeyboardInterrupt"),
-        ("raise GeneratorExit", "GeneratorExit"),
+        (
+            "raise KeyboardInterrupt",
+            "KeyboardInterrupt",
+            "The script raised this at its line 1: raise KeyboardInterrupt",
+        ),
+        (
+            "raise GeneratorExit",
+            "GeneratorExit",
+            "The script raised this at its line 1: raise GeneratorExit",
+        ),
     ],
 )
-def test_execute_code_converts_the_other_base_exceptions_too(bound_handler, code, name):
+def test_execute_code_converts_the_other_base_exceptions_too(
+    bound_handler, code, name, line_hint
+):
     """A script cannot interrupt or close the add-in either: both answer a refusal."""
     handler = bound_handler(FakeDesign())
 
@@ -199,6 +218,7 @@ def test_execute_code_converts_the_other_base_exceptions_too(bound_handler, code
 
     assert raised.value.error_kind == "SCRIPT_ERROR"
     assert name in str(raised.value)
+    assert raised.value.hints[0] == line_hint
     assert raised.value.__context__ is None
 
 
