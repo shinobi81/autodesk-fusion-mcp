@@ -5,10 +5,10 @@ so a requirements file that still carries the project itself (``-e .``) reaches 
 release SBOM as a component named ``unknown``, and one exported without ``--no-dev``
 adds every test and lint tool to an asset that claims to describe the wheel.  The
 release generates the requirement list with ``--no-dev --no-emit-project``; this
-checks the two artifacts together: the requirement file must hold pinned packages
-only, none in a dependency group's lockfile closure outside the runtime closure, and
-the SBOM's components must carry exactly those packages and versions, with no
-``unknown`` or editable-install component.
+checks the two artifacts together: the requirement file must hold exact pinned
+packages only, matching `uv.lock`'s runtime closure and none in a dependency group's
+closure, and the SBOM's components must carry exactly those packages and versions,
+with no ``unknown`` or editable-install component.
 
 Stdlib only and 3.12-compatible syntax: the release job runs it on the runner's own
 Python, which is not this package's floor.
@@ -28,9 +28,14 @@ ROOT = Path(__file__).resolve().parents[1]
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*")
 _REQUIREMENT = re.compile(
     r"^(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?\s*==\s*"
-    r"(?P<version>[^\s;=]+)(?:\s*;\s*(?P<marker>.+))?$"
+    r"(?P<version>(?:[0-9]+!)?[0-9]+(?:[._+-]?[A-Za-z0-9]+)*)"
+    r"(?:\s*;\s*(?P<marker>.+))?$"
 )
-"""A pinned requirement, with optional extras and an optional environment marker."""
+"""A pinned requirement, with optional extras and an optional environment marker.
+
+The version is an exact version token (epoch, release, pre/post/dev and local
+labels); compound or wildcard specifiers (``,``, ``<``, ``>``, ``~``, ``*``) are
+rejected rather than recorded as a component version."""
 
 
 def normalize(name: str) -> str:
@@ -91,8 +96,28 @@ def dependency_group_roots(pyproject: dict[str, Any]) -> set[str]:
     return names
 
 
+def _dependency_edges(dependencies: Any) -> set[str]:
+    """Normalized names from a lockfile dependency list, ignoring malformed rows."""
+    edges: set[str] = set()
+    if not isinstance(dependencies, list):
+        return edges
+    for dependency in dependencies:
+        if isinstance(dependency, dict):
+            dep_name = dependency.get("name")
+            if isinstance(dep_name, str):
+                edges.add(normalize(dep_name))
+    return edges
+
+
 def lock_graph(lock: dict[str, Any]) -> dict[str, set[str]]:
-    """Adjacency of package name to normalized dependency names from ``uv.lock``."""
+    """Adjacency of package name to normalized dependency names from ``uv.lock``.
+
+    Optional dependencies are included conservatively for every package reachable
+    from the roots: `uv.lock` records a requested extra on the dependency edge
+    (``mcp -> pyjwt`` with ``extra = ["crypto"]``) rather than in the graph root,
+    so following the optional table keeps extras such as ``cryptography`` in the
+    runtime closure instead of under-reporting it.
+    """
     graph: dict[str, set[str]] = {}
     packages = lock.get("package", [])
     if not isinstance(packages, list):
@@ -104,14 +129,11 @@ def lock_graph(lock: dict[str, Any]) -> dict[str, set[str]]:
         if not isinstance(raw_name, str):
             continue
         edges = graph.setdefault(normalize(raw_name), set())
-        dependencies = package.get("dependencies", [])
-        if not isinstance(dependencies, list):
-            continue
-        for dependency in dependencies:
-            if isinstance(dependency, dict):
-                dep_name = dependency.get("name")
-                if isinstance(dep_name, str):
-                    edges.add(normalize(dep_name))
+        edges.update(_dependency_edges(package.get("dependencies", [])))
+        optional = package.get("optional-dependencies", {})
+        if isinstance(optional, dict):
+            for dependencies in optional.values():
+                edges.update(_dependency_edges(dependencies))
     return graph
 
 
@@ -128,6 +150,11 @@ def closure(roots: set[str], graph: dict[str, set[str]]) -> set[str]:
     return seen
 
 
+def runtime_names(pyproject: dict[str, Any], lock: dict[str, Any]) -> set[str]:
+    """The normalized runtime dependency closure resolved from ``uv.lock``."""
+    return closure(project_dependency_roots(pyproject), lock_graph(lock))
+
+
 def forbidden_names(pyproject: dict[str, Any], lock: dict[str, Any]) -> set[str]:
     """Package names the runtime SBOM must not carry: dev closure, project name.
 
@@ -136,7 +163,7 @@ def forbidden_names(pyproject: dict[str, Any], lock: dict[str, Any]) -> set[str]
     because the wheel installs it.
     """
     graph = lock_graph(lock)
-    runtime = closure(project_dependency_roots(pyproject), graph)
+    runtime = runtime_names(pyproject, lock)
     development = closure(dependency_group_roots(pyproject), graph)
     forbidden = development - runtime
     project = pyproject.get("project")
@@ -267,11 +294,22 @@ def check(
     lock = _load_toml(base / "uv.lock", "uv.lock")
 
     expected, findings = requirement_pins(requirements_text)
+    runtime = runtime_names(pyproject, lock)
     forbidden = forbidden_names(pyproject, lock)
     for name in sorted(set(expected) & forbidden):
         findings.append(
             f"requirements name {name!r} is from a dependency group or the project "
             "itself, not a runtime dependency"
+        )
+    missing = sorted(runtime - set(expected))
+    if missing:
+        findings.append(
+            f"runtime dependencies missing from requirements: {', '.join(missing)}"
+        )
+    outside = sorted(set(expected) - runtime - forbidden)
+    if outside:
+        findings.append(
+            f"requirements packages not in runtime closure: {', '.join(outside)}"
         )
     findings += sbom_findings(sbom, expected, forbidden)
     return findings, len(expected)

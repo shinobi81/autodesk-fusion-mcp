@@ -1730,7 +1730,9 @@ def test_the_release_sbom_is_runtime_only_and_checked():
         f"{CYCLONEDX_BOM_VERSION}, found {uvx_matches}"
     )
     assert SBOM_UVX in text
-    assert text.count("cyclonedx-py requirements") == 1
+    assert "--output-format JSON -o assets/sbom.cdx.json" in text
+    assert text.count("cyclonedx-py") == 1
+    assert text.count("uvx") == 1
     assert SBOM_CHECK in text
     assert text.index(SBOM_EXPORT) < text.index(SBOM_UVX)
     assert text.index(SBOM_UVX) < text.index(SBOM_CHECK)

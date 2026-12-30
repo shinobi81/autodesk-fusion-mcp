@@ -67,9 +67,11 @@ def _write_project(
         f'name = "{name}"',
         f"dependencies = [{dependency_text}]",
     ]
-    for group, entries in (groups or {}).items():
-        entries_text = ", ".join(f'"{entry}"' for entry in entries)
-        lines += ["", "[dependency-groups]", f"{group} = [{entries_text}]"]
+    if groups:
+        lines += ["", "[dependency-groups]"]
+        for group, entries in groups.items():
+            entries_text = ", ".join(f'"{entry}"' for entry in entries)
+            lines.append(f"{group} = [{entries_text}]")
     (root / "pyproject.toml").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     lock_lines: list[str] = []
@@ -153,6 +155,9 @@ def test_an_editable_option_line_in_requirements_is_a_finding():
         "anyio==\n",
         "anyio==1.0 --hash=sha256:deadbeef\n",
         "anyio>=1.0\n",
+        "anyio==1.0,<2\n",
+        "anyio==1.0.*\n",
+        "anyio==1.0~=1.0\n",
         "not a requirement\n",
     ],
 )
@@ -172,6 +177,14 @@ def test_requirement_markers_are_ignored_for_the_version():
     )
     assert findings == []
     assert pins == {"cffi": "2.1.1"}
+
+
+def test_requirement_names_are_normalized_and_extras_are_allowed():
+    pins, findings = CHECK.requirement_pins(
+        "typing_extensions==4.16.0\nanyio[foo]==1.0\n"
+    )
+    assert findings == []
+    assert pins == {"typing-extensions": "4.16.0", "anyio": "1.0"}
 
 
 def test_a_missing_runtime_component_is_a_finding():
@@ -251,6 +264,53 @@ def test_forbidden_names_use_lock_closure_and_ignore_shared_runtime_deps():
     assert forbidden == {"demo", "pytest", "pluggy", "mypy", "atheris"}
 
 
+def test_optional_extra_edges_keep_a_shared_runtime_dependency_allowed():
+    pyproject = {
+        "project": {"name": "demo", "dependencies": ["anyio"]},
+        "dependency-groups": {"dev": ["tool"]},
+    }
+    lock = {
+        "package": [
+            {"name": "anyio", "dependencies": [{"name": "shared"}]},
+            {
+                "name": "shared",
+                "optional-dependencies": {"extra": [{"name": "crypto"}]},
+            },
+            {"name": "tool", "dependencies": [{"name": "crypto"}]},
+            {"name": "crypto"},
+        ]
+    }
+    assert CHECK.runtime_names(pyproject, lock) == {"anyio", "shared", "crypto"}
+    assert CHECK.forbidden_names(pyproject, lock) == {"demo", "tool"}
+
+
+def test_malformed_lock_shapes_are_ignored():
+    assert CHECK.lock_graph({"package": "not a list"}) == {}
+    assert CHECK.lock_graph(
+        {
+            "package": [
+                "not a dict",
+                {"name": 1},
+                {"name": "a", "dependencies": "bad"},
+                {
+                    "name": "b",
+                    "optional-dependencies": {"extra": "bad"},
+                },
+                {
+                    "name": "c",
+                    "dependencies": ["bad", {"name": 2}, {"name": "d"}],
+                },
+            ]
+        }
+    ) == {"a": set(), "b": set(), "c": {"d"}}
+    assert CHECK.dependency_group_roots({"dependency-groups": {"dev": "bad"}}) == (
+        set()
+    )
+    assert CHECK.forbidden_names({}, {}) == set()
+    assert CHECK.forbidden_names({"project": "bad"}, {}) == set()
+    assert CHECK.forbidden_names({"project": {"name": 1}}, {}) == set()
+
+
 def test_the_repository_dev_closure_is_forbidden_and_shared_runtime_is_not():
     pyproject = CHECK.tomllib.loads(
         (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
@@ -296,13 +356,52 @@ def test_a_project_named_component_is_a_finding(tmp_path: Path):
     )
     sbom_path, requirements_path = _write_inputs(
         tmp_path,
-        "anyio==1.0\ndemo==0.1.0\n",
+        "anyio==1.0\n",
         _sbom(_component("anyio"), _component("demo", "0.1.0")),
     )
 
     findings, _ = CHECK.check(sbom_path, requirements_path, root=tmp_path)
 
-    assert any("'demo'" in f and "project itself" in f for f in findings)
+    assert any(
+        f.startswith("SBOM component 'demo'") and "project itself" in f
+        for f in findings
+    )
+
+
+def test_a_requirements_file_missing_a_runtime_dependency_is_a_finding(
+    tmp_path: Path,
+):
+    _write_project(
+        tmp_path,
+        dependencies=("anyio", "mcp"),
+        packages={"anyio": (), "mcp": ()},
+    )
+    sbom_path, requirements_path = _write_inputs(
+        tmp_path, "anyio==1.0\n", _sbom(_component("anyio"))
+    )
+
+    findings, _ = CHECK.check(sbom_path, requirements_path, root=tmp_path)
+
+    assert any(
+        "runtime dependencies missing from requirements: mcp" in f for f in findings
+    )
+
+
+def test_a_requirements_package_outside_the_runtime_closure_is_a_finding(
+    tmp_path: Path,
+):
+    _write_project(tmp_path, dependencies=("anyio",), packages={"anyio": ()})
+    sbom_path, requirements_path = _write_inputs(
+        tmp_path,
+        "anyio==1.0\nstray==2.0\n",
+        _sbom(_component("anyio"), _component("stray", "2.0")),
+    )
+
+    findings, _ = CHECK.check(sbom_path, requirements_path, root=tmp_path)
+
+    assert any(
+        "requirements packages not in runtime closure: stray" in f for f in findings
+    )
 
 
 def test_main_refuses_a_dev_component(tmp_path: Path, monkeypatch, capsys):
@@ -325,12 +424,12 @@ def test_main_refuses_a_dev_component(tmp_path: Path, monkeypatch, capsys):
 
 
 def test_main_passes_a_clean_sbom(tmp_path: Path, monkeypatch, capsys):
+    names = ("anyio", "click", "jsonschema", "mcp")
     _write_project(
         tmp_path,
-        dependencies=("anyio",),
-        packages={"anyio": ()},
+        dependencies=names,
+        packages={name: () for name in names},
     )
-    names = ("anyio", "click", "jsonschema", "mcp")
     sbom = _sbom(*(_component(name, "1.0") for name in names))
     requirements = "\n".join(f"{name}==1.0" for name in names) + "\n"
     sbom_path, requirements_path = _write_inputs(tmp_path, requirements, sbom)
@@ -347,10 +446,28 @@ def test_main_needs_two_arguments(capsys):
     assert "usage:" in capsys.readouterr().err
 
 
-def test_main_refuses_a_missing_sbom(tmp_path: Path):
+def test_main_refuses_a_missing_sbom(tmp_path: Path, capsys):
+    requirements_path = tmp_path / "req.txt"
+    requirements_path.write_text("anyio==1.0\n", encoding="utf-8")
+    sbom_path = tmp_path / "absent.json"
+
     with pytest.raises(SystemExit) as refused:
-        CHECK.main([str(tmp_path / "absent.json"), str(tmp_path / "req.txt")])
+        CHECK.main([str(sbom_path), str(requirements_path)])
+
     assert refused.value.code == 2
+    assert "absent.json" in capsys.readouterr().err
+
+
+def test_main_refuses_missing_requirements(tmp_path: Path, capsys):
+    sbom_path = tmp_path / "sbom.cdx.json"
+    sbom_path.write_text(json.dumps(_sbom(_component("anyio"))), encoding="utf-8")
+    requirements_path = tmp_path / "absent.txt"
+
+    with pytest.raises(SystemExit) as refused:
+        CHECK.main([str(sbom_path), str(requirements_path)])
+
+    assert refused.value.code == 2
+    assert "absent.txt" in capsys.readouterr().err
 
 
 def test_main_refuses_invalid_json(tmp_path: Path):
