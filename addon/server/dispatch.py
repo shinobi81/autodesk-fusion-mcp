@@ -208,9 +208,9 @@ def dispatch_call(
     such an exception into the failure record the journal stores - the default is
     :func:`exception_error_fields`; mock mode supplies its own so a raised
     ``FusionError`` keeps its structured kind and the raise reaches its caller through
-    ``Outcome.exception``.  ``journal_error_traceback`` keeps the bridge's old split
-    between the returned error record (which carries the traceback) and the journal
-    entry (which does not).
+    ``Outcome.exception``.  ``journal_error_traceback`` controls only a delivery
+    exception: when false, that journal entry omits the traceback.  Delivery-error
+    envelopes and refusals journal as before either way.
 
     Every call this function answers or fails is journalled once - a refusal, a
     delivery error and a successful reply alike - because the journal is what

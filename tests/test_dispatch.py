@@ -93,25 +93,34 @@ def _clean_sessions():
 
 
 @pytest.mark.parametrize(
-    ("name", "params"),
+    ("name", "params", "refused"),
     [
-        ("ping", None),
-        ("draw_rectangle", {"width": 1, "height": 1, "sketch_name": None}),
-        ("draw_rectangle", {"width": 1, "height": 1, "sketch_nam": None}),
-        ("draw_rectangle", {"width": None, "height": 1}),
-        ("extrude", {"height": 1.0, "direction": "both"}),
+        ("ping", None, False),
+        (
+            "draw_rectangle",
+            {"width": 1, "height": 1, "sketch_name": None},
+            False,
+        ),
+        (
+            "draw_rectangle",
+            {"width": 1, "height": 1, "sketch_nam": None},
+            True,
+        ),
+        ("draw_rectangle", {"width": None, "height": 1}, True),
+        ("extrude", {"height": 1.0, "direction": "both"}, True),
     ],
 )
-def test_filter_and_gate_parity(name, params):
+def test_filter_and_gate_parity(name, params, refused):
     package_result = server._send("mock", name, params)
     bridge = _mock_bridge()
     addon_result, error = _addon_call(bridge, name, params)
 
     assert error is None
     assert addon_result == package_result
+    assert (package_result.get("ok") is False) is refused
     package_journal, addon_journal = _journals()
     assert addon_journal == package_journal
-    if package_result.get("ok") is False:
+    if refused:
         assert bridge.commands == [], "a refused call must not reach delivery"
     else:
         assert len(bridge.commands) == 1
@@ -182,7 +191,8 @@ def test_confirmed_report_issue_mode_routing_parity(monkeypatch):
     addon_result, error = _addon_call(bridge, "report_issue", body)
 
     assert error is None
-    assert addon_result == package_result == {"ok": True, "filed": False}
+    assert package_result == {"ok": True, "filed": False}
+    assert addon_result == {"ok": True, "filed": False}
     assert bridge.commands == []
     assert package_calls == [(body, {"mode": "mock"})]
     assert addon_calls == [(body, {})]
@@ -271,8 +281,10 @@ def test_delivery_error_journal_and_envelope_parity(monkeypatch):
     assert str(raised.value) == error["error_message"]
     assert raised.value.hints == error["hints"]
     assert raised.value.traceback == error["traceback"]
+    assert package_journal[-1]["traceback"] == traceback_text
     _, addon_journal = _journals()
     assert addon_journal == package_journal
+    assert addon_journal[-1]["traceback"] == traceback_text
 
 
 def test_package_non_fusion_exception_journals_internal_error(monkeypatch):
@@ -293,23 +305,22 @@ def test_package_non_fusion_exception_journals_internal_error(monkeypatch):
 
 def test_addon_bridge_exception_returns_traceback_but_journals_without_it():
     def explode(_command):
-        raise RuntimeError("bridge exploded")
+        raise RuntimeError("no active design")
 
     bridge = _Bridge(reply=explode)
     result, error = _addon_call(bridge, "ping", {})
 
     assert result is None
     assert error is not None
-    expected_kind, expected_hints = package_hints.classify("bridge exploded")
-    assert error["error_kind"] == expected_kind
-    assert error["error_message"] == "bridge exploded"
-    assert error["hints"] == list(expected_hints)
-    assert "RuntimeError: bridge exploded" in error["traceback"]
+    assert error["error_kind"] == "NO_ACTIVE_DESIGN"
+    assert error["error_message"] == "no active design"
+    assert error["hints"], "the NO_ACTIVE_DESIGN rule supplies hints"
+    assert "RuntimeError: no active design" in error["traceback"]
     entry = addon_reporting.journal()[-1]
     assert entry["ok"] is False
-    assert entry["error_kind"] == expected_kind
-    assert entry["error_message"] == "bridge exploded"
-    assert entry["hints"] == list(expected_hints)
+    assert entry["error_kind"] == "NO_ACTIVE_DESIGN"
+    assert entry["error_message"] == "no active design"
+    assert entry["hints"] == error["hints"]
     assert entry["traceback"] == ""
 
 
@@ -335,22 +346,20 @@ def test_addon_non_object_bridge_reply_error_record_and_journal():
 
 def test_addon_status_error_without_kind_or_hints_is_classified():
     message = "Body 'Nope' not found"
-    expected_kind, expected_hints = package_hints.classify(message)
     bridge = _Bridge(reply={"status": "error", "message": message})
     result, error = _addon_call(bridge, "get_object_info", {"name": "Nope"})
 
     assert result is None
-    assert error == {
-        "error_kind": expected_kind,
-        "error_message": message,
-        "hints": list(expected_hints),
-        "traceback": "",
-    }
+    assert error is not None
+    assert error["error_kind"] == "BODY_NOT_FOUND"
+    assert error["error_message"] == message
+    assert error["hints"], "the BODY_NOT_FOUND rule supplies hints"
+    assert error["traceback"] == ""
     entry = addon_reporting.journal()[-1]
     assert entry["ok"] is False
-    assert entry["error_kind"] == expected_kind
+    assert entry["error_kind"] == "BODY_NOT_FOUND"
     assert entry["error_message"] == message
-    assert entry["hints"] == list(expected_hints)
+    assert entry["hints"] == error["hints"]
     assert entry["traceback"] == ""
 
 
@@ -367,17 +376,17 @@ def test_success_journal_parity():
 
 
 def test_both_adapters_delegate_to_the_canonical_dispatch(monkeypatch):
-    package_calls: list[tuple[str, dict | None]] = []
-    addon_calls: list[tuple[str, dict | None]] = []
+    package_calls: list[tuple[str, dict | None, dict]] = []
+    addon_calls: list[tuple[str, dict | None, dict]] = []
     real_package = package_dispatch.dispatch_call
     real_addon = addon_dispatch.dispatch_call
 
     def spy_package(name, params, **kwargs):
-        package_calls.append((name, params))
+        package_calls.append((name, params, dict(kwargs)))
         return real_package(name, params, **kwargs)
 
     def spy_addon(name, params, **kwargs):
-        addon_calls.append((name, params))
+        addon_calls.append((name, params, dict(kwargs)))
         return real_addon(name, params, **kwargs)
 
     monkeypatch.setattr(package_dispatch, "dispatch_call", spy_package)
@@ -386,5 +395,36 @@ def test_both_adapters_delegate_to_the_canonical_dispatch(monkeypatch):
     server._send("mock", "ping", None)
     _addon_call(_mock_bridge(), "ping", None)
 
-    assert package_calls == [("ping", None)]
-    assert addon_calls == [("ping", None)]
+    assert len(package_calls) == 1
+    assert package_calls[0][:2] == ("ping", None)
+    package_kwargs = package_calls[0][2]
+    assert package_kwargs["report_mode"] == "mock"
+    assert package_kwargs["error_builder"] is server._error_envelope
+    assert len(addon_calls) == 1
+    assert addon_calls[0][:2] == ("ping", None)
+    addon_kwargs = addon_calls[0][2]
+    assert addon_kwargs["journal_error_traceback"] is False
+    assert addon_kwargs["report_lock"] is not None
+
+
+def test_package_adapter_returns_a_delivery_failure_record(monkeypatch):
+    failure = {
+        "error_kind": "TIMEOUT",
+        "error_message": "timed out",
+        "hints": ["retry"],
+        "traceback": "",
+    }
+    monkeypatch.setattr(
+        server,
+        "_deliver",
+        lambda *args, **kwargs: package_dispatch.DeliveryFailure(failure),
+    )
+
+    result = server._send("mock", "ping", None)
+
+    assert result == failure
+    entry = reporting.journal()[-1]
+    assert entry["ok"] is False
+    assert entry["error_kind"] == "TIMEOUT"
+    assert entry["error_message"] == "timed out"
+    assert entry["hints"] == ["retry"]

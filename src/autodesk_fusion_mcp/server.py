@@ -10,7 +10,7 @@ and ``--install-addon`` / ``--init-token`` remain one-shot commands.
 import logging
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import TypedDict, cast
+from typing import TypedDict
 
 import anyio
 import click
@@ -75,7 +75,10 @@ def _send(mode: str, command_type: str, params: dict | None = None) -> dict:
     )
     if outcome.exception is not None:
         raise outcome.exception
-    return cast(dict, outcome.result)
+    if outcome.error is not None:
+        return outcome.error
+    assert outcome.result is not None
+    return outcome.result
 
 
 def _wire_blocks(content: list[dict]) -> list[types.ContentBlock]:
