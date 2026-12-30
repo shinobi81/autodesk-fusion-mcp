@@ -531,6 +531,22 @@ class TestMockExecuteCode:
         assert "deltas" not in result
         assert "warning" not in result
 
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "sorted([False], key=app.documents.add)",
+            "get = app.activeDocument.deleteMe\nget()",
+        ],
+        ids=["callback", "alias"],
+    )
+    def test_a_script_the_gate_cannot_prove_read_only_keeps_deltas(self, code):
+        """Mock answers from the same classifier, so a bypass rehearsal matches."""
+        result = mock_command("execute_code", {"code": code})
+
+        assert "read_only" not in result
+        assert result["deltas"]["body_count_delta"] == 0
+        assert result["warning"].startswith("nothing changed in the snapshot: ")
+
     def test_a_building_mutation_carries_no_warning(self):
         """The other half of the parity: mock's extrude really does add its body."""
         result = mock_command("extrude", {"height": 3.0})

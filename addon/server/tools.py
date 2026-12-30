@@ -609,8 +609,9 @@ TOOLS: list[dict] = [
             "The last expression's value is returned (REPL-style). "
             "Pre-defined names: app, ui, design, component, adsk, math. "
             "A script the gate proves cannot write answers `read_only: true` and "
-            "carries no `deltas`/warning; the judgement is syntactic, so an unusual "
-            "read may still carry them."
+            "carries no `deltas`/warning; the judgement is syntactic and fails "
+            "closed (imports, decorators, callbacks and shadowed names answer may "
+            "write), so an unusual read may still carry them."
         ),
         required=["code"],
         code={"type": "string"},

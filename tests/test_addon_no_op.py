@@ -322,6 +322,28 @@ def test_a_script_that_may_write_keeps_the_warning(bound_handler):
     assert result["warning"].startswith("nothing changed in the snapshot: ")
 
 
+@pytest.mark.parametrize(
+    "code",
+    [
+        # A callback through a keyword: the callee would invoke what it is handed.
+        "sorted([2, 1], key=abs)",
+        # An alias of a collection accessor called through its new name.
+        "get = design.rootComponent.bRepBodies.item\nget(0).name",
+    ],
+    ids=["callback", "alias"],
+)
+def test_a_script_the_gate_cannot_prove_read_only_is_snapshotted(bound_handler, code):
+    """The issue's false assurance: a bypassed script must keep its snapshot/deltas."""
+    handler = bound_handler(_measured_design())
+
+    result = _result(handler, "execute_code", code=code)
+
+    assert result["ok"] is True
+    assert "read_only" not in result
+    assert result["deltas"]["body_count_delta"] == 0
+    assert result["deltas"]["mass_g_delta"] == 0.0
+
+
 def test_a_script_that_does_not_parse_is_still_refused_as_a_script_error(
     bound_handler,
 ):

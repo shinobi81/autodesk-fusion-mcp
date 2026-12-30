@@ -3112,6 +3112,7 @@ READ_ONLY_SCRIPTS = [
     "getattr(design, 'designType')",
     "[(k, v) for k, v in {'a': 1}.items()]",
     "x = 1\ndel x",
+    "count = 1",
     "for b in design.rootComponent.bRepBodies:\n    print(b.name)",
 ]
 
@@ -3134,6 +3135,26 @@ MAY_WRITE_SCRIPTS = [
     "exec(\"design.rootComponent.bRepBodies.item(0).name = 'X'\")",
     # No trailing call: the Store inside the ``def`` is what this row isolates.
     "def rename(b):\n    b.name = 'X'",
+    # Callback arguments: the callee invokes the method the read-only allowlist never
+    # inspected, because the callback arrived through a keyword.
+    "sorted([False], key=app.documents.add)",
+    "max(['/tmp/x'], key=app.activeDocument.saveAs)",
+    "print('x', end='')",
+    "print(*[design])",
+    # Decorators are calls too, and their expression is not a call node of its own.
+    "@app.activeDocument.close\ndef f():\n    pass",
+    "@app.activeDocument.close\nclass C:\n    pass",
+    # Imports run module code.
+    "import math",
+    "from math import pi",
+    # Aliases and shadowed builtins: the name no longer means what the allowlist thinks.
+    "get = app.activeDocument.deleteMe\nget()",
+    "item = design.rootComponent.bRepBodies.item\nitem(0)",
+    "sorted = app.activeDocument.deleteMe\nsorted([False])",
+    "def f(print):\n    print(1)",
+    "def f():\n    get = app.activeDocument.deleteMe\n    get()",
+    "print(sorted)",
+    "x = len",
 ]
 
 
@@ -3285,6 +3306,11 @@ def test_a_script_with_a_lone_nul_is_refused_rather_than_escaping():
         # gate cannot prove read-only says nothing.
         ("design.rootComponent.bRepBodies.item(0).name = 'x'", None),
         ("design.rootComponent.bRepBodies.count", True),
+        # Bypasses the gate used to classify read-only.
+        ("sorted([False], key=app.documents.add)", None),
+        ("get = app.activeDocument.deleteMe\nget()", None),
+        ("@app.activeDocument.close\ndef f():\n    pass", None),
+        ("import math", None),
     ],
 )
 def test_the_add_in_and_mock_agree_on_read_only(code, expected):
