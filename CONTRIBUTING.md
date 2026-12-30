@@ -196,8 +196,8 @@ and this rule replaces them.
 
    `scripts/check_sbom.py` fails on an option line such as `-e .`, an unpinned or
    malformed requirement, a package missing from or outside `uv.lock`'s runtime closure
-   (a dependency group's package that the runtime closure does not also require
-   included), and an SBOM component or version that does not match the requirement
+   (including a dependency group's package that the runtime closure does not also
+   require), and an SBOM component or version that does not match the requirement
    file; `release.yml` runs it before anything publishes.
 
 6. Annotated tag on the merge commit: `git tag -a vX.Y.Z -m "…"`, then

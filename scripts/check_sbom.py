@@ -6,8 +6,9 @@ release SBOM as a component named ``unknown``, and one exported without ``--no-d
 adds every test and lint tool to an asset that claims to describe the wheel.  The
 release generates the requirement list with ``--no-dev --no-emit-project``; this
 checks the two artifacts together: the requirement file must hold exact pinned
-packages only, matching `uv.lock`'s runtime closure and none in a dependency group's
-closure, and the SBOM's components must carry exactly those packages and versions,
+packages only, matching `uv.lock`'s runtime closure and none only in a dependency
+group's closure, and the SBOM's components must carry exactly those packages and
+versions,
 with no ``unknown`` or editable-install component.
 
 Stdlib only and 3.12-compatible syntax: the release job runs it on the runner's own
@@ -116,7 +117,9 @@ def lock_graph(lock: dict[str, Any]) -> dict[str, set[str]]:
     from the roots: `uv.lock` records a requested extra on the dependency edge
     (``mcp -> pyjwt`` with ``extra = ["crypto"]``) rather than in the graph root,
     so following the optional table keeps extras such as ``cryptography`` in the
-    runtime closure instead of under-reporting it.
+    runtime closure instead of under-reporting it.  This is conservative: an
+    unrequested future extra would enter the closure too, which the release test
+    catches by comparing this closure with the exported requirements.
     """
     graph: dict[str, set[str]] = {}
     packages = lock.get("package", [])

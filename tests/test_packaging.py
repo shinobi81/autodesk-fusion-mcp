@@ -1776,6 +1776,11 @@ def test_the_release_sbom_is_runtime_only_and_checked():
         f"dev closure leaked into the runtime export: "
         f"{sorted(pinned.keys() & forbidden)}"
     )
+    closure = checker.runtime_names(_pyproject(), lock)
+    assert set(pinned) == closure, (
+        "the export must equal uv.lock's runtime closure: "
+        f"{sorted(set(pinned) ^ closure)}"
+    )
 
 
 def _release_step_lines(name: str) -> list[str]:
