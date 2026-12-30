@@ -154,6 +154,11 @@ compiles under - is `SCRIPT_ERROR`, carrying the offending line and the seed
 namespace as advice, and anything raised outside the script's own source keeps
 whatever the message table gives it - most stdlib failures land `UNKNOWN` with no
 hints, though a bare `TimeoutError` still answers `TIMEOUT`.
+`addon/server/rules.py::script_termination_refusal` covers the exception to that frame
+rule: `SystemExit`, `GeneratorExit` and `KeyboardInterrupt` are `BaseException`
+subclasses that `except Exception` would let escape, so a module-raised `sys.exit()`
+(such as `argparse --help`) still answers `SCRIPT_ERROR` instead of unwinding the
+main-thread callback.
 `tests/test_addon_execute_code.py` holds both halves in one file: a `NameError`, a
 `ZeroDivisionError` and a bad attribute on a namespace name answer `SCRIPT_ERROR`,
 while a fake whose `design.timeline` raises the direct-design sentence still answers

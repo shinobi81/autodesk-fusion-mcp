@@ -14,6 +14,7 @@ import types
 import pytest
 
 from addon.server import event_bridge, fusion_api
+from addon.server import hints as addon_hints
 from tests.fakes.app import FakeApplication, FakeCustomEventHandler
 
 
@@ -167,10 +168,10 @@ def test_submit_survives_a_failing_fire_because_the_timer_retries():
 def test_drain_queue_records_a_base_exception_as_the_item_error():
     """A ``BaseException`` must not escape the main-thread drain.
 
-    ``drain_queue`` caught only ``Exception``, so a ``SystemExit`` that escaped a
-    handler unwound the custom-event callback with no item error and no done signal -
-    the outer half of the same leak ``execute_code`` closes.  The last-resort
-    ``BaseException`` catch records the failure on the item instead.
+    ``drain_queue`` caught only ``Exception``, so a ``SystemExit`` from a command
+    unwound Fusion's custom-event callback and left the item with neither a result nor
+    an error.  The last-resort ``BaseException`` catch records it as an add-in defect
+    on the item instead.
     """
 
     class RaisingHandler(Handler):
@@ -186,11 +187,36 @@ def test_drain_queue_records_a_base_exception_as_the_item_error():
     finally:
         bridge.stop()
 
-    assert item.done.is_set()
     assert item.result is None
     assert item.error is not None
+    assert item.error_kind == "INTERNAL_ERROR"
     assert "SystemExit" in item.error
     assert "Traceback" in item.error
+
+
+def test_submit_answers_internal_error_when_a_base_exception_escapes():
+    """The drain catch reaches ``submit`` as a typed envelope, not UNKNOWN."""
+
+    class RaisingHandler(Handler):
+        def execute_command(self, command):
+            raise SystemExit(7)
+
+    app = FakeApplication()
+    bridge = event_bridge.EventBridge(app, RaisingHandler())
+
+    def drain(event_id):
+        bridge.drain_queue()
+
+    app.fireCustomEvent = drain
+    try:
+        reply = bridge.submit({"type": "execute_code"}, timeout=5.0)
+    finally:
+        bridge.stop()
+
+    assert reply["status"] == "error"
+    assert reply["error_kind"] == "INTERNAL_ERROR"
+    assert reply["hints"] == list(addon_hints._KIND_HINTS["INTERNAL_ERROR"])
+    assert "SystemExit" in reply["message"]
 
 
 def test_a_result_less_command_answers_an_internal_error_envelope():
@@ -219,7 +245,11 @@ def test_a_result_less_command_answers_an_internal_error_envelope():
 
     assert reply["status"] == "error"
     assert reply["error_kind"] == "INTERNAL_ERROR"
-    assert reply["hints"]
+    assert reply["hints"] == [
+        addon_hints._KIND_HINTS["INTERNAL_ERROR"][0],
+        "Command nothing returned no result; report the command and check the "
+        "add-in log.",
+    ]
     assert "nothing" in reply["message"]
 
 

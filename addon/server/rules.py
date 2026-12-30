@@ -1390,7 +1390,10 @@ def script_runtime_refusal(
     keep Fusion's own refusals typed, and relabelling one of those as a script error is
     the failure this rule must not have.  Off the fence the message table still has
     its say: most stdlib failures land ``UNKNOWN`` with no hints, but a bare
-    ``TimeoutError`` from ``concurrent.futures`` still answers ``TIMEOUT``.
+    ``TimeoutError`` from ``concurrent.futures`` still answers ``TIMEOUT``.  The one
+    exception at the ``execute_code`` level is ``script_termination_refusal``: the
+    terminal ``BaseException`` types this function declines are still converted to
+    ``SCRIPT_ERROR`` there.
 
     Measured on 2707.1.23: ``bRepBodies.item(999)`` inside a script answers
     ``FUSION_REFUSED`` (``3 : Bad index parameter``), ``extrudeFeatures.add(None)``
@@ -1450,11 +1453,16 @@ def script_runtime_refusal(
 
 #: The ``BaseException`` types a script must not unwind the add-in with.
 #: ``except Exception`` caught none of them, so ``sys.exit()`` escaped
-#: ``execute_code``, ``execute_command`` and the bridge's ``drain_queue``.
+#: ``execute_code``, ``execute_command`` and the bridge's ``drain_queue``, unwinding
+#: Fusion's main-thread custom-event callback.
 SCRIPT_TERMINATIONS = (SystemExit, GeneratorExit, KeyboardInterrupt)
 
 
-def script_termination_refusal(exc: BaseException) -> _hints.Refusal | None:
+def script_termination_refusal(
+    exc: BaseException,
+    namespace: Collection[str] | None = None,
+    code: str = "",
+) -> _hints.Refusal | None:
     """The ``SCRIPT_ERROR`` a terminating script earns, or None for anything else.
 
     ``execute_code`` catches ``BaseException`` so none of these can leave the main
@@ -1462,20 +1470,31 @@ def script_termination_refusal(exc: BaseException) -> _hints.Refusal | None:
     answers one when the innermost frame is ``<mcp>``; this covers a ``SystemExit``
     raised by a module the script called (``argparse --help`` calls ``sys.exit``) or a
     ``KeyboardInterrupt`` from anywhere, where that frame check declines and
-    re-raising would escape every ``except Exception`` above.
+    re-raising would escape ``execute_code`` and ``execute_command``.
+
+    ``namespace`` and ``code`` carry the same advice ``script_runtime_refusal`` gives:
+    the seed names the script started with, and the static read-only gate that decides
+    whether "whatever the script did before it failed is already done" applies.
     """
     if not isinstance(exc, SCRIPT_TERMINATIONS):
         return None
     name = type(exc).__name__
     detail = str(exc).strip()
+    hints = [
+        "The script cannot exit or interrupt the add-in; return a value instead.",
+        "The namespace is rebuilt on every call, so nothing local survives a retry.",
+    ]
+    if namespace:
+        hints.append(f"The namespace held: {', '.join(namespace)}.")
+    if script_may_write(code):
+        hints.append(
+            "Whatever the script did before it failed is already done - check with "
+            "get_scene_info."
+        )
     return _hints.Refusal(
         "SCRIPT_ERROR",
         f"{name}: {detail}" if detail else name,
-        hints=(
-            "The script cannot exit or interrupt the add-in; return a value instead.",
-            "The namespace is rebuilt on every call, so nothing local survives a "
-            "retry.",
-        ),
+        hints=tuple(hints),
     )
 
 

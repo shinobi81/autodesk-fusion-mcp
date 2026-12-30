@@ -3328,6 +3328,54 @@ def test_a_failure_raised_outside_the_script_is_left_to_the_message_table():
         assert rules.script_runtime_refusal(exc, None, "") is None
 
 
+@pytest.mark.parametrize(
+    ("exc", "message"),
+    [
+        (SystemExit(3), "SystemExit: 3"),
+        (SystemExit(), "SystemExit"),
+        (GeneratorExit(), "GeneratorExit"),
+        (KeyboardInterrupt(), "KeyboardInterrupt"),
+    ],
+)
+def test_a_terminal_base_exception_is_refused_as_a_script_error(exc, message):
+    """``SystemExit`` and friends are not ``Exception``; they still answer typed.
+
+    The direct constructors have no frame, which is exactly when
+    ``script_runtime_refusal`` declines and the termination rule must convert.
+    """
+    assert rules.script_runtime_refusal(exc, None, "") is None
+
+    refusal = rules.script_termination_refusal(exc)
+
+    assert refusal is not None
+    assert refusal.error_kind == "SCRIPT_ERROR"
+    assert str(refusal) == message
+
+
+def test_a_termination_refusal_keeps_namespace_and_partial_write_advice():
+    """Same advice as the runtime rule, for a script that wrote before exiting."""
+    code = (
+        "body = design.rootComponent.bRepBodies.item(0)\n"
+        "body.name = 'x'\n"
+        "raise SystemExit(3)"
+    )
+
+    refusal = rules.script_termination_refusal(SystemExit(3), ("adsk", "design"), code)
+
+    assert refusal is not None
+    assert refusal.hints == (
+        "The script cannot exit or interrupt the add-in; return a value instead.",
+        "The namespace is rebuilt on every call, so nothing local survives a retry.",
+        "The namespace held: adsk, design.",
+        "Whatever the script did before it failed is already done - check with "
+        "get_scene_info.",
+    )
+
+
+def test_a_non_terminal_exception_is_not_claimed_by_the_termination_rule():
+    assert rules.script_termination_refusal(ValueError("boom")) is None
+
+
 def test_a_script_with_a_lone_nul_is_refused_rather_than_escaping():
     """``ast.parse`` raises ValueError for it, not SyntaxError: uncaught, that was
     ``UNKNOWN`` in real mode and an escaped exception in mock."""

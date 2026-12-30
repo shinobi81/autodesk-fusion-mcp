@@ -70,7 +70,7 @@ RELOAD_ORDER = (
 class WorkItem:
     """One unit of work submitted from a request thread."""
 
-    __slots__ = ("cancelled", "command", "done", "error", "result")
+    __slots__ = ("cancelled", "command", "done", "error", "error_kind", "result")
 
     def __init__(self, command: dict):
         self.command = command
@@ -79,6 +79,9 @@ class WorkItem:
         #: ``drain_queue`` assigns a formatted traceback to it, and an untyped
         #: body let mypy infer ``None`` and skip the check entirely.
         self.error: str | None = None
+        #: Set by ``drain_queue`` when a ``BaseException`` bypassed the handler's
+        #: own classification; ``submit`` uses it instead of re-classifying text.
+        self.error_kind: str | None = None
         self.done = threading.Event()
         # Set when the waiting request thread gave up (timeout).  A
         # cancelled item is skipped by drain_queue so a timed-out command
@@ -215,7 +218,11 @@ class EventBridge:
 
         if item.error is not None:
             log.error("Command %s failed: %s", cmd_type, item.error)
-            kind, hints = _hints.classify(item.error)
+            if item.error_kind is not None:
+                kind = item.error_kind
+                hints = list(_hints._KIND_HINTS[kind])
+            else:
+                kind, hints = _hints.classify(item.error)
             return {
                 "status": "error",
                 "error_kind": kind,
@@ -229,10 +236,17 @@ class EventBridge:
             # the HTTP thread; answer the envelope the bridge promises instead.
             message = f"Command {cmd_type} completed with no result"
             log.error(message)
+            # The canonical INTERNAL_ERROR advice names a traceback; this branch has
+            # none to report, so keep the defect framing and name the command instead.
+            hints = [
+                _hints._KIND_HINTS["INTERNAL_ERROR"][0],
+                f"Command {cmd_type} returned no result; report the command and "
+                "check the add-in log.",
+            ]
             return {
                 "status": "error",
                 "error_kind": "INTERNAL_ERROR",
-                "hints": list(_hints._KIND_HINTS["INTERNAL_ERROR"]),
+                "hints": hints,
                 "message": message,
             }
 
@@ -267,8 +281,11 @@ class EventBridge:
                 else:
                     item.result = self._handler.execute_command(item.command)
             except BaseException as exc:
-                # Last resort: an exception that escapes every handler layer must not
-                # unwind Fusion's custom-event callback and leave the caller waiting.
+                # Last resort: a BaseException that escapes every handler layer must
+                # not unwind Fusion's main-thread custom-event callback.  Mark the
+                # item as an add-in defect so submit does not classify the traceback
+                # text as UNKNOWN.
+                item.error_kind = "INTERNAL_ERROR"
                 item.error = f"{exc}\n{traceback.format_exc()}"
                 log.error("Main-thread exec of %s raised: %s", cmd_type, exc)
             finally:

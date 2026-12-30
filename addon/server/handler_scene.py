@@ -1033,7 +1033,8 @@ class SceneCommands(_Contract):
         # second failure.  The fence must run *before* that re-raise: afterwards the
         # innermost frame is this function's, so a second judgement would decline.
         # ``BaseException`` too: a script's ``sys.exit()`` is not an ``Exception``,
-        # and catching only ``Exception`` let it unwind the request thread.
+        # and catching only ``Exception`` let it escape the handler and unwind
+        # Fusion's main-thread custom-event callback.
         failure: BaseException | None = None
         try:
             if last_expr is not None:
@@ -1065,7 +1066,9 @@ class SceneCommands(_Contract):
                 failure, seed_names, code
             ):
                 raise runtime_refusal
-            if termination_refusal := _rules.script_termination_refusal(failure):
+            if termination_refusal := _rules.script_termination_refusal(
+                failure, seed_names, code
+            ):
                 raise termination_refusal
             raise failure
 
