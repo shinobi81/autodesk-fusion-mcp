@@ -11,12 +11,13 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import errno
 import json
 import pathlib
 import socket
 import sys
 import threading
-from typing import Literal, cast
+from typing import Any, cast
 
 import mcp.types as types
 import pytest
@@ -32,7 +33,6 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from addon.server import hints as addon_hints  # noqa: E402
 from addon.server.http_server import StreamableHTTPServer  # noqa: E402
 
 # A wiring regression that never returns should fail the job, not hang it.
@@ -90,13 +90,13 @@ def use_port(monkeypatch, port: int) -> None:
     monkeypatch.setenv(http_client.HTTP_PORT_ENV, str(port))
 
 
-def drive(check, mode: str = "proxy", era: Literal["auto", "legacy"] = "auto"):
-    """Run ``check`` against one in-process client session of ``build_server``."""
+def drive(check):
+    """Run ``check`` against one in-process proxy session."""
 
     async def scenario():
-        mcp_server = server_module.build_server(mode)
+        mcp_server = server_module.build_server("proxy")
         async with Client(
-            mcp_server, mode=era, read_timeout_seconds=READ_TIMEOUT
+            mcp_server, mode="auto", read_timeout_seconds=READ_TIMEOUT
         ) as session:
             return await check(session)
 
@@ -387,14 +387,10 @@ class TestDialOnCall:
 class FailingConnection:
     """A connection seam that raises one chosen exception on every request."""
 
-    endpoint = "http://127.0.0.1:9877/mcp"
-
     def __init__(self, exc: BaseException) -> None:
         self.exc = exc
-        self.calls: list[str] = []
 
     def request(self, method, params=None, *, timeout=None):
-        self.calls.append(method)
         raise self.exc
 
 
@@ -431,6 +427,8 @@ class TestFailureMapping:
         text = wire["content"][0]["text"]
         assert text.startswith("**ping** ERROR (INTERNAL_ERROR)")
         assert "malformed tools/call result" in text
+        assert "invalid MCP result" in text
+        assert "Report it with the traceback" not in text
         assert "NoneType: None" not in text
         assert "traceback:" not in text
 
@@ -462,6 +460,31 @@ class TestFailureMapping:
         wire = transport.call_tool("ping", {})
 
         assert wire["isError"] is True
+        text = wire["content"][0]["text"]
+        assert text.startswith("**ping** ERROR (NOT_CONNECTED)")
+        assert "Start Fusion" in text
+
+    def test_a_name_resolution_failure_is_not_connected(self):
+        exc = ConnectionError("HTTP request to http://bad-host:9877/mcp failed")
+        exc.__cause__ = socket.gaierror("Name or service not known")
+        transport = proxy.ProxyTransport(FailingConnection(exc))
+
+        wire = transport.call_tool("ping", {})
+
+        text = wire["content"][0]["text"]
+        assert text.startswith("**ping** ERROR (NOT_CONNECTED)")
+        assert "Start Fusion" in text
+
+    @pytest.mark.skipif(
+        not hasattr(errno, "ENETUNREACH"), reason="no ENETUNREACH on this platform"
+    )
+    def test_an_unreachable_network_is_not_connected(self):
+        exc = ConnectionError("HTTP request to http://10.255.255.1:9877/mcp failed")
+        exc.__cause__ = OSError(errno.ENETUNREACH, "Network is unreachable")
+        transport = proxy.ProxyTransport(FailingConnection(exc))
+
+        wire = transport.call_tool("ping", {})
+
         text = wire["content"][0]["text"]
         assert text.startswith("**ping** ERROR (NOT_CONNECTED)")
         assert "Start Fusion" in text
@@ -549,7 +572,24 @@ def test_a_refused_connection_classifies_as_not_connected_with_table_hints(messa
 
     assert kind == "NOT_CONNECTED"
     assert kind_hints == list(hints._KIND_HINTS["NOT_CONNECTED"])
-    assert "NOT_CONNECTED" in addon_hints._KNOWN_KINDS
+
+
+def test_a_numbered_fusion_error_stays_fusion_refused():
+    kind, kind_hints = hints.classify("3 : connection refused")
+
+    assert kind == "FUSION_REFUSED"
+    assert kind_hints == [
+        "Fusion refused the call and gave no cause this server recognises.",
+        "Check the design's state and the arguments, then retry or change it.",
+    ]
+
+
+def test_the_connection_protocol_body_is_abstract():
+    connection = cast(proxy.Connection, object())
+    request = cast(Any, proxy.Connection.request)
+
+    with pytest.raises(NotImplementedError):
+        request(connection, "ping")
 
 
 def test_listing_answers_while_a_call_waits_on_the_addin(monkeypatch):

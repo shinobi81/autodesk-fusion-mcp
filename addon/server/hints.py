@@ -42,6 +42,12 @@ CONNECTION_LOST_HINTS = (
     "Run get_scene_info before retrying a mutation, and check ~/autodeskfusionmcp.log.",
 )
 
+#: The advice when the add-in answered with something that is not a valid MCP result.
+MALFORMED_RESULT_HINTS = (
+    "The add-in replied with an invalid MCP result; the call outcome is unknown.",
+    "Run get_scene_info before retrying a mutation, and check ~/autodeskfusionmcp.log.",
+)
+
 # Each entry: (regex applied to str(exc), error_kind, hints)
 # First match wins. Patterns use re.IGNORECASE.
 _RULES: list[tuple[str, str, list[str]]] = [
@@ -688,16 +694,6 @@ _RULES: list[tuple[str, str, list[str]]] = [
         ],
     ),
     (
-        # The add-in endpoint is unreachable: the proxy's HttpConnection wraps the
-        # socket error as "HTTP request to <url> failed: <os error>", and Windows
-        # and POSIX name a refused connection differently.  Typed here so classify
-        # answers NOT_CONNECTED with advice instead of UNKNOWN with none.
-        r"connection refused|actively refused|no connection could be made"
-        r"|name or service not known|nodename nor servname|network is unreachable",
-        "NOT_CONNECTED",
-        list(NOT_CONNECTED_HINTS),
-    ),
-    (
         r"requires (?:parametric|direct[- ]edit)|"
         r"not (?:supported|permitted|allowed) in (?:parametric|direct[- ]edit)|"
         r"switch to (?:parametric|direct[- ]edit)",
@@ -763,6 +759,18 @@ _RULES: list[tuple[str, str, list[str]]] = [
             "Fusion refused the call and gave no cause this server recognises.",
             "Check the design's state and the arguments, then retry or change it.",
         ],
+    ),
+    (
+        # The add-in endpoint is unreachable: the proxy's HttpConnection wraps the
+        # socket error as "HTTP request to <url> failed: <os error>", and Windows
+        # and POSIX name a refused connection differently.  After the numbered
+        # fallback above so a Fusion message like "3 : connection refused" stays
+        # FUSION_REFUSED; classify answers NOT_CONNECTED with advice instead of
+        # UNKNOWN with none.
+        r"connection refused|actively refused|no connection could be made"
+        r"|name or service not known|nodename nor servname|network is unreachable",
+        "NOT_CONNECTED",
+        list(NOT_CONNECTED_HINTS),
     ),
 ]
 

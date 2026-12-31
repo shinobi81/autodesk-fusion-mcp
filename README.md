@@ -463,7 +463,7 @@ read. The migration history and the tooling fate are in
 | Symptom | Cause and fix |
 | --- | --- |
 | Client cannot reach `http://127.0.0.1:9877/mcp` / `Connection refused` | The add-in isn't running, or its HTTP listener is disabled (for example a non-loopback `FUSION_MCP_HTTP_HOST` without a token). Shift+S → Add-Ins → Run and check `~/autodeskfusionmcp.log`. |
-| `NOT_CONNECTED` from `--mode proxy` | Fusion or the add-in is not running, or the endpoint moved. Start Fusion and the add-in, then retry: the proxy dials on demand, so no client restart is needed. A known resource read degrades to a JSON error document instead of this error. |
+| `NOT_CONNECTED` from `--mode proxy` | Fusion or the add-in is not running, or the endpoint moved. Start Fusion and the add-in, then retry: the proxy dials on demand, so no client restart is needed. If the connection dropped after the request was sent, the hints say to run `get_scene_info` before retrying a mutation. A known resource read degrades to a JSON error document instead of this error. |
 | HTTP `401` / `UNAUTHORIZED` | A shared token exists, so every HTTP request needs `Authorization: Bearer <token>` on the `http://127.0.0.1:9877/mcp` endpoint (loopback included). Create it with `autodesk-fusion-mcp --init-token` or remove the token file and restart the add-in. |
 | Every call times out | Fusion's main thread is blocked — a modal dialog, or a long computation. |
 | `create_sketch` geometry is offset | You passed `z` to a draw tool; it is ignored. Use `create_sketch(z_offset=…)`. |

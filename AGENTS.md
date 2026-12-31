@@ -298,7 +298,8 @@ Ten of these say what the caller's next move is:
   the CAM generation bound) carry their own hints and are not this guarantee.
 - `NOT_CONNECTED` — `--mode proxy` could not reach the add-in's HTTP endpoint: start
   Fusion and run the add-in, then retry. The proxy dials on demand, so no client
-  restart is needed once the endpoint answers.
+  restart is needed once the endpoint answers. If the connection dropped after the
+  request was sent, the hints say to run `get_scene_info` before retrying a mutation.
 
 Seven measured behaviours, worth reading instead of guessing:
 

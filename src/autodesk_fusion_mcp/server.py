@@ -518,10 +518,9 @@ def main(
         )
     if mode is None:
         raise click.UsageError(
-            "0.24.0 has no live stdio server mode: point MCP clients at the add-in's "
-            f"Streamable HTTP endpoint {format_endpoint()}, or run the lazy stdio "
-            "proxy with --mode proxy. Use --install-addon, --init-token, or "
-            "--mode mock."
+            "No --mode given: point MCP clients at the add-in's Streamable HTTP "
+            f"endpoint {format_endpoint()}, or run the lazy stdio proxy with "
+            "--mode proxy. Use --install-addon, --init-token, or --mode mock."
         )
     if mode not in ("mock", "proxy"):
         raise click.UsageError(

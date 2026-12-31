@@ -237,6 +237,7 @@ def test_no_mode_starts_no_server_and_names_the_http_endpoint(monkeypatch):
 
     assert result.exit_code == 2
     assert ENDPOINT in result.output
+    assert "--mode proxy" in result.output
     assert "Traceback" not in result.output
 
 

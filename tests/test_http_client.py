@@ -7,8 +7,10 @@ format the scripts use.  Parser and refusal branches use small direct fixtures.
 
 from __future__ import annotations
 
+import json
 import pathlib
 import sys
+import threading
 
 import pytest
 
@@ -456,3 +458,41 @@ def test_request_forwards_the_timeout_to_the_transport(monkeypatch):
         conn.request("ping", {}, timeout=2.5)
 
     assert seen == [12.5, 2.5]
+
+
+def test_concurrent_requests_get_distinct_jsonrpc_ids(monkeypatch):
+    ids: list[int] = []
+    lock = threading.Lock()
+
+    class Response:
+        status = 200
+
+        def read(self):
+            return b'{"jsonrpc":"2.0","id":0,"result":{"ok":true}}'
+
+    class Capture:
+        def __init__(self, host, port, timeout=None):
+            pass
+
+        def request(self, method, path, body, headers):
+            payload = json.loads(body)
+            with lock:
+                ids.append(payload["id"])
+
+        def getresponse(self):
+            return Response()
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(http_client.http.client, "HTTPConnection", Capture)
+    conn = HttpConnection(host="127.0.0.1", port=9877)
+    threads = [
+        threading.Thread(target=conn.request, args=("ping", {})) for _ in range(8)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=5)
+
+    assert sorted(ids) == list(range(1, 9))

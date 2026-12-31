@@ -13,6 +13,7 @@ call after Fusion starts succeeds with no reconnect step.
 
 from __future__ import annotations
 
+import errno
 import json
 import socket
 import threading
@@ -32,6 +33,11 @@ _STATUS_URI = next(
 #: The canonical ``NOT_CONNECTED`` advice, read once so a missing table entry is
 #: an import error here instead of an empty hint list on a live failure.
 _NOT_CONNECTED_HINTS = list(_hints._KIND_HINTS["NOT_CONNECTED"])
+_UNREACHABLE_ERRNOS = frozenset(
+    value
+    for name in ("ENETUNREACH", "EHOSTUNREACH")
+    if (value := getattr(errno, name, None)) is not None
+)
 
 
 class Connection(Protocol):
@@ -70,8 +76,8 @@ def _failure_fields(exc: BaseException) -> tuple[str, str, list[str], str]:
         cause = exc.__cause__
         if isinstance(cause, TimeoutError):
             return "TIMEOUT", message, list(_hints.REQUEST_TIMEOUT_HINTS), ""
-        if isinstance(
-            cause, (ConnectionRefusedError, socket.gaierror, FileNotFoundError)
+        if isinstance(cause, (ConnectionRefusedError, socket.gaierror)) or (
+            isinstance(cause, OSError) and cause.errno in _UNREACHABLE_ERRNOS
         ):
             return "NOT_CONNECTED", message, list(_NOT_CONNECTED_HINTS), ""
         # A connection that dropped after the request was sent may have applied
@@ -118,50 +124,55 @@ def _degraded_wire(uri: str, message: str) -> dict:
     }
 
 
-def _contents_of(value: dict) -> list[dict] | None:
-    """The validated MCP contents list, or None for a malformed resource result.
+def _contents_valid(value: dict) -> bool:
+    """Whether *value* carries a well-formed MCP resource contents list.
 
-    ``mimeType`` is required because the add-in's ``read_resource`` always sets it
-    and ``server._relay_resource`` indexes it.
+    ``mimeType`` is required because the add-in's ``read_resource`` always sets
+    it and ``server._relay_resource`` indexes the wire item's ``mimeType``.
     """
     contents = value.get("contents")
     if not isinstance(contents, list):
-        return None
-    items: list[dict] = []
-    for item in contents:
-        if not (
-            isinstance(item, dict)
-            and isinstance(item.get("uri"), str)
-            and isinstance(item.get("text"), str)
-            and isinstance(item.get("mimeType"), str)
-        ):
-            return None
-        items.append(item)
-    return items
+        return False
+    return all(
+        isinstance(item, dict)
+        and isinstance(item.get("uri"), str)
+        and isinstance(item.get("text"), str)
+        and isinstance(item.get("mimeType"), str)
+        for item in contents
+    )
 
 
-def _blocks_of(value: dict) -> list[dict] | None:
-    """The validated MCP content blocks, or None for a malformed tool result."""
+def _blocks_valid(value: dict) -> bool:
+    """Whether *value* carries well-formed MCP tool content blocks."""
     content = value.get("content")
     if not isinstance(content, list):
-        return None
-    blocks: list[dict] = []
+        return False
     for block in content:
         if not isinstance(block, dict):
-            return None
+            return False
         kind = block.get("type")
         if kind == "text":
             if not isinstance(block.get("text"), str):
-                return None
+                return False
         elif kind == "image":
             if not isinstance(block.get("data"), str) or not isinstance(
                 block.get("mimeType"), str
             ):
-                return None
+                return False
         else:
-            return None
-        blocks.append(block)
-    return blocks
+            return False
+    return True
+
+
+def _malformed_result_wire(name: str, what: str) -> dict:
+    """A malformed reply as an INTERNAL_ERROR result without a missing traceback."""
+    return _mcp_surface.format_fusion_error(
+        name,
+        "INTERNAL_ERROR",
+        f"the add-in answered a malformed {what}",
+        list(_hints.MALFORMED_RESULT_HINTS),
+        "",
+    )
 
 
 class ProxyTransport:
@@ -192,10 +203,8 @@ class ProxyTransport:
             result = self._request("tools/call", {"name": name, "arguments": arguments})
         except Exception as exc:
             return failure_wire(name, exc)
-        if not isinstance(result, dict) or _blocks_of(result) is None:
-            return failure_wire(
-                name, TypeError("the add-in answered a malformed tools/call result")
-            )
+        if not isinstance(result, dict) or not _blocks_valid(result):
+            return _malformed_result_wire(name, "tools/call result")
         return result
 
     def read_resource(self, uri: str) -> dict:
@@ -204,7 +213,7 @@ class ProxyTransport:
             result = self._request("resources/read", {"uri": uri})
         except Exception as exc:
             return _degraded_wire(uri, _failure_fields(exc)[1])
-        if not isinstance(result, dict) or _contents_of(result) is None:
+        if not isinstance(result, dict) or not _contents_valid(result):
             return _degraded_wire(
                 uri, "INTERNAL_ERROR: the add-in answered a malformed resource result"
             )
