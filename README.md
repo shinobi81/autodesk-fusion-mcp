@@ -207,6 +207,29 @@ binds IPv6 and `127.0.0.1` IPv4. The endpoint never logs or echoes the token val
 Still a trusted-LAN design — one shared secret, no TLS — so never bind `0.0.0.0` on a
 host reachable from the internet.
 
+### Starting Fusion and the add-in with consent
+
+When Fusion or the add-in is down, `--fusion-status` is the read-only first step:
+
+```bash
+uvx autodesk-fusion-mcp --fusion-status          # ready | fusion_down | ...
+uvx autodesk-fusion-mcp --fusion-status --json   # one JSON object
+```
+
+It reports one of `ready`, `fusion_down`, `fusion_up_addin_down`,
+`starting_or_unknown`, `other_endpoint` or `remote_or_unsupported`.  It never starts
+or changes anything.  **Ask the human before starting anything**: enabling Run on
+Startup exposes the loopback endpoint (including `execute_code`) at every Fusion
+launch.  On an affirmative answer, run `--ensure-running`; it enables Run on Startup
+in the installed manifest, starts Fusion detached and/or the add-in, verifies the
+live `Script.isRunOnStartup`, and exits non-zero with a structured reason on any
+failure.  Add `--allow-restart-fusion` only with separate explicit consent: it allows
+a graceful close (aborting and preserving the document on a save prompt) and
+relaunch, and never force-kills.  `--mode proxy` dials on demand, so the next tool
+call works with no client restart.  Full flow, Windows launch/UI-automation details,
+the duplicate-registration guard and the macOS TCC caveats and verification checklist
+are in [docs/STARTUP.md](docs/STARTUP.md).
+
 ### Lazy start with the stdio proxy
 
 A client pointed at the HTTP URL reports the server as failed whenever Fusion is
@@ -457,13 +480,18 @@ read. The migration history and the tooling fate are in
   prompts over stdio with Fusion closed and dials the HTTP endpoint only when a tool
   or resource is read; an unreachable add-in makes a tool call answer `NOT_CONNECTED`
   with hints and a known resource read degrade to a JSON error document.
+- **Consent-gated startup helper:** read-only `--fusion-status` classifies why the
+  endpoint is unreachable; `--ensure-running` (only after the human agrees) enables
+  Run on Startup in the installed manifest, starts Fusion/add-in detached, verifies
+  the live Script property and reports structured failures.  `--allow-restart-fusion`
+  permits a graceful close/relaunch, aborting on save prompts.
 
 ## Troubleshooting
 
 | Symptom | Cause and fix |
 | --- | --- |
 | Client cannot reach `http://127.0.0.1:9877/mcp` / `Connection refused` | The add-in isn't running, or its HTTP listener is disabled (for example a non-loopback `FUSION_MCP_HTTP_HOST` without a token). Shift+S → Add-Ins → Run and check `~/autodeskfusionmcp.log`. |
-| `NOT_CONNECTED` from `--mode proxy` | Fusion or the add-in is not running, or the endpoint moved. Start Fusion and the add-in, then retry: the proxy dials on demand, so no client restart is needed. If the connection dropped after the request was sent, the hints say to run `get_scene_info` before retrying a mutation. A known resource read degrades to a JSON error document instead of this error. |
+| `NOT_CONNECTED` from `--mode proxy` | Fusion or the add-in is not running, or the endpoint moved. Call `autodesk-fusion-mcp --fusion-status`, ask the human whether it may start Fusion and the add-in, then run `--ensure-running` and retry (`--allow-restart-fusion` is separate explicit consent for a graceful restart). The proxy dials on demand, so no client restart is needed. If the connection dropped after the request was sent, the hints say to run `get_scene_info` before retrying a mutation. A known resource read degrades to a JSON error document instead of this error. |
 | HTTP `401` / `UNAUTHORIZED` | A shared token exists, so every HTTP request needs `Authorization: Bearer <token>` on the `http://127.0.0.1:9877/mcp` endpoint (loopback included). Create it with `autodesk-fusion-mcp --init-token` or remove the token file and restart the add-in. |
 | Every call times out | Fusion's main thread is blocked — a modal dialog, or a long computation. |
 | `create_sketch` geometry is offset | You passed `z` to a draw tool; it is ignored. Use `create_sketch(z_offset=…)`. |
@@ -502,7 +530,8 @@ Copy-Item -Recurse addon "$env:APPDATA/Autodesk/Autodesk Fusion 360/API/AddIns/A
 Start with **[CONTRIBUTING.md](CONTRIBUTING.md)**; architecture and tool conventions are
 in **[AGENTS.md](AGENTS.md)**. Deeper notes: **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**
 and **[docs/TESTING.md](docs/TESTING.md)** (how the suite and the fuzz targets run, what
-they deliberately cannot run).
+they deliberately cannot run). Starting Fusion and the add-in on consent, including
+the macOS caveats, is in **[docs/STARTUP.md](docs/STARTUP.md)**.
 
 ## This repo
 

@@ -95,10 +95,17 @@ passed through unchanged; for a tool call an unreachable endpoint becomes
 `NOT_CONNECTED` (a connection dropped after sending warns to check the scene first)
 and a client-side request timeout becomes `TIMEOUT` with hints that the call may have
 arrived; a known resource read (unreachable or malformed) degrades to a JSON error
-document. `--install-addon` and `--init-token` are one-shot commands, and a
-bare invocation exits with a usage message naming the endpoint. 0.24.0 removed the
-stdio sidecar and TCP compatibility path; [DEPRECATIONS.md](DEPRECATIONS.md) keeps the
-migration history.
+document. `--install-addon`, `--init-token`, `--fusion-status` and
+`--ensure-running` are one-shot commands, and a bare invocation exits with a usage
+message naming the endpoint. `--fusion-status` classifies the configured endpoint and
+local processes without changing anything; `--ensure-running` (consent-gated) enables
+Run on Startup in the installed manifest, then ticks matching `adsk.core.Script`
+entries through `execute_code`, starts Fusion detached or the add-in via guarded UI
+automation, and permits a graceful close/relaunch only with `--allow-restart-fusion`
+(aborting on a save prompt). The add-in's `run()` has a process-wide owner guard so
+duplicate registered copies cannot start two HTTP servers. Full flow and macOS
+caveats: [STARTUP.md](STARTUP.md). 0.24.0 removed the stdio sidecar and TCP
+compatibility path; [DEPRECATIONS.md](DEPRECATIONS.md) keeps the migration history.
 
 The endpoint serves modern `2026-07-28` requests and legacy handshake clients on the
 same path:
@@ -161,6 +168,8 @@ Rules applied to every version:
 | `src/autodesk_fusion_mcp/server.py` | CLI plus the stdio servers: `--mode mock` fixture and `--mode proxy` wiring; no listening socket, and the proxy dials the HTTP endpoint only on a call |
 | `src/autodesk_fusion_mcp/proxy.py` | `--mode proxy` transport: lazy dial, wire relay and per-failure error rendering |
 | `src/autodesk_fusion_mcp/http_client.py` | client for the embedded HTTP endpoint used by the proxy, health/reload/audit scripts; bearer token and typed errors |
+| `src/autodesk_fusion_mcp/startup.py` | read-only `--fusion-status` classification, consent-gated `--ensure-running` orchestration, installed-manifest rewrite, Script tick and structured ensure results |
+| `src/autodesk_fusion_mcp/_startup_platform.py` | platform mechanics for the startup helper: process snapshot, Windows launcher INI discovery, macOS bundle/open commands, detached launch, guarded UI automation and graceful restart policy |
 | `src/autodesk_fusion_mcp/errors.py` | shared structured `FusionError` used by the package's HTTP client and MCP server layer |
 | `src/autodesk_fusion_mcp/tools.py` | package name for the add-in's canonical registry, plus its `mcp.types.Tool` conversion |
 | `src/autodesk_fusion_mcp/reporting.py` | package name for the add-in's canonical `report_issue` facade |

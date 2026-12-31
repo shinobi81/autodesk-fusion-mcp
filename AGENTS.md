@@ -8,8 +8,9 @@ automation. Two pieces:
 1. **Fusion add-in** — runs inside Fusion and serves the embedded Streamable HTTP MCP
    endpoint on `http://127.0.0.1:9877/mcp`; executes commands on the main thread
 2. **MCP server package** (this repo) — `--install-addon`, `--init-token`, the
-   `--mode mock` development fixture, the `--mode proxy` lazy stdio bridge, and the
-   HTTP client used by scripts; the stdio socket sidecar was removed in 0.24.0
+   `--mode mock` development fixture, the `--mode proxy` lazy stdio bridge,
+   read-only `--fusion-status`, consent-gated `--ensure-running`, and the HTTP
+   client used by scripts; the stdio socket sidecar was removed in 0.24.0
 
 ```text
 MCP client ──Streamable HTTP :9877/mcp──> Fusion Add-in ──CustomEvent──> Main Thread
@@ -119,6 +120,12 @@ wait.
   opt-in fixture, `--mode proxy` a lazy stdio bridge that answers the handshake and
   listings from the canonical tables and dials the endpoint only inside a call, and
   bare invocation starts no server. `ping` never touches the Fusion API.
+  `--fusion-status` is read-only (one of `ready`, `fusion_down`,
+  `fusion_up_addin_down`, `starting_or_unknown`, `other_endpoint`,
+  `remote_or_unsupported`); `--ensure-running` runs only after the human agrees,
+  enables Run on Startup (installed manifest, then the live Script property),
+  launches Fusion detached or the add-in through guarded UI automation, and reports
+  failures as structured reasons. Shipped manifest stays `runOnStartup: false`.
 - **A bind other than loopback requires the shared token**; a loopback address
   (`127.0.0.0/8`, `::1`) or `localhost` requires none unless a token is configured, in
   which case every request must present it. `autodesk-fusion-mcp --init-token` writes
@@ -190,6 +197,9 @@ list, and a squash merge keeps the headlines in `main` forever.
   release made first leaves the workflow failing and the assets unpublished
   (`CONTRIBUTING.md`, Releasing).
 - Never commit secrets. `.env` is gitignored — keep it that way.
+- `--ensure-running` is consent-gated: call read-only `--fusion-status`, ask the
+  human, then run it. Never close or restart Fusion without `--allow-restart-fusion`,
+  never force-kill Fusion, and never ship the manifest with `runOnStartup: true`.
 - Never edit `.venv/` by hand, and do not run `uv sync` while an MCP server is running.
 - Never call `close()` on the active Fusion document from `execute_code` — it crashed
   Fusion 2705.
@@ -296,10 +306,12 @@ Ten of these say what the caller's next move is:
   before retrying. A bridge `TIMEOUT` means it was cancelled while pending and never
   ran, so it is safe to retry once the main thread responds; other `TIMEOUT`s (e.g.
   the CAM generation bound) carry their own hints and are not this guarantee.
-- `NOT_CONNECTED` — `--mode proxy` could not reach the add-in's HTTP endpoint: start
-  Fusion and run the add-in, then retry. The proxy dials on demand, so no client
-  restart is needed once the endpoint answers. If the connection dropped after the
-  request was sent, the hints say to run `get_scene_info` before retrying a mutation.
+- `NOT_CONNECTED` — `--mode proxy` could not reach the add-in's HTTP endpoint: call
+  `--fusion-status`, ask the human whether it may start Fusion and the add-in, then
+  run `--ensure-running` and retry (or start Fusion and run the add-in manually).
+  The proxy dials on demand, so no client restart is needed once the endpoint
+  answers. If the connection dropped after the request was sent, the hints say to
+  run `get_scene_info` before retrying a mutation.
 
 Seven measured behaviours, worth reading instead of guessing:
 
@@ -418,6 +430,10 @@ the _right_ thing.
   or resource is read; an unreachable add-in makes a tool call answer `isError`
   `NOT_CONNECTED` with hints and a known resource read degrade to a JSON error
   document.
+- **Consent-gated startup helper** — `--fusion-status` read-only classification and
+  `--ensure-running` after human consent; `--allow-restart-fusion` for a graceful
+  close/relaunch that aborts on a save prompt. Details and macOS caveats:
+  `docs/STARTUP.md`.
 
 ## Important constraints
 

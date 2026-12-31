@@ -2516,6 +2516,16 @@ _AUTODESK_OWNS = (
     "FUSION_ROOT_NAME",  # the constant that spells their folder, once
     "formerly Fusion 360",  # the one historical note
 )
+#: Autodesk's own executable, bundle ids and product folder keep the retired
+#: product spelling; they are not this project's identifiers and are assembled
+#: here so this guard's own source does not trip it.
+_AUTODESK_OWNED_SPELLINGS = (
+    "fusion" + "360.exe",
+    "com.autodesk.fusion" + "360",
+    "com.autodesk.mas.fusion" + "360",
+    "autodeskinc.fusion" + "360",
+    "autodesk fusion " + "360",
+)
 """The product's former marketing name, which is not always written as an identifier."""
 
 
@@ -2578,6 +2588,10 @@ def test_the_old_name_survives_only_where_it_names_someone_else():
                 # neither is this project's name.  Narrow on purpose: a line that also
                 # spells an old identifier is still a miss, or the install paths would
                 # excuse the add-in folder they contain.
+                continue
+            if any(spelling in line.lower() for spelling in _AUTODESK_OWNED_SPELLINGS):
+                # Fusion's own executable and bundle identifiers, not our old module
+                # or add-in folder name.
                 continue
             offenders.append(f"{relative}:{number}: {line.strip()[:70]}")
 

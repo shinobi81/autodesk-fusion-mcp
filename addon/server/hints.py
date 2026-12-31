@@ -22,8 +22,13 @@ OPERATION_HINTS = (
 #: The advice for a client that cannot reach the add-in's endpoint; one tuple so the
 #: NOT_CONNECTED rule and the typed lookup cannot disagree.
 NOT_CONNECTED_HINTS = (
-    "Start Fusion and run the MCP add-in (Shift+S → Add-Ins → Run), then retry.",
+    "Call `autodesk-fusion-mcp --fusion-status`, ask the human whether it may "
+    "start Fusion and the add-in, then run `autodesk-fusion-mcp --ensure-running` "
+    "and retry.",
+    "Start Fusion and run the MCP add-in manually (Shift+S → Add-Ins → Run).",
     "Dial-on-demand clients (--mode proxy) need no restart once it answers.",
+    "Run on Startup exposes the loopback endpoint at each Fusion launch; ask before "
+    "enabling it.",
     "FUSION_MCP_HTTP_HOST / FUSION_MCP_HTTP_PORT move the endpoint.",
 )
 

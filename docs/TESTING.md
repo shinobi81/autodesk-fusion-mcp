@@ -180,6 +180,19 @@ rule cannot make the distinction - `name 'x' is not defined` and `3 : invalid re
 point` both arrive as bare strings - and the raising frame is the only evidence of
 whose fault the failure is.
 
+**The startup helper is tested through seams.** `tests/test_startup.py` covers the
+status classifier and probe (loopback/token, `other_endpoint`), the installed-manifest
+rewrite (field preservation, read-only refusal, symlink target, atomic cleanup), the
+canonical `adsk.core.Script` match/tick script, the CLI flags and every
+`--ensure-running` flow including the graceful-restart save-prompt abort.
+`tests/test_startup_platform.py` covers UTF-16/UTF-8 launcher INI parsing, production
+root/candidate selection, macOS bundle/open commands, typed process snapshots, the
+registry row index, click-point scaling and the restart state machine; the live
+Windows-only ctypes wrappers are marked `# pragma: no cover` and covered by the live
+proof. macOS launch/sign-in/TCC behaviour is documented as unverified in
+[STARTUP.md](STARTUP.md). `tests/test_addon_run_guard.py` pins the add-in's duplicate
+`run()` guard.
+
 **The shared token is tested at the wire.** `tests/test_addon_token.py` owns the module
 (path precedence, a blank or unreadable file, `hmac.compare_digest` against a wrong,
 wrong-length, non-string and non-ASCII input, the `0600` write, and `--init-token`
