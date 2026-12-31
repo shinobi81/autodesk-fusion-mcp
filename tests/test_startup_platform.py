@@ -75,6 +75,7 @@ class TestProcessSnapshot:
         snap = sp.process_snapshot("darwin")
         assert snap.enumerated is True
         assert snap.fusion_running is True
+        assert snap.launcher_running is False
 
     def test_darwin_snapshot_ignores_unrelated_processes(self, monkeypatch):
         monkeypatch.setattr(sp, "_darwin_process_names", lambda: ["/usr/bin/python3"])
@@ -204,11 +205,14 @@ class TestWindowsLauncherDiscovery:
         for name in ("ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"):
             monkeypatch.delenv(name, raising=False)
 
+        old = time.time() - 100
+        for path in broken.iterdir():
+            os.utime(path, (old, old))
         target = sp.discover_windows_launcher()
 
         assert target is not None
-        assert target.kind in ("windows_launcher", "windows_exe")
-        assert target.path.parent in (payload, broken)
+        assert target.kind == "windows_launcher"
+        assert target.path.parent == payload
 
     def test_no_complete_payload_means_no_launcher(self, tmp_path, monkeypatch):
         root = tmp_path / "local"
@@ -417,9 +421,18 @@ class TestUiGeometryAndRegistry:
             sp.ui_click_points((0, 0, 1612, 1031), -1)
 
     def test_click_points_outside_the_screen_return_none(self):
-        assert sp.ui_click_points((0, 0, 1612, 1031), 0, screen=(500, 100)) is None
         assert (
-            sp.ui_click_points((0, 0, 1612, 1031), 0, screen=(2000, 1200)) is not None
+            sp.ui_click_points((0, 0, 1612, 1031), 0, screen=(0, 0, 500, 100)) is None
+        )
+        assert (
+            sp.ui_click_points((0, 0, 1612, 1031), 0, screen=(0, 0, 2000, 1200))
+            is not None
+        )
+        assert (
+            sp.ui_click_points(
+                (-900, -500, 712, 531), 0, screen=(-1000, -600, 1000, 600)
+            )
+            is not None
         )
 
     def test_registry_order_selects_the_row_matching_canonical_folder(self, tmp_path):
@@ -575,13 +588,17 @@ class _FakeRestartBackend:
 class TestGracefulRestart:
     def test_clean_exit_succeeds(self):
         backend = _FakeRestartBackend(alive_sequence=[True, False])
-        outcome = sp.graceful_restart_fusion(backend=backend, timeout=5)
+        outcome = sp.graceful_restart_fusion(
+            backend=backend, system="windows", timeout=5
+        )
         assert outcome.ok is True
         assert backend.closed == [10]
 
     def test_a_new_dialog_cancels_the_restart_and_preserves_the_document(self):
         backend = _FakeRestartBackend(alive_sequence=[True] * 5, new_window=True)
-        outcome = sp.graceful_restart_fusion(backend=backend, timeout=5)
+        outcome = sp.graceful_restart_fusion(
+            backend=backend, system="windows", timeout=5
+        )
         assert outcome.ok is False
         assert outcome.aborted is True
         assert outcome.reason == "restart_aborted_save_prompt"
@@ -590,20 +607,40 @@ class TestGracefulRestart:
     def test_fusion_that_does_not_exit_times_out_without_killing(self):
         backend = _FakeRestartBackend()
         backend.alive_sequence = None
-        outcome = sp.graceful_restart_fusion(backend=backend, timeout=0.01)
+        outcome = sp.graceful_restart_fusion(
+            backend=backend, system="windows", timeout=0.01
+        )
         assert outcome.ok is False
         assert outcome.reason == "restart_timeout"
 
     def test_missing_window_or_refused_close_is_reported(self):
         backend = _FakeRestartBackend()
         backend.main_window = lambda: None
-        assert sp.graceful_restart_fusion(backend=backend, timeout=1).reason == (
-            "fusion_window_not_found"
+        assert (
+            sp.graceful_restart_fusion(
+                backend=backend, system="windows", timeout=1
+            ).reason
+            == "fusion_window_not_found"
         )
         backend = _FakeRestartBackend(close_result=False)
-        assert sp.graceful_restart_fusion(backend=backend, timeout=1).reason == (
-            "close_failed"
+        assert (
+            sp.graceful_restart_fusion(
+                backend=backend, system="windows", timeout=1
+            ).reason
+            == "close_failed"
         )
+
+    def test_a_backend_exception_becomes_a_structured_reason(self):
+        class Broken:
+            def main_window(self):
+                raise OSError("user32 exploded")
+
+        outcome = sp.graceful_restart_fusion(
+            backend=Broken(), system="windows", timeout=1
+        )
+        assert outcome.ok is False
+        assert outcome.reason == "restart_ui_error"
+        assert "user32 exploded" in outcome.message
 
     def test_macos_restart_is_refused_with_the_tcc_blocker(self, tmp_path):
         outcome = sp.graceful_restart_fusion(

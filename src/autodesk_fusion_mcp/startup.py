@@ -176,7 +176,7 @@ class EnsureResult:
                 lines.append(f"  manifest_target: {target}")
         for script in self.scripts:
             folder = script.get("folder")
-            state = script.get("after", script.get("now"))
+            state = script.get("after")
             lines.append(f"  script: {folder} runOnStartup={state}")
         return "\n".join(lines)
 
@@ -370,10 +370,10 @@ def check_status(
     )
 
 
-def _manual_addin_instructions(system: str) -> str:
+def _manual_addin_instructions(system: str, addin_name: str) -> str:
     base = (
         "Open Fusion, press Shift+S, open Scripts and Add-Ins, select "
-        "AutodeskFusionMCP (Run on Startup is already enabled in the manifest) "
+        f"{addin_name} (Run on Startup is already enabled in the manifest) "
         "and click Run."
     )
     if system == "darwin":
@@ -647,16 +647,20 @@ def ensure_running(
     elif status.status == STATUS_FUSION_UP_ADDIN_DOWN:
         ui_result = try_start_addin(addin_name, canonical_folder, chosen_system)
         steps.append(f"ui automation: {ui_result.reason} ({ui_result.message})")
-        probe = ProbeResult("not_probed", "UI automation did not start the add-in")
-        if ui_result.ok:
-            ready, probe, waited = _poll_endpoint(
-                chosen_host,
-                chosen_port,
-                timeout=addin_start_timeout,
-                interval=poll_interval,
-            )
-            if ready:
-                steps.append(f"endpoint answered after {waited:.1f}s")
+        # Even a failed UI result may have clicked Run before raising, or the user
+        # may have started the add-in; probe before deciding to fail or restart.
+        probe_timeout = (
+            addin_start_timeout if ui_result.ok else min(addin_start_timeout, 2.0)
+        )
+        ready, probe, waited = _poll_endpoint(
+            chosen_host,
+            chosen_port,
+            timeout=probe_timeout,
+            interval=poll_interval,
+        )
+        if ready:
+            suffix = "" if ui_result.ok else " despite UI automation failure"
+            steps.append(f"endpoint answered after {waited:.1f}s{suffix}")
         if not ready:
             if allow_restart_fusion:
                 target = discover_launcher(chosen_system, env)
@@ -685,7 +689,6 @@ def ensure_running(
                         manifest=manifest_payload,
                         elapsed_s=elapsed(),
                     )
-                restarted = True
                 try:
                     launch_target(target, chosen_system, env)
                 except OSError as exc:
@@ -696,9 +699,9 @@ def ensure_running(
                         endpoint=endpoint,
                         steps=steps,
                         manifest=manifest_payload,
-                        restarted=True,
                         elapsed_s=elapsed(),
                     )
+                restarted = True
                 steps.append(f"relaunched: {target.kind} {target.path}")
                 ready, probe, waited = _poll_endpoint(
                     chosen_host,
@@ -735,7 +738,10 @@ def ensure_running(
                 return EnsureResult(
                     ok=False,
                     reason="addin_start_failed",
-                    message=(f"{detail}. {_manual_addin_instructions(chosen_system)}"),
+                    message=(
+                        f"{detail}. "
+                        f"{_manual_addin_instructions(chosen_system, addin_name)}"
+                    ),
                     endpoint=endpoint,
                     steps=steps,
                     manifest=manifest_payload,

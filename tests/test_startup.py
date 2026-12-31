@@ -387,7 +387,7 @@ class TestManifest:
         for key, value in original.items():
             if key != "runOnStartup":
                 assert written[key] == value
-        assert (manifest.parent / f".{manifest.name}.").exists() is False
+        assert list(manifest.parent.glob(f".{manifest.name}.*")) == []
 
     def test_an_already_enabled_manifest_is_not_rewritten(self, tmp_path):
         manifest = tmp_path / "AutodeskFusionMCP.manifest"
@@ -1009,7 +1009,12 @@ class TestEnsureRunning:
     def test_ui_failure_reports_manual_instructions_and_does_not_restart(
         self, monkeypatch, manifest
     ):
-        self._setup(monkeypatch, self._status("fusion_up_addin_down"), manifest)
+        self._setup(
+            monkeypatch,
+            self._status("fusion_up_addin_down"),
+            manifest,
+            ready_after=False,
+        )
         monkeypatch.setattr(
             startup,
             "try_start_addin",
@@ -1030,10 +1035,16 @@ class TestEnsureRunning:
         assert outcome.reason == "addin_start_failed"
         assert "Shift+S" in outcome.message
         assert "Add-Ins" in outcome.message
+        assert "AutodeskFusionMCP" in outcome.message
         assert restarted == []
 
     def test_allow_restart_fusion_aborts_on_save_prompt(self, monkeypatch, manifest):
-        self._setup(monkeypatch, self._status("fusion_up_addin_down"), manifest)
+        self._setup(
+            monkeypatch,
+            self._status("fusion_up_addin_down"),
+            manifest,
+            ready_after=False,
+        )
         monkeypatch.setattr(
             startup,
             "try_start_addin",
@@ -1069,7 +1080,12 @@ class TestEnsureRunning:
         assert launched == []
 
     def test_allow_restart_fusion_relaunches_and_ticks(self, monkeypatch, manifest):
-        self._setup(monkeypatch, self._status("fusion_up_addin_down"), manifest)
+        events = self._setup(
+            monkeypatch,
+            self._status("fusion_up_addin_down"),
+            manifest,
+            ready_after=False,
+        )
         monkeypatch.setattr(
             startup,
             "try_start_addin",
@@ -1081,6 +1097,13 @@ class TestEnsureRunning:
         monkeypatch.setattr(
             startup, "launch_target", lambda *a: launched.append("launch")
         )
+        probes = iter(
+            [
+                (False, startup.ProbeResult("timeout", "silent"), 1.0),
+                (True, startup.ProbeResult("ready", "pong"), 2.0),
+            ]
+        )
+        monkeypatch.setattr(startup, "_poll_endpoint", lambda *a, **k: next(probes))
 
         outcome = startup.ensure_running(
             host="127.0.0.1",
@@ -1092,6 +1115,7 @@ class TestEnsureRunning:
         assert outcome.ok is True
         assert outcome.restarted is True
         assert launched == ["launch"]
+        assert any(event[0] == "tick" for event in events)
 
     def test_macos_addin_down_reports_the_tcc_blocker_without_restart(
         self, monkeypatch, manifest
@@ -1105,7 +1129,7 @@ class TestEnsureRunning:
             probe="timeout",
             detail="silent",
         )
-        self._setup(monkeypatch, status, manifest)
+        self._setup(monkeypatch, status, manifest, ready_after=False)
         monkeypatch.setattr(
             startup,
             "try_start_addin",
@@ -1119,6 +1143,38 @@ class TestEnsureRunning:
         assert outcome.ok is False
         assert outcome.reason == "addin_start_failed"
         assert "Accessibility" in outcome.message
+
+    def test_ui_failure_with_endpoint_already_up_succeeds_without_restart(
+        self, monkeypatch, manifest
+    ):
+        events = self._setup(
+            monkeypatch,
+            self._status("fusion_up_addin_down"),
+            manifest,
+            ready_after=True,
+        )
+        monkeypatch.setattr(
+            startup,
+            "try_start_addin",
+            lambda *a, **k: startup.UiAutomationResult(
+                False, "ui_automation_failed", "raised after clicking Run"
+            ),
+        )
+        restarted = []
+        monkeypatch.setattr(
+            startup,
+            "graceful_restart_fusion",
+            lambda *a, **k: restarted.append("restart"),
+        )
+
+        outcome = startup.ensure_running(
+            host="127.0.0.1", port=9877, system="windows", allow_restart_fusion=True
+        )
+
+        assert outcome.ok is True
+        assert restarted == []
+        assert any(event[0] == "tick" for event in events)
+        assert any("despite UI automation failure" in step for step in outcome.steps)
 
     def test_starting_or_unknown_waits_instead_of_launching_a_second_fusion(
         self, monkeypatch, manifest
@@ -1688,6 +1744,18 @@ class TestApiTickEdges:
 
 
 class TestEnsureRunningEdges:
+    @pytest.fixture(autouse=True)
+    def _no_live_probe(self, monkeypatch):
+        monkeypatch.setattr(
+            startup,
+            "_poll_endpoint",
+            lambda *a, **k: (
+                False,
+                startup.ProbeResult("timeout", "test"),
+                1.0,
+            ),
+        )
+
     @pytest.fixture
     def manifest(self, tmp_path):
         path = tmp_path / "AutodeskFusionMCP.manifest"
@@ -1780,7 +1848,7 @@ class TestEnsureRunningEdges:
             host="127.0.0.1", system="windows", allow_restart_fusion=True
         )
         assert outcome.reason == "launch_failed"
-        assert outcome.restarted is True
+        assert outcome.restarted is False
 
     def test_restart_poll_timeout_is_reported(self, monkeypatch, manifest):
         target = _startup_platform.LaunchTarget("windows_exe", Path("x"))

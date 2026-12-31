@@ -345,7 +345,7 @@ def test_execute_code_still_refuses_a_script_that_names_design_without_one(
         handler.execute_code("design.name")
 
 
-def test_execute_code_without_a_document_runs_the_script_tick_once(bound_handler):
+def test_execute_code_without_a_document_runs_the_script_tick(bound_handler):
     """The startup tick script only needs app.scripts, not the design namespace."""
     from autodesk_fusion_mcp import startup
 

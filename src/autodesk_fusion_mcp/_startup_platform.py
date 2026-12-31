@@ -213,15 +213,9 @@ def process_snapshot(system: str | None = None) -> ProcessSnapshot:
                 and name.lower().endswith(("autodesk fusion", "autodesk fusion 360"))
                 for name in names
             )
-            launcher = any(
-                name.lower().endswith(
-                    "autodesk fusion.app/contents/macos/autodesk fusion"
-                )
-                for name in names
-            )
             return ProcessSnapshot(
                 fusion_running=fusion,
-                launcher_running=launcher,
+                launcher_running=False,
                 enumerated=True,
                 detail="ps snapshot",
             )
@@ -608,7 +602,9 @@ def dialog_title_matches(title: str) -> bool:
     return any(hint in lowered for hint in WINDOWS_DIALOG_TITLE_HINTS)
 
 
-def _windows_window_title(user32: Any, hwnd: int) -> str:
+def _windows_window_title(  # pragma: no cover - live Windows only
+    user32: Any, hwnd: int
+) -> str:
     buffer = ctypes.create_unicode_buffer(512)
     user32.GetWindowTextW(hwnd, buffer, 512)
     return buffer.value
@@ -632,9 +628,13 @@ class RestartOutcome:
 def ui_click_points(
     dialog_rect: tuple[int, int, int, int],
     row_index: int,
-    screen: tuple[int, int] | None = None,
+    screen: tuple[int, int, int, int] | None = None,
 ) -> dict[str, tuple[int, int]] | None:
-    """The search/row/Run click points for a dialog rect, scaled by its width."""
+    """The search/row/Run click points for a dialog rect, scaled by its width.
+
+    *screen* is the desktop rectangle ``(left, top, right, bottom)`` in virtual
+    screen coordinates, so a dialog on a secondary monitor is not rejected.
+    """
     if row_index < 0:
         raise ValueError("row_index must be zero or more")
     left, top, right, _bottom = dialog_rect
@@ -647,9 +647,11 @@ def ui_click_points(
         "run": (left + round(UI_RUN_X * scale), row_y),
     }
     if screen is not None:
-        screen_width, screen_height = screen
+        screen_left, screen_top, screen_right, screen_bottom = screen
         for x, y in points.values():
-            if not (0 <= x < screen_width and 0 <= y < screen_height):
+            if not (
+                screen_left <= x < screen_right and screen_top <= y < screen_bottom
+            ):
                 return None
     return points
 
@@ -815,55 +817,63 @@ def graceful_restart_fusion(
             reason="restart_unsupported",
             message=f"graceful restart is not supported on {chosen}",
         )
-    controller: Any = _windows_restart_backend() if backend is None else backend
-    hwnd = controller.main_window()
-    if hwnd is None:
-        return RestartOutcome(
-            ok=False,
-            reason="fusion_window_not_found",
-            message="Fusion360.exe is running but no main window was found",
-        )
-    before = set(controller.visible_windows())
-    if not controller.request_close(hwnd):
-        return RestartOutcome(
-            ok=False,
-            reason="close_failed",
-            message="could not ask Fusion's main window to close",
-        )
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if not controller.fusion_alive():
-            return RestartOutcome(
-                ok=True,
-                reason="restart_ready",
-                message="Fusion closed cleanly; relaunching",
-            )
-        new_windows = [
-            window
-            for window in controller.visible_windows()
-            if window not in before and window != hwnd
-        ]
-        if new_windows:
-            for window in new_windows:
-                controller.cancel_dialog(window)
+    try:
+        controller: Any = _windows_restart_backend() if backend is None else backend
+        hwnd = controller.main_window()
+        if hwnd is None:
             return RestartOutcome(
                 ok=False,
-                reason="restart_aborted_save_prompt",
-                message=(
-                    "Fusion asked for confirmation on close (possibly a save prompt); "
-                    "cancelled the close to preserve the document and left Fusion open"
-                ),
-                aborted=True,
+                reason="fusion_window_not_found",
+                message="Fusion360.exe is running but no main window was found",
             )
-        controller.sleep(0.25)
-    return RestartOutcome(
-        ok=False,
-        reason="restart_timeout",
-        message=(
-            "Fusion did not close after WM_CLOSE; it was left running and the "
-            "restart was not forced"
-        ),
-    )
+        before = set(controller.visible_windows())
+        if not controller.request_close(hwnd):
+            return RestartOutcome(
+                ok=False,
+                reason="close_failed",
+                message="could not ask Fusion's main window to close",
+            )
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if not controller.fusion_alive():
+                return RestartOutcome(
+                    ok=True,
+                    reason="restart_ready",
+                    message="Fusion closed cleanly; relaunching",
+                )
+            new_windows = [
+                window
+                for window in controller.visible_windows()
+                if window not in before and window != hwnd
+            ]
+            if new_windows:
+                for window in new_windows:
+                    controller.cancel_dialog(window)
+                return RestartOutcome(
+                    ok=False,
+                    reason="restart_aborted_save_prompt",
+                    message=(
+                        "Fusion asked for confirmation on close (possibly a save "
+                        "prompt); cancelled the close to preserve the document and "
+                        "left Fusion open"
+                    ),
+                    aborted=True,
+                )
+            controller.sleep(0.25)
+        return RestartOutcome(
+            ok=False,
+            reason="restart_timeout",
+            message=(
+                "Fusion did not close after WM_CLOSE; it was left running and the "
+                "restart was not forced"
+            ),
+        )
+    except Exception as exc:
+        return RestartOutcome(
+            ok=False,
+            reason="restart_ui_error",
+            message=f"{type(exc).__name__}: {exc}",
+        )
 
 
 def _windows_find_main_window(  # pragma: no cover - live Windows only
@@ -1068,7 +1078,12 @@ def _windows_ui_start_addin(  # pragma: no cover - live Windows only
             rect = wt.RECT()
             user32.GetWindowRect(dialog, ctypes.byref(rect))
             dialog_rect = (rect.left, rect.top, rect.right, rect.bottom)
-            screen = (user32.GetSystemMetrics(0), user32.GetSystemMetrics(1))
+            screen = (
+                user32.GetSystemMetrics(76),
+                user32.GetSystemMetrics(77),
+                user32.GetSystemMetrics(76) + user32.GetSystemMetrics(78),
+                user32.GetSystemMetrics(77) + user32.GetSystemMetrics(79),
+            )
             base_points = ui_click_points(dialog_rect, 0, screen)
             if base_points is None:
                 return UiAutomationResult(

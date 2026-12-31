@@ -38,14 +38,17 @@ the same result as one object.
 
 ## What it changes for persistence
 
-The shipped manifest keeps `"runOnStartup": false`.  On consent, `--ensure-running`:
+The shipped manifest keeps `"runOnStartup": false`.  On consent, `--ensure-running`
+only proceeds locally once the endpoint is ready, Fusion is down, or Fusion is up
+with the add-in down (remote/unsupported hosts, `other_endpoint`, a timed-out
+`starting_or_unknown` wait and a missing launcher return before writing anything):
 
-1. Rewrites the **installed** manifest
-   (`<AddIns>/AutodeskFusionMCP/AutodeskFusionMCP.manifest`) to
+1. Validates the installed manifest
+   (`<AddIns>/AutodeskFusionMCP/AutodeskFusionMCP.manifest`) and rewrites it to
    `"runOnStartup": true` atomically, preserving every other field and version.  A
    symlinked/junctioned installed add-in folder reports its actual target path; a
-   read-only or missing manifest is a structured failure, never a silent pretence of
-   persistence.
+   missing, invalid or read-only manifest is a structured failure, never a silent
+   pretence of persistence.
 2. Once the endpoint answers, calls `execute_code` to find the `adsk.core.Script`
    entries whose **id, name and canonical folder** match the installed add-in (a
    symlinked dev install and a direct registration can both appear) and sets
@@ -58,8 +61,10 @@ Fusion is running (Fusion reconciles it at the next startup), and setting the Sc
 property updates the live checkbox and `JSLoadedScriptsinfo` immediately.
 
 A development install (`scripts/install-addon.sh`) symlinks the installed add-in
-folder (`<AddIns>/AutodeskFusionMCP`) to `addon/` (or a junction does on Windows), so
-the manifest rewrite lands on the checkout's `addon/AutodeskFusionMCP.manifest`.  The
+folder (`<AddIns>/AutodeskFusionMCP`) to `addon/` on POSIX; on Windows that script's
+`ln -s` copies instead, and a junction to `addon/` may be created by hand.  Either
+link makes the manifest rewrite land on the checkout's
+`addon/AutodeskFusionMCP.manifest`.  The
 text output reports that target as `manifest_target`; `--json` reports it as
 `manifest.target`.  Restore the shipped default with
 `git checkout -- addon/AutodeskFusionMCP.manifest` after live testing.
