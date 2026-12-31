@@ -91,10 +91,11 @@ unknown-tool/unknown-resource refusals from the canonical tables, and dials
 `FUSION_MCP_HTTP_HOST:FUSION_MCP_HTTP_PORT` only inside `tools/call` and
 `resources/read`. The add-in's dispatch owns filtering, schema refusal,
 `report_issue` and journalling for relayed calls, and its rendered wire result is
-passed through unchanged; an unreachable endpoint becomes `NOT_CONNECTED`, a
-client-side request timeout becomes `TIMEOUT` with hints that the call may have
-arrived, and a known resource read (a malformed result included) degrades to a JSON
-error document. `--install-addon` and `--init-token` are one-shot commands, and a
+passed through unchanged; for a tool call an unreachable endpoint becomes
+`NOT_CONNECTED` (a connection dropped after sending warns to check the scene first)
+and a client-side request timeout becomes `TIMEOUT` with hints that the call may have
+arrived; a known resource read (unreachable or malformed) degrades to a JSON error
+document. `--install-addon` and `--init-token` are one-shot commands, and a
 bare invocation exits with a usage message naming the endpoint. 0.24.0 removed the
 stdio sidecar and TCP compatibility path; [DEPRECATIONS.md](DEPRECATIONS.md) keeps the
 migration history.

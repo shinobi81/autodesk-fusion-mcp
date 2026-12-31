@@ -32,6 +32,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from addon.server import hints as addon_hints  # noqa: E402
 from addon.server.http_server import StreamableHTTPServer  # noqa: E402
 
 # A wiring regression that never returns should fail the job, not hang it.
@@ -411,7 +412,17 @@ class CannedConnection:
 
 
 class TestFailureMapping:
-    @pytest.mark.parametrize("result", ["not a dict", {"content": "not a list"}])
+    @pytest.mark.parametrize(
+        "result",
+        [
+            "not a dict",
+            {"content": "not a list"},
+            {"content": ["not a dict"]},
+            {"content": [{"type": "text"}]},
+            {"content": [{"type": "image", "data": "x"}]},
+            {"content": [{"type": "audio"}]},
+        ],
+    )
     def test_a_malformed_tool_result_is_an_internal_error(self, result):
         transport = proxy.ProxyTransport(CannedConnection(result))
 
@@ -445,6 +456,7 @@ class TestFailureMapping:
             "HTTP request to http://127.0.0.1:9877/mcp failed: "
             "[Errno 111] Connection refused"
         )
+        exc.__cause__ = ConnectionRefusedError("refused")
         transport = proxy.ProxyTransport(FailingConnection(exc))
 
         wire = transport.call_tool("ping", {})
@@ -453,6 +465,20 @@ class TestFailureMapping:
         text = wire["content"][0]["text"]
         assert text.startswith("**ping** ERROR (NOT_CONNECTED)")
         assert "Start Fusion" in text
+
+    def test_a_dropped_connection_warns_to_check_the_scene(self):
+        exc = ConnectionError(
+            "HTTP request to http://127.0.0.1:9877/mcp failed: remote end closed"
+        )
+        exc.__cause__ = ConnectionResetError("reset")
+        transport = proxy.ProxyTransport(FailingConnection(exc))
+
+        wire = transport.call_tool("ping", {})
+
+        text = wire["content"][0]["text"]
+        assert text.startswith("**ping** ERROR (NOT_CONNECTED)")
+        assert "Run get_scene_info before retrying" in text
+        assert "Start Fusion" not in text
 
     def test_a_timed_out_dial_is_a_timeout(self):
         exc = ConnectionError(
@@ -521,7 +547,7 @@ def test_a_refused_connection_classifies_as_not_connected_with_table_hints(messa
 
     assert kind == "NOT_CONNECTED"
     assert kind_hints == list(hints._KIND_HINTS["NOT_CONNECTED"])
-    assert "NOT_CONNECTED" in hints._KNOWN_KINDS
+    assert "NOT_CONNECTED" in addon_hints._KNOWN_KINDS
 
 
 def test_listing_answers_while_a_call_waits_on_the_addin(monkeypatch):
@@ -554,9 +580,53 @@ def test_listing_answers_while_a_call_waits_on_the_addin(monkeypatch):
             return tools, result
 
     try:
-        tools, result = asyncio.run(scenario())
+        tools, result = asyncio.run(asyncio.wait_for(scenario(), timeout=READ_TIMEOUT))
     finally:
         release.set()
 
     assert len(tools.tools) == len(TOOLS)
     assert result.is_error is False
+
+
+def test_two_calls_reach_the_addin_concurrently(monkeypatch):
+    """The transport lock guards minting only; calls do not queue behind each other."""
+    release = threading.Event()
+    both_started = threading.Event()
+    lock = threading.Lock()
+    in_flight: list[str] = []
+
+    class BlockingConnection:
+        def request(self, method, params=None, *, timeout=None):
+            with lock:
+                in_flight.append(method)
+                if len(in_flight) == 2:
+                    both_started.set()
+            assert release.wait(timeout=READ_TIMEOUT)
+            return {
+                "content": [{"type": "text", "text": "**ping** OK"}],
+                "isError": False,
+            }
+
+    monkeypatch.setattr(proxy, "HttpConnection", BlockingConnection)
+
+    async def scenario():
+        mcp_server = server_module.build_server("proxy")
+        async with Client(
+            mcp_server, mode="auto", read_timeout_seconds=READ_TIMEOUT
+        ) as session:
+            calls = [
+                asyncio.create_task(session.call_tool("ping", {})),
+                asyncio.create_task(session.call_tool("ping", {})),
+            ]
+            while not both_started.is_set():
+                await asyncio.sleep(0.01)
+            release.set()
+            return await asyncio.gather(*calls)
+
+    try:
+        results = asyncio.run(asyncio.wait_for(scenario(), timeout=READ_TIMEOUT))
+    finally:
+        release.set()
+
+    assert [result.is_error for result in results] == [False, False]
+    assert in_flight == ["tools/call", "tools/call"]

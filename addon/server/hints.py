@@ -35,6 +35,13 @@ REQUEST_TIMEOUT_HINTS = (
     "Check Fusion for a dialog or heavy work; run get_scene_info before retrying.",
 )
 
+#: The advice when the connection to the add-in drops after a request was sent; like a
+#: request timeout, the call may have reached Fusion and applied.
+CONNECTION_LOST_HINTS = (
+    "The connection to the add-in dropped before an answer; the call may have applied.",
+    "Run get_scene_info before retrying a mutation, and check ~/autodeskfusionmcp.log.",
+)
+
 # Each entry: (regex applied to str(exc), error_kind, hints)
 # First match wins. Patterns use re.IGNORECASE.
 _RULES: list[tuple[str, str, list[str]]] = [

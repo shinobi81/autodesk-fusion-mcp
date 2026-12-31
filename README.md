@@ -227,7 +227,7 @@ Fusion closed a tool call answers `isError` with the header
 `**<tool>** ERROR (NOT_CONNECTED)` and hints; a known resource read degrades to the
 same JSON error document mock mode returns. Once Fusion and the add-in are running
 the next call succeeds with no restart or reconnect. A call that outlives the
-client's 45 s HTTP timeout answers `TIMEOUT`, with hints that the call may have
+package's 45 s HTTP timeout answers `TIMEOUT`, with hints that the call may have
 reached the add-in: check `get_scene_info` before retrying a mutation. The shared
 token and `FUSION_MCP_HTTP_HOST` / `FUSION_MCP_HTTP_PORT` work as for the HTTP
 clients.

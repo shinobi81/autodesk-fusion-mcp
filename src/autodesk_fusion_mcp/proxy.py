@@ -14,6 +14,7 @@ call after Fusion starts succeeds with no reconnect step.
 from __future__ import annotations
 
 import json
+import socket
 import threading
 import traceback
 from typing import Protocol
@@ -22,7 +23,11 @@ from . import _mcp_surface
 from . import hints as _hints
 from .http_client import HttpConnection, HttpProtocolError
 
-_STATUS_URI = _mcp_surface.RESOURCES[0]["uri"]
+_STATUS_URI = next(
+    definition["uri"]
+    for definition in _mcp_surface.RESOURCES
+    if definition["uri"].rsplit("/", 1)[-1] == "status"
+)
 
 #: The canonical ``NOT_CONNECTED`` advice, read once so a missing table entry is
 #: an import error here instead of an empty hint list on a live failure.
@@ -38,7 +43,11 @@ class Connection(Protocol):
         params: dict | None = None,
         *,
         timeout: float | None = None,
-    ) -> dict: ...
+    ) -> dict:
+        # An abstract member: raising is what a Protocol body does, and unlike
+        # `pass` it satisfies the declared return type.  `...` said the same thing
+        # but CodeQL reads it as a statement with no effect.
+        raise NotImplementedError
 
 
 def knows_resource(uri: str) -> bool:
@@ -58,9 +67,16 @@ def _failure_fields(exc: BaseException) -> tuple[str, str, list[str], str]:
         return exc.error_kind, str(exc), hints, ""
     if isinstance(exc, ConnectionError):
         message = str(exc) or type(exc).__name__
-        if isinstance(exc.__cause__, TimeoutError):
+        cause = exc.__cause__
+        if isinstance(cause, TimeoutError):
             return "TIMEOUT", message, list(_hints.REQUEST_TIMEOUT_HINTS), ""
-        return "NOT_CONNECTED", message, list(_NOT_CONNECTED_HINTS), ""
+        if isinstance(
+            cause, (ConnectionRefusedError, socket.gaierror, FileNotFoundError)
+        ):
+            return "NOT_CONNECTED", message, list(_NOT_CONNECTED_HINTS), ""
+        # A connection that dropped after the request was sent may have applied
+        # the call, so the advice is verify-first, not retry.
+        return "NOT_CONNECTED", message, list(_hints.CONNECTION_LOST_HINTS), ""
     # Anything else is a defect in this proxy, not an input problem.  A synthetic
     # exception (never raised) has no traceback, and format_exc would print a
     # bogus NoneType: None for it.
@@ -103,7 +119,11 @@ def _degraded_wire(uri: str, message: str) -> dict:
 
 
 def _contents_of(value: dict) -> list[dict] | None:
-    """The validated MCP contents list, or None for a malformed resource result."""
+    """The validated MCP contents list, or None for a malformed resource result.
+
+    ``mimeType`` is required because the add-in's ``read_resource`` always sets it
+    and ``server._relay_resource`` indexes it.
+    """
     contents = value.get("contents")
     if not isinstance(contents, list):
         return None
@@ -120,14 +140,38 @@ def _contents_of(value: dict) -> list[dict] | None:
     return items
 
 
+def _blocks_of(value: dict) -> list[dict] | None:
+    """The validated MCP content blocks, or None for a malformed tool result."""
+    content = value.get("content")
+    if not isinstance(content, list):
+        return None
+    blocks: list[dict] = []
+    for block in content:
+        if not isinstance(block, dict):
+            return None
+        kind = block.get("type")
+        if kind == "text":
+            if not isinstance(block.get("text"), str):
+                return None
+        elif kind == "image":
+            if not isinstance(block.get("data"), str) or not isinstance(
+                block.get("mimeType"), str
+            ):
+                return None
+        else:
+            return None
+        blocks.append(block)
+    return blocks
+
+
 class ProxyTransport:
     """The add-in's HTTP endpoint, dialled only inside a call.
 
     The connection is minted on the first request, and each request opens one
     stateless HTTP call; listing and the session handshake never touch it.
-    *connection* is a seam for tests.  Requests are serialised so the counter
-    inside ``HttpConnection`` sees one request at a time; server handlers run
-    them in a worker thread, away from the stdio event loop.
+    *connection* is a seam for tests.  Server handlers run each request in a
+    worker thread; the lock guards only minting, so concurrent calls are not
+    serialised behind one HTTP round trip.
     """
 
     def __init__(self, connection: Connection | None = None) -> None:
@@ -140,7 +184,7 @@ class ProxyTransport:
             if connection is None:
                 connection = HttpConnection()
                 self._connection = connection
-            return connection.request(method, params)
+        return connection.request(method, params)
 
     def call_tool(self, name: str, arguments: dict) -> dict:
         """Relay one ``tools/call`` and return the add-in's wire result."""
@@ -148,7 +192,7 @@ class ProxyTransport:
             result = self._request("tools/call", {"name": name, "arguments": arguments})
         except Exception as exc:
             return failure_wire(name, exc)
-        if not isinstance(result, dict) or not isinstance(result.get("content"), list):
+        if not isinstance(result, dict) or _blocks_of(result) is None:
             return failure_wire(
                 name, TypeError("the add-in answered a malformed tools/call result")
             )
