@@ -436,8 +436,7 @@ def discover_darwin_bundle(
         for path in DARWIN_BUNDLE_PATHS
     ]
     mas_app = (
-        home
-        / "Library/Containers/com.autodesk.mas.fusion360/Data/"
+        home / "Library/Containers/com.autodesk.mas.fusion360/Data/"
         "Library/Application Support/Autodesk/webdeploy/production/"
         "Autodesk Fusion.app"
     )
@@ -479,15 +478,43 @@ def macos_open_commands(
 
 
 def _shell_execute_windows(path: Path) -> int:  # pragma: no cover - live Windows only
-    result = ctypes.windll.shell32.ShellExecuteW(
-        None,
-        "open",
-        str(path),
-        None,
-        str(path.parent),
-        7,  # SW_SHOWMINIMIZED
+    """Start via an exiting ``cmd /c start`` so the child is not in our tree.
+
+    ShellExecuteW left FusionLauncher and the Fusion app as children of the helper,
+    so killing the helper at a tool timeout killed Fusion too (measured 2707.1.38).
+    The short
+    intermediate cmd exits before launch returns, and the breakaway flag keeps the
+    new process out of a job object when the job allows it.
+    """
+    flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(
+        subprocess, "DETACHED_PROCESS", 0
     )
-    return int(result)
+    breakaway = getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0)
+    args = ["cmd.exe", "/c", "start", "", "/min", str(path)]
+    try:
+        completed = subprocess.run(
+            args,
+            creationflags=flags | breakaway,
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+    except OSError:
+        completed = subprocess.run(
+            args,
+            creationflags=flags,
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+    if completed.returncode != 0:
+        raise OSError(
+            f"start could not launch {path}: "
+            f"{completed.stderr.strip() or completed.returncode}"
+        )
+    return 33  # ShellExecute-style "ok" for launch_windows_detached's check
 
 
 def launch_windows_detached(
@@ -619,9 +646,7 @@ def registry_row_index(
     return None
 
 
-def _registry_candidate_files(
-    environ: Mapping[str, str], system: str
-) -> list[Path]:
+def _registry_candidate_files(environ: Mapping[str, str], system: str) -> list[Path]:
     files: list[Path] = []
     if system == "windows":
         raw = environ.get("APPDATA")
@@ -663,7 +688,7 @@ def read_registry_entries(
     for path in files:
         try:
             document = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except OSError, ValueError:
             continue
         if not isinstance(document, dict):
             continue
@@ -705,10 +730,16 @@ def _windows_restart_backend() -> Any:  # pragma: no cover - live Windows only
 
         def cancel_dialog(self, hwnd: int) -> None:
             self._user32.SetForegroundWindow(hwnd)
-            time.sleep(0.1)
-            self._user32.keybd_event(VK_ESCAPE, 0, 0, 0)
-            self._user32.keybd_event(VK_ESCAPE, 0, 2, 0)
             time.sleep(0.2)
+            if self._user32.GetForegroundWindow() != hwnd:
+                rect = wt.RECT()
+                self._user32.GetWindowRect(hwnd, ctypes.byref(rect))
+                _windows_click(self._user32, rect.left + 100, rect.top + 15)
+                time.sleep(0.2)
+            self._user32.keybd_event(VK_ESCAPE, 0, 0, 0)
+            time.sleep(0.08)
+            self._user32.keybd_event(VK_ESCAPE, 0, 2, 0)
+            time.sleep(0.3)
 
         def sleep(self, seconds: float) -> None:
             time.sleep(seconds)
@@ -792,7 +823,9 @@ def graceful_restart_fusion(
     )
 
 
-def _windows_find_main_window(user32: Any) -> tuple[int | None, int]:
+def _windows_find_main_window(  # pragma: no cover - live Windows only
+    user32: Any,
+) -> tuple[int | None, int]:
     """The largest visible top-level window owned by Fusion360.exe, and its pid."""
     EnumWindowsProc = ctypes.WINFUNCTYPE(ctypes.c_bool, wt.HWND, wt.LPARAM)
     found: list[tuple[int, int, int]] = []
@@ -817,13 +850,13 @@ def _windows_find_main_window(user32: Any) -> tuple[int | None, int]:
     return hwnd, pid
 
 
-def _windows_window_pid(user32: Any, hwnd: int) -> int:
+def _windows_window_pid(user32: Any, hwnd: int) -> int:  # pragma: no cover
     pid = wt.DWORD()
     user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
     return int(pid.value)
 
 
-def _windows_pid_is_fusion(pid: int) -> bool:
+def _windows_pid_is_fusion(pid: int) -> bool:  # pragma: no cover
     kernel32 = ctypes.windll.kernel32
     PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
     handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
@@ -842,7 +875,7 @@ def _windows_pid_is_fusion(pid: int) -> bool:
         kernel32.CloseHandle(handle)
 
 
-def _windows_pid_windows(
+def _windows_pid_windows(  # pragma: no cover - live Windows only
     user32: Any, pid: int, *, visible_only: bool = True
 ) -> set[int]:
     EnumWindowsProc = ctypes.WINFUNCTYPE(ctypes.c_bool, wt.HWND, wt.LPARAM)
@@ -859,14 +892,8 @@ def _windows_pid_windows(
     return windows
 
 
-def _windows_dialog_title(user32: Any, hwnd: int) -> str:
-    buffer = ctypes.create_unicode_buffer(512)
-    user32.GetWindowTextW(hwnd, buffer, 512)
-    return buffer.value
-
-
 def _windows_ui_start_addin(  # pragma: no cover - live Windows only
-    addin_name: str, row_index: int, timeout: float = 15.0
+    addin_name: str, canonical_folder: str, timeout: float = 15.0
 ) -> UiAutomationResult:
     """Open Shift+S, filter by name, select the canonical row, click Run, close."""
     try:
@@ -883,10 +910,34 @@ def _windows_ui_start_addin(  # pragma: no cover - live Windows only
 
         user32.ShowWindow(main, 5)
         user32.SetForegroundWindow(main)
-        time.sleep(0.3)
+        time.sleep(0.2)
+        # Windows' foreground lock can leave another app as the key target even after
+        # SetForegroundWindow; clicking Fusion's own title bar activates it reliably.
+        main_rect = wt.RECT()
+        user32.GetWindowRect(main, ctypes.byref(main_rect))
+        _windows_click(
+            user32,
+            main_rect.left + max(1, (main_rect.right - main_rect.left) // 4),
+            main_rect.top + 20,
+        )
+        time.sleep(0.5)
+        if user32.GetForegroundWindow() != main:
+            user32.SetForegroundWindow(main)
+            time.sleep(0.3)
+        if user32.GetForegroundWindow() != main:
+            return UiAutomationResult(
+                False,
+                "ui_focus_failed",
+                "could not bring Fusion's main window to the foreground",
+            )
+        # Qt's shortcut handler drops an instant down/up pair on a busy main thread;
+        # the measured working sequence holds each key for a beat.
         user32.keybd_event(0x10, 0, 0, 0)
+        time.sleep(0.15)
         user32.keybd_event(0x53, 0, 0, 0)
+        time.sleep(0.15)
         user32.keybd_event(0x53, 0, 2, 0)
+        time.sleep(0.15)
         user32.keybd_event(0x10, 0, 2, 0)
 
         dialog = 0
@@ -912,36 +963,72 @@ def _windows_ui_start_addin(  # pragma: no cover - live Windows only
         try:
             rect = wt.RECT()
             user32.GetWindowRect(dialog, ctypes.byref(rect))
+            dialog_rect = (rect.left, rect.top, rect.right, rect.bottom)
             screen = (user32.GetSystemMetrics(0), user32.GetSystemMetrics(1))
-            points = ui_click_points(
-                (rect.left, rect.top, rect.right, rect.bottom), row_index, screen
+            base_points = ui_click_points(dialog_rect, 0, screen)
+            if base_points is None:
+                return UiAutomationResult(
+                    False,
+                    "ui_click_out_of_bounds",
+                    "the dialog's controls are outside the visible screen",
+                )
+            user32.SetForegroundWindow(dialog)
+            time.sleep(0.3)
+            _windows_click(user32, *base_points["search"])
+            time.sleep(0.4)
+            if user32.GetForegroundWindow() != dialog:
+                _windows_click(user32, *base_points["search"])
+                time.sleep(0.3)
+            if user32.GetForegroundWindow() != dialog:
+                return UiAutomationResult(
+                    False,
+                    "ui_focus_failed",
+                    "could not focus the Scripts and Add-Ins dialog",
+                )
+            _windows_send_key(user32, 0x11, down=True)
+            _windows_send_key(user32, 0x41)
+            _windows_send_key(user32, 0x11, down=False)
+            _windows_send_key(user32, 0x08)
+            _windows_send_text(user32, addin_name)
+            time.sleep(1.0)
+            entries = read_registry_entries()
+            row_index = registry_row_index(
+                entries or [],
+                addin_name=addin_name,
+                canonical_folder=canonical_folder,
             )
+            if row_index is None:
+                return UiAutomationResult(
+                    False,
+                    "script_row_unknown",
+                    f"no registry row matched the canonical folder {canonical_folder}",
+                )
+            points = ui_click_points(dialog_rect, row_index, screen)
             if points is None:
                 return UiAutomationResult(
                     False,
                     "ui_click_out_of_bounds",
-                    "the dialog's Run control is outside the visible screen",
+                    "the selected row's Run control is outside the visible screen",
                 )
-            user32.SetForegroundWindow(dialog)
-            time.sleep(0.2)
-            _windows_click(user32, *points["search"])
-            time.sleep(0.3)
-            _windows_send_key(user32, 0x11, down=True)
-            _windows_send_key(user32, 0x41)
-            _windows_send_key(user32, 0x11)
-            _windows_send_key(user32, 0x08)
-            _windows_send_text(user32, addin_name)
-            time.sleep(0.8)
             _windows_click(user32, *points["row"])
-            time.sleep(0.4)
-            _windows_click(user32, *points["run"])
             time.sleep(0.5)
+            _windows_click(user32, *points["run"])
+            time.sleep(0.6)
             return UiAutomationResult(
                 True,
                 "ui_started",
                 f"clicked Run for row {row_index} of {addin_name}",
             )
         finally:
+            _windows_send_key(user32, 0x11, down=False)
+            _windows_send_key(user32, 0x10, down=False)
+            user32.SetForegroundWindow(dialog)
+            time.sleep(0.2)
+            if user32.GetForegroundWindow() != dialog:
+                fallback_rect = wt.RECT()
+                user32.GetWindowRect(dialog, ctypes.byref(fallback_rect))
+                _windows_click(user32, fallback_rect.left + 100, fallback_rect.top + 15)
+                time.sleep(0.2)
             _windows_send_key(user32, 0x1B)
             time.sleep(0.3)
     except Exception as exc:
@@ -950,13 +1037,17 @@ def _windows_ui_start_addin(  # pragma: no cover - live Windows only
         )
 
 
-def _windows_send_key(user32: Any, vk: int, *, down: bool = True) -> None:
+def _windows_send_key(  # pragma: no cover - live Windows only
+    user32: Any, vk: int, *, down: bool = True
+) -> None:
     user32.keybd_event(vk, 0, 0 if down else 2, 0)
+    time.sleep(0.05)
     if down and vk not in (0x10, 0x11):
         user32.keybd_event(vk, 0, 2, 0)
+        time.sleep(0.05)
 
 
-def _windows_click(user32: Any, x: int, y: int) -> None:
+def _windows_click(user32: Any, x: int, y: int) -> None:  # pragma: no cover
     user32.SetCursorPos(int(x), int(y))
     time.sleep(0.05)
     user32.mouse_event(2, 0, 0, 0, 0)
@@ -964,7 +1055,7 @@ def _windows_click(user32: Any, x: int, y: int) -> None:
     user32.mouse_event(4, 0, 0, 0, 0)
 
 
-def _windows_send_text(user32: Any, text: str) -> None:
+def _windows_send_text(user32: Any, text: str) -> None:  # pragma: no cover
     class KEYBDINPUT(ctypes.Structure):
         _fields_ = [
             ("wVk", wt.WORD),
@@ -995,7 +1086,7 @@ def _windows_send_text(user32: Any, text: str) -> None:
 
 
 def windows_ui_start_addin(
-    addin_name: str, row_index: int, timeout: float = 15.0
+    addin_name: str, canonical_folder: str, timeout: float = 15.0
 ) -> UiAutomationResult:
     if os.name != "nt":
         return UiAutomationResult(
@@ -1003,4 +1094,4 @@ def windows_ui_start_addin(
             "ui_automation_unavailable",
             "Windows UI automation is only available on Windows",
         )
-    return _windows_ui_start_addin(addin_name, row_index, timeout)
+    return _windows_ui_start_addin(addin_name, canonical_folder, timeout)

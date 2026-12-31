@@ -19,13 +19,21 @@ import json
 import os
 import socket
 import tempfile
+import time
 from collections.abc import Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import _token
-from ._startup_platform import ProcessSnapshot, current_system, process_snapshot
+from . import _startup_platform, _token
+from ._startup_platform import (
+    LaunchTarget,
+    ProcessSnapshot,
+    RestartOutcome,
+    UiAutomationResult,
+    current_system,
+    process_snapshot,
+)
 from .errors import FusionError
 from .http_client import (
     HttpConnection,
@@ -54,8 +62,11 @@ STATUSES = frozenset(
 )
 
 #: Short probe bound: a closed loopback port can time out instead of refusing on
-#: Windows, so the status check must not wait 5 s for each attempt.
+#: Windows, so the status check must not wait 5 s for each attempt.  A bounded retry
+#: keeps one slow probe from being read as "not running".
 PROBE_TIMEOUT_S = 1.0
+PROBE_ATTEMPTS = 2
+PROBE_RETRY_DELAY_S = 0.1
 #: The launch poll in :func:`ensure_running`: Fusion took 13-35 s in measured runs.
 POLL_INTERVAL_S = 2.0
 WAIT_TIMEOUT_S = 240.0
@@ -160,9 +171,13 @@ class EnsureResult:
             path = self.manifest.get("path")
             if path:
                 lines.append(f"  manifest: {path}")
+            target = self.manifest.get("target")
+            if target:
+                lines.append(f"  manifest_target: {target}")
         for script in self.scripts:
             folder = script.get("folder")
-            lines.append(f"  script: {folder} runOnStartup={script.get('now')}")
+            state = script.get("after", script.get("now"))
+            lines.append(f"  script: {folder} runOnStartup={state}")
         return "\n".join(lines)
 
 
@@ -208,20 +223,28 @@ def _classify_connection_error(exc: BaseException) -> ProbeResult:
 def probe_endpoint(
     host: str, port: int, *, timeout: float = PROBE_TIMEOUT_S
 ) -> ProbeResult:
-    """Send one real MCP ``ping`` with the canonical client (token included)."""
-    connection = HttpConnection(host=host, port=port, timeout=timeout)
-    try:
-        connection.request("ping", {}, timeout=timeout)
-    except HttpProtocolError as exc:
-        kind = "unauthorized" if exc.error_kind == "UNAUTHORIZED" else "protocol_error"
-        return ProbeResult(kind, f"{exc.error_kind}: {exc}")
-    except ConnectionError as exc:
-        return _classify_connection_error(exc)
-    except FusionError as exc:
-        return ProbeResult("error", f"{exc.error_kind}: {exc}")
-    except Exception as exc:
-        return ProbeResult("error", f"{type(exc).__name__}: {exc}")
-    return ProbeResult("ready", "endpoint answered ping")
+    """Probe with a bounded retry; a slow first probe is not "not running"."""
+    result = ProbeResult("error", "no probe ran")
+    for attempt in range(PROBE_ATTEMPTS):
+        connection = HttpConnection(host=host, port=port, timeout=timeout)
+        try:
+            connection.request("ping", {}, timeout=timeout)
+        except HttpProtocolError as exc:
+            kind = (
+                "unauthorized" if exc.error_kind == "UNAUTHORIZED" else "protocol_error"
+            )
+            return ProbeResult(kind, f"{exc.error_kind}: {exc}")
+        except ConnectionError as exc:
+            result = _classify_connection_error(exc)
+        except FusionError as exc:
+            result = ProbeResult("error", f"{exc.error_kind}: {exc}")
+        except Exception as exc:
+            result = ProbeResult("error", f"{type(exc).__name__}: {exc}")
+        else:
+            return ProbeResult("ready", "endpoint answered ping")
+        if attempt + 1 < PROBE_ATTEMPTS:
+            time.sleep(PROBE_RETRY_DELAY_S)
+    return result
 
 
 def check_status(
@@ -281,11 +304,7 @@ def check_status(
             probe=probe_result.kind,
             detail=probe_result.detail,
         )
-    snap = (
-        process_snapshot(chosen_system)
-        if snapshot is None
-        else snapshot
-    )
+    snap = process_snapshot(chosen_system) if snapshot is None else snapshot
     if not snap.enumerated or snap.fusion_running is None:
         return StatusReport(
             status=STATUS_STARTING_OR_UNKNOWN,
@@ -317,7 +336,7 @@ def check_status(
             fusion_running=False,
             launcher_running=True,
             probe=probe_result.kind,
-            detail="the Fusion launcher is running but Fusion360 has not appeared",
+            detail="the Fusion launcher is running but Fusion has not appeared",
         )
     return StatusReport(
         status=STATUS_FUSION_DOWN,
@@ -326,8 +345,95 @@ def check_status(
         fusion_running=False,
         launcher_running=False,
         probe=probe_result.kind,
-        detail=f"Fusion360.exe is not running ({probe_result.detail})",
+        detail=f"the Fusion executable is not running ({probe_result.detail})",
     )
+
+
+MANUAL_ADDIN_INSTRUCTIONS = (
+    "Open Fusion, press Shift+S, open Scripts and Add-Ins, select "
+    "AutodeskFusionMCP (Run on Startup is already enabled in the manifest) and "
+    "click Run; or retry with --ensure-running --allow-restart-fusion to close "
+    "and relaunch Fusion."
+)
+
+
+def _poll_endpoint(
+    host: str,
+    port: int,
+    *,
+    timeout: float,
+    interval: float,
+    probe=None,
+    sleep=None,
+    clock=None,
+) -> tuple[bool, ProbeResult, float]:
+    """Poll the real MCP ping until ready or *timeout* elapses."""
+    probe_fn = probe_endpoint if probe is None else probe
+    sleep_fn = time.sleep if sleep is None else sleep
+    clock_fn = time.monotonic if clock is None else clock
+    started = clock_fn()
+    last = ProbeResult("timeout", "no probe ran")
+    while True:
+        last = probe_fn(host, port)
+        elapsed = clock_fn() - started
+        if last.kind == "ready":
+            return True, last, elapsed
+        if elapsed >= timeout:
+            return False, last, elapsed
+        sleep_fn(min(interval, max(0.0, timeout - elapsed)))
+
+
+def discover_launcher(
+    system: str, environ: Mapping[str, str] | os._Environ[str]
+) -> LaunchTarget | None:
+    if system == "windows":
+        return _startup_platform.discover_windows_launcher(environ)
+    if system == "darwin":
+        return _startup_platform.discover_darwin_bundle(environ)
+    return None
+
+
+def launch_target(
+    target: LaunchTarget,
+    system: str,
+    environ: Mapping[str, str] | os._Environ[str],
+) -> None:
+    if target.kind.startswith("windows"):
+        _startup_platform.launch_windows_detached(target.path)
+    elif target.kind == "macos_bundle":
+        _startup_platform.launch_darwin(target, environ)
+    else:
+        raise OSError(f"unsupported launch target kind {target.kind!r}")
+
+
+def try_start_addin(
+    addin_name: str, canonical_folder: str, system: str
+) -> UiAutomationResult:
+    if system == "windows":
+        return _startup_platform.windows_ui_start_addin(addin_name, canonical_folder)
+    return UiAutomationResult(
+        False,
+        "ui_automation_unsupported",
+        "macOS UI automation requires Accessibility/Automation (TCC) permission "
+        "and is not triggered silently; use Shift+S in Fusion to run the add-in",
+    )
+
+
+def graceful_restart_fusion(
+    target: LaunchTarget, system: str, environ: Mapping[str, str] | os._Environ[str]
+) -> RestartOutcome:
+    return _startup_platform.graceful_restart_fusion(target, system=system)
+
+
+def _read_manifest_id(manifest_path: Path) -> str | None:
+    try:
+        document = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except OSError, ValueError:
+        return None
+    if not isinstance(document, dict):
+        return None
+    identifier = document.get("id")
+    return identifier if isinstance(identifier, str) and identifier.strip() else None
 
 
 def ensure_running(
@@ -336,15 +442,296 @@ def ensure_running(
     port: int | None = None,
     allow_restart_fusion: bool = False,
     system: str | None = None,
+    wait_timeout: float = WAIT_TIMEOUT_S,
+    poll_interval: float = POLL_INTERVAL_S,
+    addin_start_timeout: float = ADDIN_START_TIMEOUT_S,
+    environ: Mapping[str, str] | None = None,
 ) -> EnsureResult:
-    """Placeholder until the launch/manifest/UI tests drive the implementation."""
+    """Run only after the human agrees: enable persistence and start what is down."""
+    started = time.monotonic()
     chosen_host = default_host() if host is None else _strip_brackets(host)
     chosen_port = default_port() if port is None else port
+    endpoint = format_endpoint(chosen_host, chosen_port)
+    chosen_system = current_system() if system is None else system
+    env = os.environ if environ is None else environ
+    steps: list[str] = []
+
+    def elapsed() -> float:
+        return round(time.monotonic() - started, 3)
+
+    if chosen_system not in ("windows", "darwin") or not _is_loopback(chosen_host):
+        detail = (
+            f"{chosen_host} is not loopback; this helper only manages a local Fusion"
+            if chosen_system in ("windows", "darwin")
+            else f"Fusion runs on Windows and macOS only; this is {chosen_system}"
+        )
+        return EnsureResult(
+            ok=False,
+            reason="remote_or_unsupported",
+            message=detail,
+            endpoint=endpoint,
+            elapsed_s=0.0,
+        )
+
+    status = check_status(host=chosen_host, port=chosen_port, system=chosen_system)
+    steps.append(f"status: {status.status}")
+    if status.status == STATUS_REMOTE_OR_UNSUPPORTED:
+        return EnsureResult(
+            ok=False,
+            reason="remote_or_unsupported",
+            message=status.detail,
+            endpoint=endpoint,
+            steps=steps,
+            elapsed_s=elapsed(),
+        )
+    if status.status == STATUS_OTHER_ENDPOINT:
+        reason = "unauthorized" if status.probe == "unauthorized" else "other_endpoint"
+        return EnsureResult(
+            ok=False,
+            reason=reason,
+            message=status.detail,
+            endpoint=endpoint,
+            steps=steps,
+            elapsed_s=elapsed(),
+        )
+
+    status_ready = status.status == STATUS_READY
+    if status.status == STATUS_STARTING_OR_UNKNOWN:
+        ready, probe, waited = _poll_endpoint(
+            chosen_host, chosen_port, timeout=wait_timeout, interval=poll_interval
+        )
+        steps.append(f"waited {waited:.1f}s for endpoint: {probe.kind}")
+        if not ready:
+            return EnsureResult(
+                ok=False,
+                reason="starting_or_unknown",
+                message=(
+                    f"Fusion may be starting or its state is unknown "
+                    f"({status.detail}); endpoint probe {probe.kind}: {probe.detail}"
+                ),
+                endpoint=endpoint,
+                steps=steps,
+                elapsed_s=round(waited, 3),
+            )
+        status_ready = True
+
+    target: LaunchTarget | None = None
+    if not status_ready and status.status == STATUS_FUSION_DOWN:
+        target = discover_launcher(chosen_system, env)
+        if target is None:
+            return EnsureResult(
+                ok=False,
+                reason="launcher_not_found",
+                message=(
+                    "no complete Fusion installation was found under the webdeploy "
+                    "production folders"
+                ),
+                endpoint=endpoint,
+                steps=steps,
+                elapsed_s=elapsed(),
+            )
+
+    manifest_location = installed_manifest_path(environ=env, system=chosen_system)
+    if manifest_location is None:
+        return EnsureResult(
+            ok=False,
+            reason="manifest_not_found",
+            message=(
+                "cannot locate Fusion's AddIns folder; set APPDATA (Windows) or "
+                "HOME (macOS)"
+            ),
+            endpoint=endpoint,
+            steps=steps,
+            elapsed_s=elapsed(),
+        )
+    manifest_result = enable_run_on_startup_manifest(manifest_location)
+    steps.append(f"manifest: {manifest_result.reason} ({manifest_result.message})")
+    manifest_payload = manifest_result.as_dict()
+    if not manifest_result.ok:
+        return EnsureResult(
+            ok=False,
+            reason=manifest_result.reason,
+            message=manifest_result.message,
+            endpoint=endpoint,
+            steps=steps,
+            manifest=manifest_payload,
+            elapsed_s=elapsed(),
+        )
+    addin_name = manifest_location.stem
+    addin_id = _read_manifest_id(manifest_location)
+    if addin_id is None:
+        return EnsureResult(
+            ok=False,
+            reason="manifest_invalid",
+            message=f"{manifest_location} has no usable id",
+            endpoint=endpoint,
+            steps=steps,
+            manifest=manifest_payload,
+            elapsed_s=elapsed(),
+        )
+    canonical_folder = str(manifest_location.parent)
+
+    ready = status_ready
+    restarted = False
+    if status.status == STATUS_FUSION_DOWN:
+        assert target is not None
+        try:
+            launch_target(target, chosen_system, env)
+        except OSError as exc:
+            return EnsureResult(
+                ok=False,
+                reason="launch_failed",
+                message=f"could not launch {target.path}: {exc}",
+                endpoint=endpoint,
+                steps=steps,
+                manifest=manifest_payload,
+                elapsed_s=elapsed(),
+            )
+        steps.append(f"launched: {target.kind} {target.path}")
+        ready, probe, waited = _poll_endpoint(
+            chosen_host, chosen_port, timeout=wait_timeout, interval=poll_interval
+        )
+        if not ready:
+            snapshot = process_snapshot(chosen_system)
+            return EnsureResult(
+                ok=False,
+                reason="start_timeout",
+                message=(
+                    f"the endpoint did not answer within {wait_timeout:.0f}s after "
+                    f"launch ({probe.kind}: {probe.detail}); {snapshot.detail}; "
+                    "see ~/autodeskfusionmcp.log"
+                ),
+                endpoint=endpoint,
+                steps=steps,
+                manifest=manifest_payload,
+                elapsed_s=round(waited, 3),
+            )
+        steps.append(f"endpoint answered after {waited:.1f}s")
+
+    elif status.status == STATUS_FUSION_UP_ADDIN_DOWN:
+        ui_result = try_start_addin(addin_name, canonical_folder, chosen_system)
+        steps.append(f"ui automation: {ui_result.reason} ({ui_result.message})")
+        probe = ProbeResult("not_probed", "UI automation did not start the add-in")
+        if ui_result.ok:
+            ready, probe, waited = _poll_endpoint(
+                chosen_host,
+                chosen_port,
+                timeout=addin_start_timeout,
+                interval=poll_interval,
+            )
+            if ready:
+                steps.append(f"endpoint answered after {waited:.1f}s")
+        if not ready:
+            if allow_restart_fusion:
+                target = discover_launcher(chosen_system, env)
+                if target is None:
+                    return EnsureResult(
+                        ok=False,
+                        reason="launcher_not_found",
+                        message=(
+                            "cannot restart Fusion: no complete Fusion installation "
+                            "was found"
+                        ),
+                        endpoint=endpoint,
+                        steps=steps,
+                        manifest=manifest_payload,
+                        elapsed_s=elapsed(),
+                    )
+                outcome = graceful_restart_fusion(target, chosen_system, env)
+                steps.append(f"restart: {outcome.reason} ({outcome.message})")
+                if not outcome.ok:
+                    return EnsureResult(
+                        ok=False,
+                        reason=outcome.reason,
+                        message=outcome.message,
+                        endpoint=endpoint,
+                        steps=steps,
+                        manifest=manifest_payload,
+                        elapsed_s=elapsed(),
+                    )
+                restarted = True
+                try:
+                    launch_target(target, chosen_system, env)
+                except OSError as exc:
+                    return EnsureResult(
+                        ok=False,
+                        reason="launch_failed",
+                        message=f"Fusion closed but could not relaunch: {exc}",
+                        endpoint=endpoint,
+                        steps=steps,
+                        manifest=manifest_payload,
+                        restarted=True,
+                        elapsed_s=elapsed(),
+                    )
+                steps.append(f"relaunched: {target.kind} {target.path}")
+                ready, probe, waited = _poll_endpoint(
+                    chosen_host,
+                    chosen_port,
+                    timeout=wait_timeout,
+                    interval=poll_interval,
+                )
+                if not ready:
+                    snapshot = process_snapshot(chosen_system)
+                    return EnsureResult(
+                        ok=False,
+                        reason="start_timeout",
+                        message=(
+                            f"the endpoint did not answer within {wait_timeout:.0f}s "
+                            f"after restart ({probe.kind}: {probe.detail}); "
+                            f"{snapshot.detail}; see ~/autodeskfusionmcp.log"
+                        ),
+                        endpoint=endpoint,
+                        steps=steps,
+                        manifest=manifest_payload,
+                        restarted=True,
+                        elapsed_s=round(waited, 3),
+                    )
+                steps.append(f"endpoint answered after {waited:.1f}s")
+            else:
+                detail = (
+                    ui_result.message
+                    if not ui_result.ok
+                    else (
+                        "the endpoint did not answer after UI automation "
+                        f"({probe.kind}: {probe.detail})"
+                    )
+                )
+                return EnsureResult(
+                    ok=False,
+                    reason="addin_start_failed",
+                    message=f"{detail}. {MANUAL_ADDIN_INSTRUCTIONS}",
+                    endpoint=endpoint,
+                    steps=steps,
+                    manifest=manifest_payload,
+                    elapsed_s=elapsed(),
+                )
+
+    tick = ensure_script_run_on_startup(
+        addin_name=addin_name, addin_id=addin_id, folder=canonical_folder
+    )
+    steps.append(f"script: {tick.reason} ({tick.message})")
+    if not tick.ok:
+        return EnsureResult(
+            ok=False,
+            reason=tick.reason,
+            message=tick.message,
+            endpoint=endpoint,
+            steps=steps,
+            manifest=manifest_payload,
+            scripts=tick.matches,
+            restarted=restarted,
+            elapsed_s=elapsed(),
+        )
     return EnsureResult(
-        ok=False,
-        reason="not_implemented",
-        message="ensure-running is not implemented yet",
-        endpoint=format_endpoint(chosen_host, chosen_port),
+        ok=True,
+        reason="ready",
+        message="endpoint answered and Run on Startup is enabled",
+        endpoint=endpoint,
+        steps=steps,
+        manifest=manifest_payload,
+        scripts=tick.matches,
+        restarted=restarted,
+        elapsed_s=elapsed(),
     )
 
 
@@ -566,9 +953,7 @@ class ScriptTickResult:
     matches: list[dict[str, object]] = field(default_factory=list)
 
 
-def build_api_tick_script(
-    *, addin_name: str, addin_id: str, folder: str
-) -> str:
+def build_api_tick_script(*, addin_name: str, addin_id: str, folder: str) -> str:
     """The ``execute_code`` script that ticks matching Script entries only."""
     name_lit = json.dumps(addin_name)
     id_lit = json.dumps(addin_id)
@@ -598,6 +983,7 @@ def build_api_tick_script(
         "",
     ]
     return "\n".join(lines)
+
 
 def ensure_script_run_on_startup(
     *,

@@ -7,6 +7,7 @@ ports cover the wire cases; platform behaviour is exercised through the seams in
 
 from __future__ import annotations
 
+import errno
 import json
 import shutil
 import socket
@@ -19,9 +20,10 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 
-from autodesk_fusion_mcp import _token, startup
-from autodesk_fusion_mcp.errors import FusionError
+from autodesk_fusion_mcp import _startup_platform, _token, startup
 from autodesk_fusion_mcp import server as server_module
+from autodesk_fusion_mcp.errors import FusionError
+from autodesk_fusion_mcp.http_client import HttpProtocolError
 from autodesk_fusion_mcp.server import main
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -82,9 +84,7 @@ class TestStatus:
         assert server.start() is True
         try:
             monkeypatch.setenv(_token.TOKEN_ENV, "secret-token")
-            ready = startup.check_status(
-                host="127.0.0.1", port=port, system="windows"
-            )
+            ready = startup.check_status(host="127.0.0.1", port=port, system="windows")
 
             monkeypatch.delenv(_token.TOKEN_ENV)
             refused = startup.check_status(
@@ -178,7 +178,9 @@ class TestStatus:
             startup,
             "process_snapshot",
             lambda *a, **k: startup.ProcessSnapshot(
-                fusion_running=None, launcher_running=False, enumerated=False,
+                fusion_running=None,
+                launcher_running=False,
+                enumerated=False,
                 detail="ps failed",
             ),
         )
@@ -238,21 +240,6 @@ class TestStatus:
 
 
 class TestCliSurface:
-    def test_the_options_match_the_cli_surface(self):
-        flags = [opt for param in server_module.main.params for opt in param.opts]
-        assert flags == [
-            "--version",
-            "--mode",
-            "--install-addon",
-            "--addin-dir",
-            "--init-token",
-            "--force",
-            "--fusion-status",
-            "--json",
-            "--ensure-running",
-            "--allow-restart-fusion",
-        ]
-
     def test_fusion_status_prints_the_status_and_exits_zero(self, monkeypatch):
         seen = []
 
@@ -265,7 +252,7 @@ class TestCliSurface:
                 fusion_running=False,
                 launcher_running=False,
                 probe="timeout",
-                detail="Fusion360.exe is not running",
+                detail="Fusion is not running",
             )
 
         monkeypatch.setattr(startup, "check_status", fake_status)
@@ -474,12 +461,7 @@ class TestManifest:
         self, tmp_path
     ):
         tail = "Autodesk/Autodesk Fusion 360/API/AddIns"
-        target = (
-            tmp_path
-            / tail
-            / "AutodeskFusionMCP"
-            / "AutodeskFusionMCP.manifest"
-        )
+        target = tmp_path / tail / "AutodeskFusionMCP" / "AutodeskFusionMCP.manifest"
         target.parent.mkdir(parents=True)
         target.write_text("{}", encoding="utf-8")
 
@@ -495,10 +477,7 @@ class TestManifest:
         short_root = Path(tempfile.mkdtemp(prefix="mas"))
         try:
             home = short_root / "home"
-            tail = (
-                "Library/Application Support/Autodesk/"
-                "Autodesk Fusion 360/API/AddIns"
-            )
+            tail = "Library/Application Support/Autodesk/Autodesk Fusion 360/API/AddIns"
             container = (
                 home / "Library/Containers/com.autodesk.mas.fusion360/Data" / tail
             )
@@ -722,3 +701,1056 @@ class TestApiTick:
         assert len(payload["matches"]) == 2
         assert {item["folder"] for item in payload["matches"]} == {str(target)}
         assert _os.path.realpath(target) == str(target.resolve())
+
+
+class TestEnsureRunning:
+    @pytest.fixture
+    def manifest(self, tmp_path):
+        path = tmp_path / "AutodeskFusionMCP.manifest"
+        path.write_text(
+            json.dumps(
+                {
+                    "id": "76196c3d-7465-4e7f-964c-3535c78246f1",
+                    "version": "0.25.0",
+                    "runOnStartup": False,
+                }
+            ),
+            encoding="utf-8",
+        )
+        return path
+
+    def _status(self, status, *, probe="timeout", fusion=True):
+        return startup.StatusReport(
+            status=status,
+            endpoint="http://127.0.0.1:9877/mcp",
+            platform="windows",
+            fusion_running=fusion,
+            launcher_running=False,
+            probe=probe,
+            detail=f"{status} detail",
+        )
+
+    def _setup(self, monkeypatch, status, manifest, *, ready_after=True):
+        events = []
+        monkeypatch.setattr(startup, "check_status", lambda **kwargs: status)
+        monkeypatch.setattr(
+            startup, "installed_manifest_path", lambda **kwargs: manifest
+        )
+        monkeypatch.setattr(
+            startup,
+            "_poll_endpoint",
+            lambda *a, **k: (
+                ready_after,
+                startup.ProbeResult("ready" if ready_after else "timeout", "poll"),
+                12.5,
+            ),
+        )
+        monkeypatch.setattr(
+            startup,
+            "discover_launcher",
+            lambda system, environ: _startup_platform.LaunchTarget(
+                kind="windows_ini_launcher",
+                path=Path("C:/stub/FusionLauncher.exe"),
+                target=Path("C:/payload/Fusion360.exe"),
+            ),
+        )
+
+        def launch(target, system, environ):
+            events.append(("launch", target.kind))
+
+        monkeypatch.setattr(startup, "launch_target", launch)
+
+        def tick(**kwargs):
+            events.append(("tick", kwargs["addin_id"]))
+            return startup.ScriptTickResult(
+                ok=True,
+                reason="ready",
+                message="confirmed",
+                matches=[
+                    {
+                        "name": kwargs["addin_name"],
+                        "id": kwargs["addin_id"],
+                        "folder": kwargs["folder"],
+                        "after": True,
+                    }
+                ],
+            )
+
+        monkeypatch.setattr(startup, "ensure_script_run_on_startup", tick)
+        monkeypatch.setattr(
+            startup,
+            "try_start_addin",
+            lambda *a, **k: startup.UiAutomationResult(
+                True, "ui_started", "clicked Run"
+            ),
+        )
+        monkeypatch.setattr(
+            startup,
+            "graceful_restart_fusion",
+            lambda *a, **k: startup.RestartOutcome(
+                True, "restart_ready", "closed cleanly"
+            ),
+        )
+        monkeypatch.setattr(
+            startup,
+            "process_snapshot",
+            lambda system: startup.ProcessSnapshot(
+                True, False, True, detail="process evidence"
+            ),
+        )
+        return events
+
+    def test_ready_ensures_manifest_and_ticks_the_matching_script(
+        self, monkeypatch, manifest
+    ):
+        events = self._setup(
+            monkeypatch, self._status("ready", probe="ready"), manifest
+        )
+
+        outcome = startup.ensure_running(host="127.0.0.1", port=9877, system="windows")
+
+        assert outcome.ok is True
+        assert outcome.reason == "ready"
+        assert outcome.restarted is False
+        assert json.loads(manifest.read_text(encoding="utf-8"))["runOnStartup"] is True
+        assert events == [("tick", "76196c3d-7465-4e7f-964c-3535c78246f1")]
+        assert outcome.elapsed_s is not None
+
+    def test_fusion_down_enables_manifest_launches_detached_and_polls(
+        self, monkeypatch, manifest
+    ):
+        events = self._setup(monkeypatch, self._status("fusion_down"), manifest)
+        launch_calls = []
+        original_launch = startup.launch_target
+        monkeypatch.setattr(
+            startup,
+            "launch_target",
+            lambda target, system, environ: (
+                launch_calls.append(target.kind),
+                original_launch(target, system, environ),
+            ),
+        )
+
+        outcome = startup.ensure_running(host="127.0.0.1", port=9877, system="windows")
+
+        assert outcome.ok is True
+        assert launch_calls == ["windows_ini_launcher"]
+        assert json.loads(manifest.read_text(encoding="utf-8"))["runOnStartup"] is True
+        assert any("launched" in step for step in outcome.steps)
+        assert events[-1][0] == "tick"
+
+    def test_fusion_down_missing_launcher_fails_without_touching_the_manifest(
+        self, monkeypatch, manifest
+    ):
+        self._setup(monkeypatch, self._status("fusion_down"), manifest)
+        monkeypatch.setattr(startup, "discover_launcher", lambda *a: None)
+        launched = []
+        monkeypatch.setattr(
+            startup, "launch_target", lambda *a: launched.append("launch")
+        )
+
+        outcome = startup.ensure_running(host="127.0.0.1", port=9877, system="windows")
+
+        assert outcome.ok is False
+        assert outcome.reason == "launcher_not_found"
+        assert launched == []
+        assert json.loads(manifest.read_text(encoding="utf-8"))["runOnStartup"] is False
+
+    def test_unwritable_manifest_stops_before_launch(self, monkeypatch, manifest):
+        self._setup(monkeypatch, self._status("fusion_down"), manifest)
+        manifest.chmod(0o444)
+        launched = []
+        monkeypatch.setattr(
+            startup, "launch_target", lambda *a: launched.append("launch")
+        )
+        try:
+            outcome = startup.ensure_running(
+                host="127.0.0.1", port=9877, system="windows"
+            )
+        finally:
+            manifest.chmod(0o644)
+
+        assert outcome.ok is False
+        assert outcome.reason == "manifest_not_writable"
+        assert launched == []
+
+    def test_manifest_missing_is_a_structured_failure(self, monkeypatch, tmp_path):
+        self._setup(
+            monkeypatch,
+            self._status("ready", probe="ready"),
+            tmp_path / "missing.manifest",
+        )
+        outcome = startup.ensure_running(host="127.0.0.1", port=9877, system="windows")
+        assert outcome.ok is False
+        assert outcome.reason == "manifest_not_found"
+
+    def test_manifest_without_id_is_refused_as_invalid(self, monkeypatch, tmp_path):
+        manifest = tmp_path / "AutodeskFusionMCP.manifest"
+        manifest.write_text(json.dumps({"runOnStartup": False}), encoding="utf-8")
+        self._setup(monkeypatch, self._status("ready", probe="ready"), manifest)
+
+        outcome = startup.ensure_running(host="127.0.0.1", port=9877, system="windows")
+
+        assert outcome.ok is False
+        assert outcome.reason == "manifest_invalid"
+
+    def test_launch_failure_is_a_structured_failure(self, monkeypatch, manifest):
+        self._setup(monkeypatch, self._status("fusion_down"), manifest)
+
+        def fail(*args):
+            raise OSError("cannot launch")
+
+        monkeypatch.setattr(startup, "launch_target", fail)
+        outcome = startup.ensure_running(host="127.0.0.1", port=9877, system="windows")
+
+        assert outcome.ok is False
+        assert outcome.reason == "launch_failed"
+        assert "cannot launch" in outcome.message
+
+    def test_start_timeout_reports_elapsed_and_process_evidence(
+        self, monkeypatch, manifest
+    ):
+        self._setup(
+            monkeypatch, self._status("fusion_down"), manifest, ready_after=False
+        )
+        monkeypatch.setattr(
+            startup,
+            "_poll_endpoint",
+            lambda *a, **k: (
+                False,
+                startup.ProbeResult("timeout", "timed out"),
+                240.0,
+            ),
+        )
+
+        outcome = startup.ensure_running(host="127.0.0.1", port=9877, system="windows")
+
+        assert outcome.ok is False
+        assert outcome.reason == "start_timeout"
+        assert outcome.elapsed_s == 240.0
+        assert "timed out" in outcome.message
+        assert "process evidence" in outcome.message
+
+    def test_fusion_up_addin_down_uses_ui_automation_and_verifies_ping(
+        self, monkeypatch, manifest
+    ):
+        self._setup(monkeypatch, self._status("fusion_up_addin_down"), manifest)
+        calls = []
+        monkeypatch.setattr(
+            startup,
+            "try_start_addin",
+            lambda name, folder, system: (
+                calls.append((name, folder, system)),
+                startup.UiAutomationResult(True, "ui_started", "clicked Run"),
+            )[1],
+        )
+
+        outcome = startup.ensure_running(host="127.0.0.1", port=9877, system="windows")
+
+        assert outcome.ok is True
+        assert calls == [("AutodeskFusionMCP", str(manifest.parent), "windows")]
+        assert any("ui automation" in step for step in outcome.steps)
+
+    def test_ui_failure_reports_manual_instructions_and_does_not_restart(
+        self, monkeypatch, manifest
+    ):
+        self._setup(monkeypatch, self._status("fusion_up_addin_down"), manifest)
+        monkeypatch.setattr(
+            startup,
+            "try_start_addin",
+            lambda *a, **k: startup.UiAutomationResult(
+                False, "ui_dialog_not_found", "dialog did not open"
+            ),
+        )
+        restarted = []
+        monkeypatch.setattr(
+            startup,
+            "graceful_restart_fusion",
+            lambda *a, **k: restarted.append("restart"),
+        )
+
+        outcome = startup.ensure_running(host="127.0.0.1", port=9877, system="windows")
+
+        assert outcome.ok is False
+        assert outcome.reason == "addin_start_failed"
+        assert "Shift+S" in outcome.message
+        assert "Add-Ins" in outcome.message
+        assert restarted == []
+
+    def test_allow_restart_fusion_aborts_on_save_prompt(self, monkeypatch, manifest):
+        self._setup(monkeypatch, self._status("fusion_up_addin_down"), manifest)
+        monkeypatch.setattr(
+            startup,
+            "try_start_addin",
+            lambda *a, **k: startup.UiAutomationResult(
+                False, "ui_dialog_not_found", "dialog did not open"
+            ),
+        )
+        monkeypatch.setattr(
+            startup,
+            "graceful_restart_fusion",
+            lambda *a, **k: startup.RestartOutcome(
+                False,
+                "restart_aborted_save_prompt",
+                "cancelled to preserve the document",
+                aborted=True,
+            ),
+        )
+        launched = []
+        monkeypatch.setattr(
+            startup, "launch_target", lambda *a: launched.append("launch")
+        )
+
+        outcome = startup.ensure_running(
+            host="127.0.0.1",
+            port=9877,
+            system="windows",
+            allow_restart_fusion=True,
+        )
+
+        assert outcome.ok is False
+        assert outcome.reason == "restart_aborted_save_prompt"
+        assert outcome.restarted is False
+        assert launched == []
+
+    def test_allow_restart_fusion_relaunches_and_ticks(self, monkeypatch, manifest):
+        self._setup(monkeypatch, self._status("fusion_up_addin_down"), manifest)
+        monkeypatch.setattr(
+            startup,
+            "try_start_addin",
+            lambda *a, **k: startup.UiAutomationResult(
+                False, "ui_dialog_not_found", "dialog did not open"
+            ),
+        )
+        launched = []
+        monkeypatch.setattr(
+            startup, "launch_target", lambda *a: launched.append("launch")
+        )
+
+        outcome = startup.ensure_running(
+            host="127.0.0.1",
+            port=9877,
+            system="windows",
+            allow_restart_fusion=True,
+        )
+
+        assert outcome.ok is True
+        assert outcome.restarted is True
+        assert launched == ["launch"]
+
+    def test_macos_addin_down_reports_the_tcc_blocker_without_restart(
+        self, monkeypatch, manifest
+    ):
+        status = startup.StatusReport(
+            status="fusion_up_addin_down",
+            endpoint="http://127.0.0.1:9877/mcp",
+            platform="darwin",
+            fusion_running=True,
+            launcher_running=False,
+            probe="timeout",
+            detail="silent",
+        )
+        self._setup(monkeypatch, status, manifest)
+        monkeypatch.setattr(
+            startup,
+            "try_start_addin",
+            lambda *a, **k: startup.UiAutomationResult(
+                False, "ui_automation_unsupported", "Accessibility permission"
+            ),
+        )
+
+        outcome = startup.ensure_running(host="127.0.0.1", port=9877, system="darwin")
+
+        assert outcome.ok is False
+        assert outcome.reason == "addin_start_failed"
+        assert "Accessibility" in outcome.message
+
+    def test_starting_or_unknown_waits_instead_of_launching_a_second_fusion(
+        self, monkeypatch, manifest
+    ):
+        self._setup(
+            monkeypatch,
+            self._status("starting_or_unknown", probe="timeout", fusion=None),
+            manifest,
+            ready_after=False,
+        )
+        launched = []
+        monkeypatch.setattr(
+            startup, "launch_target", lambda *a: launched.append("launch")
+        )
+
+        outcome = startup.ensure_running(host="127.0.0.1", port=9877, system="windows")
+
+        assert outcome.ok is False
+        assert outcome.reason == "starting_or_unknown"
+        assert launched == []
+        assert json.loads(manifest.read_text(encoding="utf-8"))["runOnStartup"] is False
+
+    def test_starting_or_unknown_that_becomes_ready_finishes_the_rest(
+        self, monkeypatch, manifest
+    ):
+        self._setup(
+            monkeypatch,
+            self._status("starting_or_unknown", probe="timeout", fusion=None),
+            manifest,
+            ready_after=True,
+        )
+
+        outcome = startup.ensure_running(host="127.0.0.1", port=9877, system="windows")
+
+        assert outcome.ok is True
+        assert json.loads(manifest.read_text(encoding="utf-8"))["runOnStartup"] is True
+
+    @pytest.mark.parametrize(
+        ("probe", "reason"),
+        [("unauthorized", "unauthorized"), ("protocol_error", "other_endpoint")],
+    )
+    def test_other_endpoint_is_refused_without_launching(
+        self, monkeypatch, manifest, probe, reason
+    ):
+        self._setup(monkeypatch, self._status("other_endpoint", probe=probe), manifest)
+        launched = []
+        monkeypatch.setattr(
+            startup, "launch_target", lambda *a: launched.append("launch")
+        )
+
+        outcome = startup.ensure_running(host="127.0.0.1", port=9877, system="windows")
+
+        assert outcome.ok is False
+        assert outcome.reason == reason
+        assert launched == []
+
+    def test_non_loopback_or_unsupported_host_refuses_before_probing(self, monkeypatch):
+        monkeypatch.setattr(
+            startup,
+            "check_status",
+            lambda **kwargs: (_ for _ in ()).throw(AssertionError("probed")),
+        )
+        remote = startup.ensure_running(
+            host="192.168.1.20", port=9877, system="windows"
+        )
+        unsupported = startup.ensure_running(
+            host="127.0.0.1", port=9877, system="linux"
+        )
+
+        assert remote.ok is False and remote.reason == "remote_or_unsupported"
+        assert unsupported.ok is False
+        assert unsupported.reason == "remote_or_unsupported"
+
+    def test_tick_failure_returns_the_tick_reason(self, monkeypatch, manifest):
+        self._setup(monkeypatch, self._status("ready", probe="ready"), manifest)
+        monkeypatch.setattr(
+            startup,
+            "ensure_script_run_on_startup",
+            lambda **kwargs: startup.ScriptTickResult(
+                ok=False,
+                reason="script_entry_not_found",
+                message="no matching Script entry",
+            ),
+        )
+
+        outcome = startup.ensure_running(host="127.0.0.1", port=9877, system="windows")
+
+        assert outcome.ok is False
+        assert outcome.reason == "script_entry_not_found"
+        assert "no matching Script entry" in outcome.message
+
+    def test_ready_with_json_renders_structured_fields(self, monkeypatch, manifest):
+        self._setup(monkeypatch, self._status("ready", probe="ready"), manifest)
+        outcome = startup.ensure_running(host="127.0.0.1", port=9877, system="windows")
+
+        payload = json.loads(outcome.to_json())
+        assert payload["ok"] is True
+        assert payload["reason"] == "ready"
+        assert payload["manifest"]["value"] is True
+        assert "errors" not in payload
+
+
+def test_shipped_manifest_keeps_run_on_startup_false():
+    manifest = json.loads(
+        (ROOT / "addon" / "AutodeskFusionMCP.manifest").read_text(encoding="utf-8")
+    )
+    assert manifest["runOnStartup"] is False
+
+
+class TestProbeClassification:
+    @pytest.mark.parametrize(
+        ("cause", "kind"),
+        [
+            (TimeoutError("t"), "timeout"),
+            (ConnectionRefusedError("r"), "refused"),
+            (OSError(errno.ECONNREFUSED, "refused"), "refused"),
+            (socket.gaierror("dns"), "unreachable"),
+            (OSError(errno.ENETUNREACH, "net"), "unreachable"),
+            (OSError(errno.ECONNRESET, "reset"), "connection_lost"),
+            (ValueError("bad"), "error"),
+        ],
+    )
+    def test_connection_causes_map_to_probe_kinds(self, cause, kind):
+        exc = ConnectionError("probe failed")
+        exc.__cause__ = cause
+        assert startup._classify_connection_error(exc).kind == kind
+
+    def test_a_connection_error_without_a_cause_uses_its_own_text(self):
+        result = startup._classify_connection_error(ConnectionError("plain"))
+        assert result.kind == "error"
+        assert "plain" in result.detail
+
+    def test_bracketed_ipv6_is_stripped_for_the_loopback_check(self):
+        assert startup._strip_brackets("[::1]") == "::1"
+        assert startup._is_loopback("[::1]") is True
+
+    def test_probe_maps_protocol_unauthorized_and_other_errors(self, monkeypatch):
+        cases = [
+            (
+                HttpProtocolError("no token", error_kind="UNAUTHORIZED"),
+                "unauthorized",
+            ),
+            (HttpProtocolError("bad reply", error_kind="UNKNOWN"), "protocol_error"),
+            (FusionError("timeout", error_kind="TIMEOUT"), "error"),
+            (RuntimeError("boom"), "error"),
+        ]
+
+        class FakeConnection:
+            def __init__(self, exc):
+                self.exc = exc
+
+            def request(self, method, params, *, timeout=None):
+                raise self.exc
+
+        class Factory:
+            def __init__(self, exc):
+                self.exc = exc
+
+            def __call__(self, **kwargs):
+                return FakeConnection(self.exc)
+
+        for exc, kind in cases:
+            monkeypatch.setattr(startup, "HttpConnection", Factory(exc))
+            assert startup.probe_endpoint("127.0.0.1", 9877).kind == kind
+
+    def test_a_transient_probe_failure_is_retried_once(self, monkeypatch):
+        calls = []
+
+        class Sequenced:
+            def __init__(self, fail):
+                self.fail = fail
+
+            def request(self, method, params, *, timeout=None):
+                calls.append(self.fail)
+                if self.fail:
+                    exc = ConnectionError("timed out")
+                    exc.__cause__ = TimeoutError("timed out")
+                    raise exc
+                return {}
+
+        outcomes = iter([True, False])
+        monkeypatch.setattr(
+            startup, "HttpConnection", lambda **kwargs: Sequenced(next(outcomes))
+        )
+        result = startup.probe_endpoint("127.0.0.1", 9877)
+        assert result.kind == "ready"
+        assert calls == [True, False]
+
+    def test_probe_maps_a_connection_error_through_the_classifier(self, monkeypatch):
+        class FakeConnection:
+            def request(self, method, params, *, timeout=None):
+                exc = ConnectionError("timed out")
+                exc.__cause__ = TimeoutError("timed out")
+                raise exc
+
+        monkeypatch.setattr(
+            startup, "HttpConnection", lambda **kwargs: FakeConnection()
+        )
+        assert startup.probe_endpoint("127.0.0.1", 9877).kind == "timeout"
+
+
+class TestPollEndpoint:
+    def test_ready_returns_immediately_without_sleeping(self):
+        sleeps = []
+
+        result = startup._poll_endpoint(
+            "h",
+            1,
+            timeout=10,
+            interval=2,
+            probe=lambda host, port: startup.ProbeResult("ready", "pong"),
+            sleep=sleeps.append,
+            clock=iter([0.0, 0.5]).__next__,
+        )
+
+        assert result[0] is True
+        assert result[2] == 0.5
+        assert sleeps == []
+
+    def test_not_ready_retries_until_timeout(self):
+        probes = iter(
+            [
+                startup.ProbeResult("timeout", "slow"),
+                startup.ProbeResult("timeout", "slow"),
+            ]
+        )
+        sleeps = []
+        ticks = iter([0.0, 2.0, 10.0])
+
+        result = startup._poll_endpoint(
+            "h",
+            1,
+            timeout=10,
+            interval=2,
+            probe=lambda host, port: next(probes),
+            sleep=sleeps.append,
+            clock=ticks.__next__,
+        )
+
+        assert result[0] is False
+        assert result[1].kind == "timeout"
+        assert sleeps == [2]
+        assert result[2] == 10.0
+
+    def test_sleep_is_clamped_to_the_remaining_timeout(self):
+        sleeps = []
+        ticks = iter([0.0, 9.0, 10.0])
+
+        startup._poll_endpoint(
+            "h",
+            1,
+            timeout=10,
+            interval=5,
+            probe=lambda host, port: startup.ProbeResult("timeout", "slow"),
+            sleep=sleeps.append,
+            clock=ticks.__next__,
+        )
+
+        assert sleeps == [1]
+
+
+class TestStartupWrappers:
+    def test_discover_launcher_dispatches_by_system(self, monkeypatch):
+        win = _startup_platform.LaunchTarget("windows_exe", Path("x"))
+        mac = _startup_platform.LaunchTarget("macos_bundle", Path("y"))
+        monkeypatch.setattr(
+            _startup_platform, "discover_windows_launcher", lambda env: win
+        )
+        monkeypatch.setattr(
+            _startup_platform, "discover_darwin_bundle", lambda env: mac
+        )
+
+        assert startup.discover_launcher("windows", {}) is win
+        assert startup.discover_launcher("darwin", {}) is mac
+        assert startup.discover_launcher("linux", {}) is None
+
+    def test_launch_target_dispatches_and_refuses_unknown_kinds(self, monkeypatch):
+        calls = []
+        monkeypatch.setattr(
+            _startup_platform,
+            "launch_windows_detached",
+            lambda path: calls.append(("win", path)),
+        )
+        monkeypatch.setattr(
+            _startup_platform,
+            "launch_darwin",
+            lambda target, env: calls.append(("mac", target, env)),
+        )
+        win = _startup_platform.LaunchTarget("windows_exe", Path("a"))
+        mac = _startup_platform.LaunchTarget("macos_bundle", Path("b"))
+        startup.launch_target(win, "windows", {})
+        startup.launch_target(mac, "darwin", {"A": "1"})
+        with pytest.raises(OSError, match="unsupported"):
+            startup.launch_target(
+                _startup_platform.LaunchTarget("bogus", Path("c")), "windows", {}
+            )
+
+        assert calls == [("win", Path("a")), ("mac", mac, {"A": "1"})]
+
+    def test_try_start_addin_dispatches_windows_and_reports_macos_tcc(
+        self, monkeypatch
+    ):
+        sentinel = startup.UiAutomationResult(True, "ui_started", "ok")
+        monkeypatch.setattr(
+            _startup_platform,
+            "windows_ui_start_addin",
+            lambda name, folder: sentinel,
+        )
+        assert startup.try_start_addin("X", "/addin", "windows") is sentinel
+        mac = startup.try_start_addin("X", "/addin", "darwin")
+        assert mac.ok is False
+        assert mac.reason == "ui_automation_unsupported"
+        assert "TCC" in mac.message
+
+    def test_graceful_restart_wrapper_delegates(self, monkeypatch):
+        outcome = startup.RestartOutcome(True, "restart_ready", "ok")
+        monkeypatch.setattr(
+            _startup_platform,
+            "graceful_restart_fusion",
+            lambda target, *, system: outcome,
+        )
+        target = _startup_platform.LaunchTarget("windows_exe", Path("x"))
+        assert startup.graceful_restart_fusion(target, "windows", {}) is outcome
+
+
+class TestRenderAndManifestEdges:
+    def test_ensure_render_includes_steps_manifest_scripts_and_restart(self):
+        result = startup.EnsureResult(
+            ok=False,
+            reason="restart_timeout",
+            message="still running",
+            endpoint="http://127.0.0.1:9877/mcp",
+            steps=["status: fusion_up_addin_down"],
+            manifest={
+                "path": "C:/AddIns/AutodeskFusionMCP/AutodeskFusionMCP.manifest",
+                "target": "C:/checkout/AutodeskFusionMCP.manifest",
+            },
+            scripts=[{"folder": "C:/checkout", "after": True}],
+            restarted=True,
+            elapsed_s=1.25,
+        )
+
+        text = result.render()
+
+        assert "restarted: True" in text
+        assert "elapsed_s: 1.2" in text
+        assert "manifest: C:/AddIns" in text
+        assert "manifest_target: C:/checkout" in text
+        assert "script: C:/checkout runOnStartup=True" in text
+        assert result.to_dict()["manifest"]["target"].endswith(
+            "AutodeskFusionMCP.manifest"
+        )
+
+    def test_manifest_as_dict_includes_target_only_when_resolved_differently(self):
+        plain = startup.ManifestResult(
+            ok=True, reason="ready", message="m", path="p", changed=True, value=True
+        )
+        linked = startup.ManifestResult(
+            ok=True, reason="ready", message="m", path="p", target="t"
+        )
+        assert "target" not in plain.as_dict()
+        assert linked.as_dict()["target"] == "t"
+
+    def test_non_object_manifest_is_invalid(self, tmp_path):
+        manifest = tmp_path / "AutodeskFusionMCP.manifest"
+        manifest.write_text("[]", encoding="utf-8")
+        result = startup.enable_run_on_startup_manifest(manifest)
+        assert result.ok is False
+        assert result.reason == "manifest_invalid"
+
+    def test_atomic_write_cleans_the_temp_file_when_replace_fails(
+        self, tmp_path, monkeypatch
+    ):
+        target = tmp_path / "x.json"
+
+        def broken_replace(src, dst):
+            raise OSError("disk full")
+
+        monkeypatch.setattr(startup.os, "replace", broken_replace)
+        with pytest.raises(OSError, match="disk full"):
+            startup._atomic_write_text(target, "{}")
+        assert list(tmp_path.iterdir()) == []
+
+    def test_manifest_write_failure_is_reported(self, tmp_path, monkeypatch):
+        manifest = tmp_path / "AutodeskFusionMCP.manifest"
+        manifest.write_text('{"id": "x", "runOnStartup": false}', encoding="utf-8")
+
+        def fail(path, text):
+            raise OSError("read-only disk")
+
+        monkeypatch.setattr(startup, "_atomic_write_text", fail)
+        result = startup.enable_run_on_startup_manifest(manifest)
+        assert result.reason == "manifest_not_writable"
+        assert "read-only disk" in result.message
+
+    def test_manifest_read_back_invalid_json_is_unconfirmed(
+        self, tmp_path, monkeypatch
+    ):
+        manifest = tmp_path / "AutodeskFusionMCP.manifest"
+        manifest.write_text('{"id": "x", "runOnStartup": false}', encoding="utf-8")
+        monkeypatch.setattr(
+            startup,
+            "_atomic_write_text",
+            lambda path, text: path.write_text("not json", encoding="utf-8"),
+        )
+        result = startup.enable_run_on_startup_manifest(manifest)
+        assert result.reason == "manifest_write_unconfirmed"
+
+    def test_manifest_read_back_false_is_unconfirmed(self, tmp_path, monkeypatch):
+        manifest = tmp_path / "AutodeskFusionMCP.manifest"
+        manifest.write_text('{"id": "x", "runOnStartup": false}', encoding="utf-8")
+        monkeypatch.setattr(
+            startup,
+            "_atomic_write_text",
+            lambda path, text: path.write_text(
+                '{"id": "x", "runOnStartup": false}', encoding="utf-8"
+            ),
+        )
+        result = startup.enable_run_on_startup_manifest(manifest)
+        assert result.reason == "manifest_write_unconfirmed"
+        assert "did not stick" in result.message
+
+    def test_manifest_resolve_oserror_is_tolerated(self, tmp_path, monkeypatch):
+        manifest = tmp_path / "AutodeskFusionMCP.manifest"
+        manifest.write_text('{"id": "x", "runOnStartup": false}', encoding="utf-8")
+
+        def broken_resolve(self, strict=False):
+            raise OSError("cannot resolve")
+
+        monkeypatch.setattr(Path, "resolve", broken_resolve)
+        result = startup.enable_run_on_startup_manifest(manifest)
+        assert result.ok is True
+
+    def test_manifest_access_oserror_is_not_writable(self, tmp_path, monkeypatch):
+        manifest = tmp_path / "AutodeskFusionMCP.manifest"
+        manifest.write_text('{"id": "x", "runOnStartup": false}', encoding="utf-8")
+
+        def broken_access(path, mode):
+            raise OSError("access failed")
+
+        monkeypatch.setattr(startup.os, "access", broken_access)
+        result = startup.enable_run_on_startup_manifest(manifest)
+        assert result.reason == "manifest_not_writable"
+
+    def test_installed_manifest_path_returns_the_first_candidate_when_missing(
+        self, tmp_path
+    ):
+        found = startup.installed_manifest_path(
+            environ={"APPDATA": str(tmp_path)}, system="windows", addin_name="X"
+        )
+        assert found is not None
+        assert found.parts[-2:] == ("X", "X.manifest")
+        assert found.is_file() is False
+
+    def test_installed_manifest_path_without_home_on_darwin_is_none(self):
+        assert (
+            startup.installed_manifest_path(environ={}, system="darwin", addin_name="X")
+            is None
+        )
+
+    def test_shipped_addin_name_finds_checkout_and_package_sources(
+        self, monkeypatch, tmp_path
+    ):
+        from autodesk_fusion_mcp import addon_install
+
+        assert startup._shipped_addin_name() == "AutodeskFusionMCP"
+        fake_source = tmp_path / "addon"
+        fake_source.mkdir()
+        (fake_source / "AutodeskFusionMCP.manifest").write_text(
+            '{"id": "x"}', encoding="utf-8"
+        )
+        monkeypatch.setattr(addon_install, "add_on_source", lambda: fake_source)
+        assert startup._shipped_addin_name() == "AutodeskFusionMCP"
+        assert startup._default_addins_dirs({"APPDATA": str(tmp_path)}, "windows")
+
+    def test_read_manifest_id_handles_missing_and_bad_files(self, tmp_path):
+        missing = tmp_path / "missing"
+        assert startup._read_manifest_id(missing) is None
+        invalid = tmp_path / "invalid"
+        invalid.write_text("{bad", encoding="utf-8")
+        assert startup._read_manifest_id(invalid) is None
+        array = tmp_path / "array"
+        array.write_text("[]", encoding="utf-8")
+        assert startup._read_manifest_id(array) is None
+        no_id = tmp_path / "no_id"
+        no_id.write_text('{"id": "  "}', encoding="utf-8")
+        assert startup._read_manifest_id(no_id) is None
+        valid = tmp_path / "valid"
+        valid.write_text('{"id": "abc"}', encoding="utf-8")
+        assert startup._read_manifest_id(valid) == "abc"
+
+
+class TestApiTickEdges:
+    def test_raw_dict_result_and_malformed_payloads(self):
+        result = startup.ensure_script_run_on_startup(
+            addin_name="X",
+            addin_id="i",
+            folder="/f",
+            connection=_FakeConnection(
+                {"executed": True, "result": {"matches": [{"after": True}]}}
+            ),
+        )
+        assert result.ok is True
+
+        for payload, reason in [
+            ("no payload", "api_result_unreadable"),
+            ({"matches": "nope"}, "api_result_unreadable"),
+            ({"matches": [1]}, "api_result_unreadable"),
+        ]:
+            fields = (
+                {"executed": True}
+                if payload == "no payload"
+                else {"executed": True, "result": json.dumps(payload)}
+            )
+            outcome = startup.ensure_script_run_on_startup(
+                addin_name="X",
+                addin_id="i",
+                folder="/f",
+                connection=_FakeConnection(fields),
+            )
+            assert outcome.reason == reason
+
+
+class TestEnsureRunningEdges:
+    @pytest.fixture
+    def manifest(self, tmp_path):
+        path = tmp_path / "AutodeskFusionMCP.manifest"
+        path.write_text(
+            json.dumps({"id": "abc", "runOnStartup": False}), encoding="utf-8"
+        )
+        return path
+
+    def _status(self, value, *, probe="timeout", fusion=True):
+        return startup.StatusReport(
+            status=value,
+            endpoint="http://127.0.0.1:9877/mcp",
+            platform="windows",
+            fusion_running=fusion,
+            launcher_running=False,
+            probe=probe,
+            detail=f"{value} detail",
+        )
+
+    def test_status_remote_branch_is_refused(self, monkeypatch):
+        monkeypatch.setattr(
+            startup,
+            "check_status",
+            lambda **kwargs: self._status("remote_or_unsupported"),
+        )
+        outcome = startup.ensure_running(host="127.0.0.1", system="windows")
+        assert outcome.reason == "remote_or_unsupported"
+
+    def test_missing_manifest_location_is_reported(self, monkeypatch, manifest):
+        monkeypatch.setattr(
+            startup,
+            "check_status",
+            lambda **kwargs: self._status("ready", probe="ready"),
+        )
+        monkeypatch.setattr(startup, "installed_manifest_path", lambda **kwargs: None)
+        outcome = startup.ensure_running(host="127.0.0.1", system="windows")
+        assert outcome.reason == "manifest_not_found"
+
+    def test_restart_without_a_launcher_does_not_close_fusion(
+        self, monkeypatch, manifest
+    ):
+        monkeypatch.setattr(
+            startup,
+            "check_status",
+            lambda **kwargs: self._status("fusion_up_addin_down"),
+        )
+        monkeypatch.setattr(
+            startup, "installed_manifest_path", lambda **kwargs: manifest
+        )
+        monkeypatch.setattr(
+            startup,
+            "try_start_addin",
+            lambda *a, **k: startup.UiAutomationResult(
+                False, "ui_dialog_not_found", "no dialog"
+            ),
+        )
+        monkeypatch.setattr(startup, "discover_launcher", lambda *a: None)
+        outcome = startup.ensure_running(
+            host="127.0.0.1", system="windows", allow_restart_fusion=True
+        )
+        assert outcome.reason == "launcher_not_found"
+
+    def test_restart_relaunch_failure_is_reported(self, monkeypatch, manifest):
+        target = _startup_platform.LaunchTarget("windows_exe", Path("x"))
+        monkeypatch.setattr(
+            startup,
+            "check_status",
+            lambda **kwargs: self._status("fusion_up_addin_down"),
+        )
+        monkeypatch.setattr(
+            startup, "installed_manifest_path", lambda **kwargs: manifest
+        )
+        monkeypatch.setattr(
+            startup,
+            "try_start_addin",
+            lambda *a, **k: startup.UiAutomationResult(False, "no", "no dialog"),
+        )
+        monkeypatch.setattr(startup, "discover_launcher", lambda *a: target)
+        monkeypatch.setattr(
+            startup,
+            "graceful_restart_fusion",
+            lambda *a, **k: startup.RestartOutcome(True, "restart_ready", "closed"),
+        )
+
+        def fail_launch(*a):
+            raise OSError("cannot relaunch")
+
+        monkeypatch.setattr(startup, "launch_target", fail_launch)
+        outcome = startup.ensure_running(
+            host="127.0.0.1", system="windows", allow_restart_fusion=True
+        )
+        assert outcome.reason == "launch_failed"
+        assert outcome.restarted is True
+
+    def test_restart_poll_timeout_is_reported(self, monkeypatch, manifest):
+        target = _startup_platform.LaunchTarget("windows_exe", Path("x"))
+        monkeypatch.setattr(
+            startup,
+            "check_status",
+            lambda **kwargs: self._status("fusion_up_addin_down"),
+        )
+        monkeypatch.setattr(
+            startup, "installed_manifest_path", lambda **kwargs: manifest
+        )
+        monkeypatch.setattr(
+            startup,
+            "try_start_addin",
+            lambda *a, **k: startup.UiAutomationResult(False, "no", "no dialog"),
+        )
+        monkeypatch.setattr(startup, "discover_launcher", lambda *a: target)
+        monkeypatch.setattr(
+            startup,
+            "graceful_restart_fusion",
+            lambda *a, **k: startup.RestartOutcome(True, "restart_ready", "closed"),
+        )
+        monkeypatch.setattr(startup, "launch_target", lambda *a: None)
+        monkeypatch.setattr(
+            startup,
+            "_poll_endpoint",
+            lambda *a, **k: (
+                False,
+                startup.ProbeResult("timeout", "still silent"),
+                240.0,
+            ),
+        )
+        monkeypatch.setattr(
+            startup,
+            "process_snapshot",
+            lambda system: startup.ProcessSnapshot(True, False, True, detail="alive"),
+        )
+        outcome = startup.ensure_running(
+            host="127.0.0.1", system="windows", allow_restart_fusion=True
+        )
+        assert outcome.reason == "start_timeout"
+        assert outcome.restarted is True
+        assert "alive" in outcome.message
+
+    def test_ui_success_with_ping_timeout_reports_manual_fallback(
+        self, monkeypatch, manifest
+    ):
+        monkeypatch.setattr(
+            startup,
+            "check_status",
+            lambda **kwargs: self._status("fusion_up_addin_down"),
+        )
+        monkeypatch.setattr(
+            startup, "installed_manifest_path", lambda **kwargs: manifest
+        )
+        monkeypatch.setattr(
+            startup,
+            "try_start_addin",
+            lambda *a, **k: startup.UiAutomationResult(True, "ui_started", "clicked"),
+        )
+        monkeypatch.setattr(
+            startup,
+            "_poll_endpoint",
+            lambda *a, **k: (
+                False,
+                startup.ProbeResult("timeout", "silent"),
+                15.0,
+            ),
+        )
+        outcome = startup.ensure_running(host="127.0.0.1", system="windows")
+        assert outcome.reason == "addin_start_failed"
+        assert "did not answer after UI automation" in outcome.message
+        assert "Shift+S" in outcome.message

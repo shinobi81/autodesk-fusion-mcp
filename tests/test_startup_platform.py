@@ -305,9 +305,7 @@ class TestDetachedLaunch:
 
     def test_windows_launch_raises_on_shell_execute_failure(self, tmp_path):
         with pytest.raises(OSError, match="ShellExecute"):
-            sp.launch_windows_detached(
-                tmp_path / "x.exe", shell_execute=lambda path: 2
-            )
+            sp.launch_windows_detached(tmp_path / "x.exe", shell_execute=lambda path: 2)
 
     def test_macos_open_command_forwards_endpoint_env(self, tmp_path):
         target = sp.LaunchTarget(
@@ -343,9 +341,7 @@ class TestDetachedLaunch:
             str(target.path),
         ]
 
-    def test_macos_launch_tries_the_fallback_when_the_first_open_fails(
-        self, tmp_path
-    ):
+    def test_macos_launch_tries_the_fallback_when_the_first_open_fails(self, tmp_path):
         target = sp.LaunchTarget(
             kind="macos_bundle",
             path=tmp_path / "Autodesk Fusion.app",
@@ -426,7 +422,9 @@ class TestUiGeometryAndRegistry:
 
     def test_click_points_outside_the_screen_return_none(self):
         assert sp.ui_click_points((0, 0, 1612, 1031), 0, screen=(500, 100)) is None
-        assert sp.ui_click_points((0, 0, 1612, 1031), 0, screen=(2000, 1200)) is not None
+        assert (
+            sp.ui_click_points((0, 0, 1612, 1031), 0, screen=(2000, 1200)) is not None
+        )
 
     def test_registry_order_selects_the_row_matching_canonical_folder(self, tmp_path):
         target_folder = tmp_path / "AddIns" / "AutodeskFusionMCP"
@@ -477,9 +475,7 @@ class TestUiGeometryAndRegistry:
             == 0
         )
 
-    def test_read_registry_entries_reads_the_newest_install_id_file(
-        self, tmp_path
-    ):
+    def test_read_registry_entries_reads_the_newest_install_id_file(self, tmp_path):
         base = tmp_path / "Autodesk" / "Autodesk Fusion 360"
         (base / "AAA").mkdir(parents=True)
         (base / "BBB").mkdir(parents=True)
@@ -515,24 +511,16 @@ class TestUiGeometryAndRegistry:
 
     def test_read_registry_entries_reads_the_mas_container_on_darwin(self, tmp_path):
         home = tmp_path / "home"
-        tail = (
-            "Library/Application Support/Autodesk/"
-            "Autodesk Fusion 360"
-        )
+        tail = "Library/Application Support/Autodesk/Autodesk Fusion 360"
         directory = (
-            home
-            / "Library/Containers/com.autodesk.mas.fusion360/Data"
-            / tail
-            / "id"
+            home / "Library/Containers/com.autodesk.mas.fusion360/Data" / tail / "id"
         )
         directory.mkdir(parents=True)
         (directory / "JSLoadedScriptsinfo").write_text(
             json.dumps({"loadedScripts": [{"name": "MAS"}]}), encoding="utf-8"
         )
 
-        entries = sp.read_registry_entries(
-            environ={"HOME": str(home)}, system="darwin"
-        )
+        entries = sp.read_registry_entries(environ={"HOME": str(home)}, system="darwin")
 
         assert entries == [{"name": "MAS"}]
 
@@ -621,3 +609,217 @@ class TestGracefulRestart:
         assert outcome.ok is False
         assert outcome.reason == "restart_requires_manual_on_macos"
         assert "Accessibility" in outcome.message
+
+
+class TestPlatformEdges:
+    def test_decode_falls_back_to_utf16_without_a_bom(self):
+        assert sp.decode_launcher_ini(b"\x80\x00")
+
+    def test_parse_ignores_lines_without_equals(self):
+        assert (
+            sp.parse_launcher_ini("[Launcher]\ngarbage\ncmd = C:\\a\\Fusion360.exe\n")
+            == "C:\\a\\Fusion360.exe"
+        )
+
+    def test_production_dirs_skip_files_and_deduplicate_roots(self, tmp_path):
+        root = tmp_path / "root"
+        production = root / "Autodesk" / "webdeploy" / "production"
+        production.mkdir(parents=True)
+        (production / "not-a-dir.txt").write_text("x", encoding="utf-8")
+        (production / "hash").mkdir()
+        other = tmp_path / "other"
+        missing = other / "Autodesk" / "webdeploy" / "production"
+        missing.parent.mkdir(parents=True)
+        (missing.parent / "production").write_text("not dir", encoding="utf-8")
+
+        found = sp._windows_production_dirs(
+            {
+                "LOCALAPPDATA": str(root),
+                "ProgramFiles": str(root),
+                "ProgramW6432": str(other),
+            }
+        )
+
+        assert found == [production / "hash"]
+
+    def test_shortcut_scan_survives_rglob_and_stat_errors(self, tmp_path, monkeypatch):
+        root = (
+            tmp_path / "appdata" / "Microsoft" / "Windows" / "Start Menu" / "Programs"
+        )
+        root.mkdir(parents=True)
+        (root / "Fusion.lnk").write_bytes(b"lnk")
+        real_rglob = Path.rglob
+        real_is_file = Path.is_file
+
+        def broken_rglob(self, pattern):
+            if self == root:
+                raise OSError("denied")
+            return real_rglob(self, pattern)
+
+        monkeypatch.setattr(Path, "rglob", broken_rglob)
+        assert sp._windows_shortcuts({"APPDATA": str(tmp_path / "appdata")}) == []
+
+        monkeypatch.setattr(Path, "rglob", real_rglob)
+
+        def broken_is_file(self):
+            if self.suffix == ".lnk":
+                raise OSError("stat failed")
+            return real_is_file(self)
+
+        monkeypatch.setattr(Path, "is_file", broken_is_file)
+        assert sp._windows_shortcuts({"APPDATA": str(tmp_path / "appdata")}) == []
+
+    def test_unreadable_ini_and_ini_without_cmd_fall_back_to_bare_launcher(
+        self, tmp_path, monkeypatch
+    ):
+        root = tmp_path / "local"
+        production = root / "Autodesk" / "webdeploy" / "production"
+        payload = _payload(root, "payload")
+        _launcher(payload, with_ini=False)
+        no_cmd = production / "no_cmd"
+        _launcher(no_cmd, with_ini=True, cmd="")
+        monkeypatch.setenv("LOCALAPPDATA", str(root))
+        monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
+        monkeypatch.setenv("ProgramData", str(tmp_path / "programdata"))
+        for name in ("ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"):
+            monkeypatch.delenv(name, raising=False)
+
+        target = sp.discover_windows_launcher()
+        assert target is not None
+        assert target.kind == "windows_launcher"
+
+        real_read_bytes = Path.read_bytes
+
+        def broken_read_bytes(self):
+            if self.name.endswith(".ini"):
+                raise OSError("unreadable")
+            return real_read_bytes(self)
+
+        monkeypatch.setattr(Path, "read_bytes", broken_read_bytes)
+        target = sp.discover_windows_launcher()
+        assert target is not None
+        assert target.kind == "windows_launcher"
+
+    def test_mdfind_errors_return_none(self, monkeypatch):
+        monkeypatch.setattr(
+            subprocess,
+            "run",
+            lambda *a, **k: (_ for _ in ()).throw(OSError("no mdfind")),
+        )
+        assert sp._mdfind_bundle("com.autodesk.fusion360") is None
+        monkeypatch.setattr(
+            subprocess,
+            "run",
+            lambda *a, **k: subprocess.CompletedProcess(["mdfind"], 1, "", ""),
+        )
+        assert sp._mdfind_bundle("com.autodesk.fusion360") is None
+
+    def test_darwin_discovery_returns_none_when_nothing_is_found(
+        self, tmp_path, monkeypatch
+    ):
+        monkeypatch.setattr(sp, "_mdfind_bundle", lambda bundle_id: None)
+        assert sp.discover_darwin_bundle(environ={"HOME": str(tmp_path)}) is None
+
+    def test_launch_windows_reports_oserror_and_unexpected_errors(self, tmp_path):
+        def raise_oserror(path):
+            raise OSError("boom")
+
+        def raise_value(path):
+            raise ValueError("bad")
+
+        with pytest.raises(OSError, match="boom"):
+            sp.launch_windows_detached(tmp_path / "x.exe", shell_execute=raise_oserror)
+        with pytest.raises(OSError, match="ShellExecute"):
+            sp.launch_windows_detached(tmp_path / "x.exe", shell_execute=raise_value)
+
+    def test_macos_launch_continues_after_an_oserror(self, tmp_path):
+        target = sp.LaunchTarget(
+            "macos_bundle",
+            tmp_path / "Autodesk Fusion.app",
+            bundle_id="com.autodesk.fusion360",
+        )
+        calls = []
+
+        def run(command, **kwargs):
+            calls.append(command)
+            if len(calls) == 1:
+                raise OSError("open -b unsupported")
+            return subprocess.CompletedProcess(command, 0, "", "")
+
+        sp.launch_darwin(target, {}, run=run)
+        assert len(calls) == 2
+
+    def test_registry_row_skips_entries_without_a_path(self, tmp_path):
+        entries = [
+            {"name": "AutodeskFusionMCP", "path": ""},
+            {"name": "AutodeskFusionMCP", "path": 123},
+            {
+                "name": "AutodeskFusionMCP",
+                "path": str(tmp_path / "AutodeskFusionMCP.py"),
+            },
+        ]
+        assert (
+            sp.registry_row_index(
+                entries,
+                addin_name="AutodeskFusionMCP",
+                canonical_folder=str(tmp_path),
+            )
+            == 2
+        )
+
+    def test_read_registry_handles_stat_errors_and_non_dict_documents(
+        self, tmp_path, monkeypatch
+    ):
+        base = tmp_path / "Autodesk" / "Autodesk Fusion 360" / "id"
+        base.mkdir(parents=True)
+        (base / "JSLoadedScriptsinfo").write_text("[]", encoding="utf-8")
+        assert (
+            sp.read_registry_entries(
+                environ={"APPDATA": str(tmp_path)}, system="windows"
+            )
+            is None
+        )
+
+        def broken_stat(self):
+            raise OSError("gone")
+
+        monkeypatch.setattr(Path, "stat", broken_stat)
+        assert (
+            sp.read_registry_entries(
+                environ={"APPDATA": str(tmp_path)}, system="windows"
+            )
+            is None
+        )
+
+    def test_graceful_restart_refuses_unsupported_systems(self):
+        outcome = sp.graceful_restart_fusion(system="linux", timeout=1)
+        assert outcome.ok is False
+        assert outcome.reason == "restart_unsupported"
+
+    def test_windows_ui_wrapper_branches(self, monkeypatch):
+        monkeypatch.setattr(sp.os, "name", "posix")
+        assert sp.windows_ui_start_addin("X", 0).reason == "ui_automation_unavailable"
+
+        monkeypatch.setattr(sp.os, "name", "nt")
+        called = []
+        monkeypatch.setattr(
+            sp,
+            "_windows_ui_start_addin",
+            lambda name, row, timeout: (
+                called.append((name, row, timeout))
+                or sp.UiAutomationResult(True, "ui_started", "ok")
+            ),
+        )
+        result = sp.windows_ui_start_addin("X", 1, timeout=3)
+        assert result.ok is True
+        assert called == [("X", 1, 3)]
+
+
+def test_file_size_and_newest_empty_edge_cases(tmp_path, monkeypatch):
+    assert sp._newest([]) is None
+
+    def broken_is_file(self):
+        raise OSError("stat failed")
+
+    monkeypatch.setattr(Path, "is_file", broken_is_file)
+    assert sp._file_size(tmp_path / "x") == 0
