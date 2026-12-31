@@ -402,7 +402,6 @@ def _poll_endpoint(
     sleep_fn = time.sleep if sleep is None else sleep
     clock_fn = time.monotonic if clock is None else clock
     started = clock_fn()
-    last = ProbeResult("timeout", "no probe ran")
     while True:
         last = probe_fn(host, port)
         elapsed = clock_fn() - started
@@ -607,7 +606,6 @@ def ensure_running(
     addin_name = manifest_location.stem
     canonical_folder = str(manifest_location.parent)
 
-    ready = status_ready
     restarted = False
     if status.status == STATUS_FUSION_DOWN:
         assert target is not None
@@ -1009,6 +1007,15 @@ def build_api_tick_script(*, addin_name: str, addin_id: str, folder: str) -> str
     name_lit = json.dumps(addin_name)
     id_lit = json.dumps(addin_id)
     folder_lit = json.dumps(folder)
+    if_line = (
+        f"            if name == {name_lit} and bool(s.isAddIn) and sid == {id_lit} "
+        + "and os.path.normcase(os.path.realpath(folder)) == target:"
+    )
+    append_line = (
+        '                out.append({"name": name, "id": sid, "folder": folder, '
+        + '"isRunning": running, "before": before, "after": after, '
+        + '"changed": not before, "location": location})'
+    )
     lines = [
         "import json, os",
         f"target = os.path.normcase(os.path.realpath({folder_lit}))",
@@ -1020,8 +1027,7 @@ def build_api_tick_script(*, addin_name: str, addin_id: str, folder: str) -> str
         "            name = s.name",
         "            sid = s.id",
         "            folder = s.folder",
-        f"            if name == {name_lit} and bool(s.isAddIn) and sid == {id_lit} "
-        "and os.path.normcase(os.path.realpath(folder)) == target:",
+        if_line,
         "                matched = True",
         "                before = bool(s.isRunOnStartup)",
         "                try:",
@@ -1036,9 +1042,7 @@ def build_api_tick_script(*, addin_name: str, addin_id: str, folder: str) -> str
         "                except Exception as exc:",
         "                    err = str(exc)",
         "                    after = False",
-        '                out.append({"name": name, "id": sid, "folder": folder,',
-        '                    "isRunning": running, "before": before, "after": after,',
-        '                    "changed": not before, "location": location})',
+        append_line,
         "        except Exception as exc:",
         "            err = str(exc)",
         "            if matched:",
