@@ -304,7 +304,7 @@ class TestDetachedLaunch:
         assert calls == [tmp_path / "FusionLauncher.exe"]
 
     def test_windows_launch_raises_on_shell_execute_failure(self, tmp_path):
-        with pytest.raises(OSError, match="ShellExecute"):
+        with pytest.raises(OSError, match="detached launch"):
             sp.launch_windows_detached(tmp_path / "x.exe", shell_execute=lambda path: 2)
 
     def test_macos_open_command_forwards_endpoint_env(self, tmp_path):
@@ -318,28 +318,21 @@ class TestDetachedLaunch:
             {
                 "FUSION_MCP_HTTP_PORT": "9999",
                 "FUSION_MCP_HTTP_HOST": "127.0.0.1",
+                "FUSION_MCP_TOKEN_FILE": "/tmp/tok",
                 "IGNORED": "x",
             },
         )
 
-        assert commands[0] == [
-            "open",
+        expected_env = [
             "--env",
             "FUSION_MCP_HTTP_HOST=127.0.0.1",
             "--env",
             "FUSION_MCP_HTTP_PORT=9999",
-            "-b",
-            "com.autodesk.fusion360",
-        ]
-        assert commands[-1] == [
-            "open",
             "--env",
-            "FUSION_MCP_HTTP_HOST=127.0.0.1",
-            "--env",
-            "FUSION_MCP_HTTP_PORT=9999",
-            "-a",
-            str(target.path),
+            "FUSION_MCP_TOKEN_FILE=/tmp/tok",
         ]
+        assert commands[0] == ["open", *expected_env, "-b", "com.autodesk.fusion360"]
+        assert commands[-1] == ["open", *expected_env, "-a", str(target.path)]
 
     def test_macos_launch_tries_the_fallback_when_the_first_open_fails(self, tmp_path):
         target = sp.LaunchTarget(
@@ -467,16 +460,31 @@ class TestUiGeometryAndRegistry:
             is None
         )
 
-    def test_empty_registry_falls_back_to_the_first_row(self):
+    def test_an_empty_registry_is_unknown_not_row_zero(self):
         assert (
             sp.registry_row_index(
                 [], addin_name="AutodeskFusionMCP", canonical_folder="/x"
             )
-            == 0
+            is None
         )
 
+    def test_a_registry_with_no_same_name_entry_is_unknown(self, tmp_path):
+        assert (
+            sp.registry_row_index(
+                [{"name": "Other", "path": str(tmp_path / "Other.py")}],
+                addin_name="AutodeskFusionMCP",
+                canonical_folder=str(tmp_path),
+            )
+            is None
+        )
+
+    def test_dialog_title_matches_only_the_scripts_dialog(self):
+        assert sp.dialog_title_matches("Scripts and Add-Ins") is True
+        assert sp.dialog_title_matches("Add-Ins") is True
+        assert sp.dialog_title_matches("Untitled - Autodesk Fusion") is False
+
     def test_read_registry_entries_reads_the_newest_install_id_file(self, tmp_path):
-        base = tmp_path / "Autodesk" / "Autodesk Fusion 360"
+        base = tmp_path / "Autodesk" / sp.FUSION_PRODUCT_FOLDER
         (base / "AAA").mkdir(parents=True)
         (base / "BBB").mkdir(parents=True)
         older = base / "AAA" / "JSLoadedScriptsinfo"
@@ -499,7 +507,7 @@ class TestUiGeometryAndRegistry:
 
     def test_read_registry_entries_handles_missing_and_bad_json(self, tmp_path):
         assert sp.read_registry_entries(environ={}, system="windows") is None
-        base = tmp_path / "Autodesk" / "Autodesk Fusion 360" / "id"
+        base = tmp_path / "Autodesk" / sp.FUSION_PRODUCT_FOLDER / "id"
         base.mkdir(parents=True)
         (base / "JSLoadedScriptsinfo").write_text("{bad", encoding="utf-8")
         assert (
@@ -533,7 +541,7 @@ class _FakeRestartBackend:
         self.closed = []
         self.cancelled = []
         self.sleeps = 0
-        self._windows = {10, 11}
+        self._windows = {10, 11, 12}
 
     def main_window(self):
         return 10
@@ -551,11 +559,6 @@ class _FakeRestartBackend:
         if self.alive_sequence:
             return self.alive_sequence.pop(0)
         return False
-
-    def visible_windows_after_close(self):
-        if self.new_window and self.sleeps >= 1:
-            return {10, 11, 99}
-        return set(self._windows)
 
     def cancel_dialog(self, hwnd):
         self.cancelled.append(hwnd)
@@ -700,6 +703,25 @@ class TestPlatformEdges:
         assert target is not None
         assert target.kind == "windows_launcher"
 
+        monkeypatch.setattr(Path, "read_bytes", lambda self: b"\xff")
+        target = sp.discover_windows_launcher()
+        assert target is not None
+        assert target.kind == "windows_launcher"
+
+    def test_production_dir_permission_error_is_skipped(self, tmp_path, monkeypatch):
+        root = tmp_path / "root"
+        production = root / "Autodesk" / "webdeploy" / "production"
+        production.mkdir(parents=True)
+        real_iterdir = Path.iterdir
+
+        def broken_iterdir(self):
+            if self == production:
+                raise PermissionError("denied")
+            return real_iterdir(self)
+
+        monkeypatch.setattr(Path, "iterdir", broken_iterdir)
+        assert sp._windows_production_dirs({"LOCALAPPDATA": str(root)}) == []
+
     def test_mdfind_errors_return_none(self, monkeypatch):
         monkeypatch.setattr(
             subprocess,
@@ -711,6 +733,14 @@ class TestPlatformEdges:
             subprocess,
             "run",
             lambda *a, **k: subprocess.CompletedProcess(["mdfind"], 1, "", ""),
+        )
+        assert sp._mdfind_bundle("com.autodesk.fusion360") is None
+        monkeypatch.setattr(
+            subprocess,
+            "run",
+            lambda *a, **k: (_ for _ in ()).throw(
+                subprocess.TimeoutExpired(["mdfind"], 5)
+            ),
         )
         assert sp._mdfind_bundle("com.autodesk.fusion360") is None
 
@@ -729,7 +759,7 @@ class TestPlatformEdges:
 
         with pytest.raises(OSError, match="boom"):
             sp.launch_windows_detached(tmp_path / "x.exe", shell_execute=raise_oserror)
-        with pytest.raises(OSError, match="ShellExecute"):
+        with pytest.raises(OSError, match="detached launch"):
             sp.launch_windows_detached(tmp_path / "x.exe", shell_execute=raise_value)
 
     def test_macos_launch_continues_after_an_oserror(self, tmp_path):
@@ -770,7 +800,7 @@ class TestPlatformEdges:
     def test_read_registry_handles_stat_errors_and_non_dict_documents(
         self, tmp_path, monkeypatch
     ):
-        base = tmp_path / "Autodesk" / "Autodesk Fusion 360" / "id"
+        base = tmp_path / "Autodesk" / sp.FUSION_PRODUCT_FOLDER / "id"
         base.mkdir(parents=True)
         (base / "JSLoadedScriptsinfo").write_text("[]", encoding="utf-8")
         assert (

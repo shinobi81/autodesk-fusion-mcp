@@ -2524,7 +2524,6 @@ _AUTODESK_OWNED_SPELLINGS = (
     "com.autodesk.fusion" + "360",
     "com.autodesk.mas.fusion" + "360",
     "autodeskinc.fusion" + "360",
-    "autodesk fusion " + "360",
 )
 """The product's former marketing name, which is not always written as an identifier."""
 

@@ -52,8 +52,15 @@ The shipped manifest keeps `"runOnStartup": false`.  On consent, `--ensure-runni
    matching entry.  Name-only matching is never used.
 
 The manifest is the durable switch Fusion reconciles from at startup; the Script
-property is the live confirmation.  Neither is written while Fusion is running except
-the Script property, which Fusion updates immediately in `JSLoadedScriptsinfo`.
+property is the live confirmation.  The manifest is written on disk even while
+Fusion is running (Fusion reconciles it at the next startup), and setting the Script
+property updates the live checkbox and `JSLoadedScriptsinfo` immediately.
+
+A development install (`scripts/install-addon.sh`) symlinks or junctions the AddIns
+folder to `addon/`, so the manifest rewrite lands on the checkout's
+`addon/AutodeskFusionMCP.manifest`.  The output reports that target under
+`manifest_target`; restore the shipped default with
+`git checkout -- addon/AutodeskFusionMCP.manifest` after live testing.
 
 The add-in's `run()` now has a process-wide `sys` owner guard: a second registered
 copy in the same Fusion process is a no-op, and `stop()` clears the marker only for
@@ -128,6 +135,7 @@ Items to verify on a real Mac before claiming parity:
 
 Enabling Run on Startup starts the local endpoint on every Fusion launch, before
 any further consent.  The endpoint is loopback-only by default and needs no token
-there; a non-loopback bind requires the shared token (`--init-token`).  Turn Run on
+there unless one is configured (a token that exists is required on loopback too);
+a non-loopback bind requires the shared token (`--init-token`).  Turn Run on
 Startup off in the installed manifest (or the Scripts and Add-Ins dialog) to stop
 auto-starting the endpoint.

@@ -67,7 +67,7 @@ STATUSES = frozenset(
 PROBE_TIMEOUT_S = 1.0
 PROBE_ATTEMPTS = 2
 PROBE_RETRY_DELAY_S = 0.1
-#: The launch poll in :func:`ensure_running`: Fusion took 13-35 s in measured runs.
+#: The launch poll in :func:`ensure_running`: Fusion took 9-35 s in measured runs.
 POLL_INTERVAL_S = 2.0
 WAIT_TIMEOUT_S = 240.0
 ADDIN_START_TIMEOUT_S = 15.0
@@ -229,6 +229,18 @@ def probe_endpoint(
         connection = HttpConnection(host=host, port=port, timeout=timeout)
         try:
             connection.request("ping", {}, timeout=timeout)
+            identity = connection.request(
+                "initialize",
+                {
+                    "protocolVersion": "2025-11-25",
+                    "capabilities": {},
+                    "clientInfo": {
+                        "name": "autodesk-fusion-mcp-startup",
+                        "version": "1",
+                    },
+                },
+                timeout=timeout,
+            )
         except HttpProtocolError as exc:
             kind = (
                 "unauthorized" if exc.error_kind == "UNAUTHORIZED" else "protocol_error"
@@ -241,6 +253,15 @@ def probe_endpoint(
         except Exception as exc:
             result = ProbeResult("error", f"{type(exc).__name__}: {exc}")
         else:
+            server_info = (
+                identity.get("serverInfo") if isinstance(identity, dict) else None
+            )
+            name = server_info.get("name") if isinstance(server_info, dict) else None
+            if name != "autodesk-fusion-mcp":
+                return ProbeResult(
+                    "protocol_error",
+                    f"foreign MCP server answered ping (serverInfo.name={name!r})",
+                )
             return ProbeResult("ready", "endpoint answered ping")
         if attempt + 1 < PROBE_ATTEMPTS:
             time.sleep(PROBE_RETRY_DELAY_S)
@@ -349,12 +370,21 @@ def check_status(
     )
 
 
-MANUAL_ADDIN_INSTRUCTIONS = (
-    "Open Fusion, press Shift+S, open Scripts and Add-Ins, select "
-    "AutodeskFusionMCP (Run on Startup is already enabled in the manifest) and "
-    "click Run; or retry with --ensure-running --allow-restart-fusion to close "
-    "and relaunch Fusion."
-)
+def _manual_addin_instructions(system: str) -> str:
+    base = (
+        "Open Fusion, press Shift+S, open Scripts and Add-Ins, select "
+        "AutodeskFusionMCP (Run on Startup is already enabled in the manifest) "
+        "and click Run."
+    )
+    if system == "darwin":
+        return (
+            base + " On macOS UI automation needs Accessibility/Automation permission; "
+            "no TCC prompt was triggered."
+        )
+    return base + (
+        " Or retry with --ensure-running --allow-restart-fusion to close and "
+        "relaunch Fusion."
+    )
 
 
 def _poll_endpoint(
@@ -419,9 +449,7 @@ def try_start_addin(
     )
 
 
-def graceful_restart_fusion(
-    target: LaunchTarget, system: str, environ: Mapping[str, str] | os._Environ[str]
-) -> RestartOutcome:
+def graceful_restart_fusion(target: LaunchTarget, system: str) -> RestartOutcome:
     return _startup_platform.graceful_restart_fusion(target, system=system)
 
 
@@ -544,6 +572,25 @@ def ensure_running(
             steps=steps,
             elapsed_s=elapsed(),
         )
+    if not manifest_location.is_file():
+        return EnsureResult(
+            ok=False,
+            reason="manifest_not_found",
+            message=f"the installed manifest is missing: {manifest_location}",
+            endpoint=endpoint,
+            steps=steps,
+            elapsed_s=elapsed(),
+        )
+    addin_id = _read_manifest_id(manifest_location)
+    if addin_id is None:
+        return EnsureResult(
+            ok=False,
+            reason="manifest_invalid",
+            message=f"{manifest_location} has no usable id",
+            endpoint=endpoint,
+            steps=steps,
+            elapsed_s=elapsed(),
+        )
     manifest_result = enable_run_on_startup_manifest(manifest_location)
     steps.append(f"manifest: {manifest_result.reason} ({manifest_result.message})")
     manifest_payload = manifest_result.as_dict()
@@ -558,17 +605,6 @@ def ensure_running(
             elapsed_s=elapsed(),
         )
     addin_name = manifest_location.stem
-    addin_id = _read_manifest_id(manifest_location)
-    if addin_id is None:
-        return EnsureResult(
-            ok=False,
-            reason="manifest_invalid",
-            message=f"{manifest_location} has no usable id",
-            endpoint=endpoint,
-            steps=steps,
-            manifest=manifest_payload,
-            elapsed_s=elapsed(),
-        )
     canonical_folder = str(manifest_location.parent)
 
     ready = status_ready
@@ -637,7 +673,7 @@ def ensure_running(
                         manifest=manifest_payload,
                         elapsed_s=elapsed(),
                     )
-                outcome = graceful_restart_fusion(target, chosen_system, env)
+                outcome = graceful_restart_fusion(target, chosen_system)
                 steps.append(f"restart: {outcome.reason} ({outcome.message})")
                 if not outcome.ok:
                     return EnsureResult(
@@ -699,7 +735,7 @@ def ensure_running(
                 return EnsureResult(
                     ok=False,
                     reason="addin_start_failed",
-                    message=f"{detail}. {MANUAL_ADDIN_INSTRUCTIONS}",
+                    message=(f"{detail}. {_manual_addin_instructions(chosen_system)}"),
                     endpoint=endpoint,
                     steps=steps,
                     manifest=manifest_payload,
@@ -707,7 +743,10 @@ def ensure_running(
                 )
 
     tick = ensure_script_run_on_startup(
-        addin_name=addin_name, addin_id=addin_id, folder=canonical_folder
+        addin_name=addin_name,
+        addin_id=addin_id,
+        folder=canonical_folder,
+        connection=HttpConnection(host=chosen_host, port=chosen_port),
     )
     steps.append(f"script: {tick.reason} ({tick.message})")
     if not tick.ok:
@@ -802,7 +841,13 @@ def installed_manifest_path(
     addin_name: str | None = None,
 ) -> Path | None:
     """The installed manifest, preferring one that exists (standard then MAS)."""
-    name = _shipped_addin_name() if addin_name is None else addin_name
+    if addin_name is None:
+        try:
+            name = _shipped_addin_name()
+        except Exception:
+            return None
+    else:
+        name = addin_name
     candidates = [
         directory / name / f"{name}.manifest"
         for directory in _default_addins_dirs(environ, system)
@@ -964,19 +1009,40 @@ def build_api_tick_script(*, addin_name: str, addin_id: str, folder: str) -> str
         "out, err = [], None",
         "try:",
         "    for s in app.scripts:",
+        "        matched = False",
         "        try:",
-        f"            if s.name == {name_lit} and s.isAddIn "
-        f"and s.id == {id_lit} and "
-        "os.path.normcase(os.path.realpath(s.folder)) == target:",
+        "            name = s.name",
+        "            sid = s.id",
+        "            folder = s.folder",
+        f"            if name == {name_lit} and bool(s.isAddIn) and sid == {id_lit} "
+        "and os.path.normcase(os.path.realpath(folder)) == target:",
+        "                matched = True",
         "                before = bool(s.isRunOnStartup)",
+        "                try:",
+        "                    location = int(s.location)",
+        "                except Exception:",
+        "                    location = None",
+        "                running = bool(s.isRunning)",
         "                if not before:",
         "                    s.isRunOnStartup = True",
-        '                out.append({"name": s.name, "id": s.id, '
-        '"folder": s.folder, "isRunning": bool(s.isRunning), '
-        '"before": before, "after": bool(s.isRunOnStartup), '
-        '"changed": not before, "location": int(s.location)})',
+        "                try:",
+        "                    after = bool(s.isRunOnStartup)",
+        "                except Exception as exc:",
+        "                    err = str(exc)",
+        "                    after = False",
+        '                out.append({"name": name, "id": sid, "folder": folder,',
+        '                    "isRunning": running, "before": before, "after": after,',
+        '                    "changed": not before, "location": location})',
         "        except Exception as exc:",
         "            err = str(exc)",
+        "            if matched:",
+        "                out.append({",
+        '                    "name": locals().get("name"),',
+        '                    "id": locals().get("sid"),',
+        '                    "folder": locals().get("folder"),',
+        '                    "after": False,',
+        '                    "error": str(exc),',
+        "                })",
         "except Exception as exc:",
         "    err = str(exc)",
         'json.dumps({"matches": out, "error": err})',
@@ -999,11 +1065,11 @@ def ensure_script_run_on_startup(
     )
     try:
         fields = client.call_tool_fields("execute_code", {"code": code})
-    except FusionError as exc:
+    except Exception as exc:
         return ScriptTickResult(
             ok=False,
             reason="api_tick_failed",
-            message=f"execute_code failed: {exc}",
+            message=f"execute_code failed: {type(exc).__name__}: {exc}",
         )
     if fields.get("executed") is not True:
         return ScriptTickResult(

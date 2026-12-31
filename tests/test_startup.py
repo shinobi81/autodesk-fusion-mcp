@@ -635,11 +635,66 @@ class TestApiTick:
         assert result.reason == "api_tick_failed"
         assert "timed out" in result.message
 
+    def test_a_connection_drop_during_tick_is_structured(self):
+        result = startup.ensure_script_run_on_startup(
+            addin_name="AutodeskFusionMCP",
+            addin_id="abc",
+            folder="/addin",
+            connection=_FakeConnection(exc=ConnectionError("connection reset")),
+        )
+        assert result.ok is False
+        assert result.reason == "api_tick_failed"
+        assert "connection reset" in result.message
+
+    def test_a_failing_duplicate_entry_is_reported_not_hidden(self, tmp_path):
+        class Script:
+            name = "AutodeskFusionMCP"
+            id = "abc"
+            folder = str(tmp_path)
+            isAddIn = True
+            isRunning = True
+            isRunOnStartup = False
+            location = 2
+
+        class ExplodingScript(Script):
+            @property
+            def isRunOnStartup(self):
+                return False
+
+            @isRunOnStartup.setter
+            def isRunOnStartup(self, value):
+                raise RuntimeError("cannot set")
+
+        class App:
+            pass
+
+        app = App()
+        app.scripts = [Script(), ExplodingScript()]
+
+        code = startup.build_api_tick_script(
+            addin_name="AutodeskFusionMCP",
+            addin_id="abc",
+            folder=str(tmp_path),
+        )
+        import ast
+
+        tree = ast.parse(code)
+        last = tree.body[-1]
+        assert isinstance(last, ast.Expr)
+        tree.body[-1] = ast.Assign(
+            targets=[ast.Name(id="_result", ctx=ast.Store())],
+            value=last.value,
+        )
+        ast.fix_missing_locations(tree)
+        namespace = {"app": app}
+        exec(compile(tree, "<script>", "exec"), namespace)
+        payload = json.loads(namespace["_result"])
+        assert len(payload["matches"]) == 2
+        assert any(item.get("after") is False for item in payload["matches"])
+
     def test_the_generated_script_matches_canonically_and_only_ticks_matches(
         self, tmp_path
     ):
-        import os as _os
-
         target = tmp_path / "Installed" / "AutodeskFusionMCP"
         other = tmp_path / "Other" / "AutodeskFusionMCP"
         target.mkdir(parents=True)
@@ -700,7 +755,6 @@ class TestApiTick:
         assert wrong_id.isRunOnStartup is False
         assert len(payload["matches"]) == 2
         assert {item["folder"] for item in payload["matches"]} == {str(target)}
-        assert _os.path.realpath(target) == str(target.resolve())
 
 
 class TestEnsureRunning:
@@ -893,6 +947,7 @@ class TestEnsureRunning:
 
         assert outcome.ok is False
         assert outcome.reason == "manifest_invalid"
+        assert json.loads(manifest.read_text(encoding="utf-8"))["runOnStartup"] is False
 
     def test_launch_failure_is_a_structured_failure(self, monkeypatch, manifest):
         self._setup(monkeypatch, self._status("fusion_down"), manifest)
@@ -1155,6 +1210,20 @@ class TestEnsureRunning:
         assert outcome.reason == "script_entry_not_found"
         assert "no matching Script entry" in outcome.message
 
+    def test_tick_uses_the_configured_host_and_port(self, monkeypatch, manifest):
+        self._setup(monkeypatch, self._status("ready", probe="ready"), manifest)
+        seen = {}
+
+        def tick(**kwargs):
+            seen.update(kwargs)
+            return startup.ScriptTickResult(ok=True, reason="ready", message="ok")
+
+        monkeypatch.setattr(startup, "ensure_script_run_on_startup", tick)
+        outcome = startup.ensure_running(host="127.0.0.1", port=9877, system="windows")
+        assert outcome.ok is True
+        assert seen["connection"].host == "127.0.0.1"
+        assert seen["connection"].port == 9877
+
     def test_ready_with_json_renders_structured_fields(self, monkeypatch, manifest):
         self._setup(monkeypatch, self._status("ready", probe="ready"), manifest)
         outcome = startup.ensure_running(host="127.0.0.1", port=9877, system="windows")
@@ -1242,7 +1311,7 @@ class TestProbeClassification:
                     exc = ConnectionError("timed out")
                     exc.__cause__ = TimeoutError("timed out")
                     raise exc
-                return {}
+                return {"serverInfo": {"name": "autodesk-fusion-mcp"}}
 
         outcomes = iter([True, False])
         monkeypatch.setattr(
@@ -1250,7 +1319,24 @@ class TestProbeClassification:
         )
         result = startup.probe_endpoint("127.0.0.1", 9877)
         assert result.kind == "ready"
-        assert calls == [True, False]
+        assert calls.count(True) == 1
+        assert calls[-2:] == [False, False]
+
+    def test_a_foreign_mcp_server_is_other_endpoint_not_ready(self, monkeypatch):
+        class Foreign:
+            def request(self, method, params, *, timeout=None):
+                return {"serverInfo": {"name": "some-other-mcp"}}
+
+        monkeypatch.setattr(startup, "HttpConnection", lambda **kwargs: Foreign())
+        assert startup.probe_endpoint("127.0.0.1", 9877).kind == "protocol_error"
+
+    def test_missing_server_info_is_not_ready(self, monkeypatch):
+        class Anonymous:
+            def request(self, method, params, *, timeout=None):
+                return {}
+
+        monkeypatch.setattr(startup, "HttpConnection", lambda **kwargs: Anonymous())
+        assert startup.probe_endpoint("127.0.0.1", 9877).kind == "protocol_error"
 
     def test_probe_maps_a_connection_error_through_the_classifier(self, monkeypatch):
         class FakeConnection:
@@ -1386,7 +1472,7 @@ class TestStartupWrappers:
             lambda target, *, system: outcome,
         )
         target = _startup_platform.LaunchTarget("windows_exe", Path("x"))
-        assert startup.graceful_restart_fusion(target, "windows", {}) is outcome
+        assert startup.graceful_restart_fusion(target, "windows") is outcome
 
 
 class TestRenderAndManifestEdges:
@@ -1532,12 +1618,26 @@ class TestRenderAndManifestEdges:
         assert startup._shipped_addin_name() == "AutodeskFusionMCP"
         fake_source = tmp_path / "addon"
         fake_source.mkdir()
-        (fake_source / "AutodeskFusionMCP.manifest").write_text(
-            '{"id": "x"}', encoding="utf-8"
-        )
+        (fake_source / "FakeAddin.manifest").write_text('{"id": "x"}', encoding="utf-8")
         monkeypatch.setattr(addon_install, "add_on_source", lambda: fake_source)
-        assert startup._shipped_addin_name() == "AutodeskFusionMCP"
-        assert startup._default_addins_dirs({"APPDATA": str(tmp_path)}, "windows")
+        assert startup._shipped_addin_name() == "FakeAddin"
+        dirs = startup._default_addins_dirs({"APPDATA": str(tmp_path)}, "windows")
+        assert dirs == [tmp_path / addon_install.ADD_INS_TAIL]
+
+    def test_installed_manifest_path_is_none_when_addin_name_cannot_resolve(
+        self, monkeypatch, tmp_path
+    ):
+        monkeypatch.setattr(
+            startup,
+            "_shipped_addin_name",
+            lambda: (_ for _ in ()).throw(RuntimeError("broken install")),
+        )
+        assert (
+            startup.installed_manifest_path(
+                environ={"APPDATA": str(tmp_path)}, system="windows"
+            )
+            is None
+        )
 
     def test_read_manifest_id_handles_missing_and_bad_files(self, tmp_path):
         missing = tmp_path / "missing"

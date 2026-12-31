@@ -52,3 +52,14 @@ def test_a_second_run_without_stop_is_a_no_op_and_stop_releases_ownership(
         addin.run(None)
         assert len(_BUILT) == 2
         addin.stop(None)
+
+
+def test_a_non_owner_stop_does_not_clear_the_owner_marker(monkeypatch):
+    sentinel = object()
+    monkeypatch.setattr(sys, "_autodesk_fusion_mcp_owner", sentinel, raising=False)
+    for name in ("_app", "_ui", "_log", "_http_server", "_bridge", "_handler"):
+        monkeypatch.setattr(addin, name, None)
+
+    addin.stop(None)
+
+    assert sys._autodesk_fusion_mcp_owner is sentinel

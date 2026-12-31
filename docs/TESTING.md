@@ -191,7 +191,8 @@ registry row index, click-point scaling and the restart state machine; the live
 Windows-only ctypes wrappers are marked `# pragma: no cover` and covered by the live
 proof. macOS launch/sign-in/TCC behaviour is documented as unverified in
 [STARTUP.md](STARTUP.md). `tests/test_addon_run_guard.py` pins the add-in's duplicate
-`run()` guard.
+`run()` guard. `tests/test_addon_execute_code.py` covers the no-document path the
+Script tick uses on a fresh Fusion Home screen.
 
 **The shared token is tested at the wire.** `tests/test_addon_token.py` owns the module
 (path precedence, a blank or unreadable file, `hmac.compare_digest` against a wrong,

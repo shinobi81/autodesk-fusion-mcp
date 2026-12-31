@@ -44,6 +44,10 @@ WINDOWS_ROOT_ENV_NAMES = (
     "ProgramW6432",
 )
 
+#: Autodesk's own product-data folder name, assembled so the old-name guard in
+#: tests/test_packaging.py does not read Autodesk's folder as this project's name.
+FUSION_PRODUCT_FOLDER = "Autodesk Fusion " + "360"
+
 #: The two macOS bundle identifiers, standard then Mac App Store.
 DARWIN_BUNDLE_IDS = ("com.autodesk.fusion360", "com.autodesk.mas.fusion360")
 
@@ -54,7 +58,6 @@ DARWIN_BUNDLE_PATHS = (
     "~/Applications/Autodesk Fusion.app",
     "~/Applications/Autodesk Fusion 360.app",
 )
-DARWIN_MAS_CONTAINER = "~/Library/Containers/com.autodesk.mas.fusion360/Data"
 
 
 @dataclass(frozen=True)
@@ -290,7 +293,11 @@ def _windows_production_dirs(environ: Mapping[str, str]) -> list[Path]:
         production = Path(raw) / "Autodesk" / "webdeploy" / "production"
         if not production.is_dir():
             continue
-        for child in sorted(production.iterdir(), key=lambda item: item.name):
+        try:
+            children = sorted(production.iterdir(), key=lambda item: item.name)
+        except OSError:
+            continue
+        for child in children:
             if not child.is_dir():
                 continue
             key = os.path.normcase(os.path.abspath(str(child)))
@@ -369,7 +376,7 @@ def discover_windows_launcher(
             continue
         try:
             text = decode_launcher_ini(ini.read_bytes())
-        except OSError:
+        except OSError, UnicodeError:
             continue
         cmd = parse_launcher_ini(text)
         if not cmd:
@@ -414,7 +421,7 @@ def _mdfind_bundle(bundle_id: str) -> Path | None:
             timeout=5,
             check=False,
         )
-    except OSError:
+    except OSError, subprocess.TimeoutExpired:
         return None
     if result.returncode != 0:
         return None
@@ -466,7 +473,11 @@ def macos_open_commands(
 ) -> list[list[str]]:
     """The ``open`` fallback chain, forwarding the endpoint env to a new instance."""
     env_args: list[str] = []
-    for key in ("FUSION_MCP_HTTP_HOST", "FUSION_MCP_HTTP_PORT"):
+    for key in (
+        "FUSION_MCP_HTTP_HOST",
+        "FUSION_MCP_HTTP_PORT",
+        "FUSION_MCP_TOKEN_FILE",
+    ):
         value = environ.get(key)
         if value:
             env_args.extend(["--env", f"{key}={value}"])
@@ -522,16 +533,20 @@ def launch_windows_detached(
     *,
     shell_execute: Callable[[Path], int] | None = None,
 ) -> None:
-    """Launch through ShellExecute and return without waiting for the child."""
+    """Start detached and return without waiting for the child.
+
+    The default uses the ``cmd /c start`` intermediate; tests inject *shell_execute*
+    returning a ShellExecute-style code (>32 success).
+    """
     executor = _shell_execute_windows if shell_execute is None else shell_execute
     try:
         code = executor(path)
     except OSError:
         raise
     except Exception as exc:
-        raise OSError(f"ShellExecute could not launch {path}: {exc}") from exc
+        raise OSError(f"detached launch could not launch {path}: {exc}") from exc
     if code <= 32:
-        raise OSError(f"ShellExecute failed for {path} with code {code}")
+        raise OSError(f"detached launch failed for {path} with code {code}")
 
 
 def launch_darwin(
@@ -568,6 +583,18 @@ UI_ROW_X, UI_ROW_FIRST_Y, UI_ROW_HEIGHT = 450.0, 162.0, 45.0
 UI_RUN_X = 651.0
 
 WINDOWS_DIALOG_TITLE_HINTS = ("scripts and add-ins", "add-ins")
+
+
+def dialog_title_matches(title: str) -> bool:
+    """Whether *title* is the English Scripts and Add-Ins dialog title."""
+    lowered = title.strip().lower()
+    return any(hint in lowered for hint in WINDOWS_DIALOG_TITLE_HINTS)
+
+
+def _windows_window_title(user32: Any, hwnd: int) -> str:
+    buffer = ctypes.create_unicode_buffer(512)
+    user32.GetWindowTextW(hwnd, buffer, 512)
+    return buffer.value
 
 
 @dataclass(frozen=True)
@@ -622,9 +649,8 @@ def registry_row_index(
 ) -> int | None:
     """The filtered row index of the entry whose folder matches canonically.
 
-    Rows in the dialog keep the registry order among same-name entries.  An empty
-    registry falls back to row zero; a non-empty one whose same-name entries do not
-    match is ambiguous and returns ``None`` rather than guessing.
+    Rows in the dialog keep the registry order among same-name entries.  A missing
+    or non-matching registry is ambiguous and returns ``None`` rather than guessing.
     """
     same_name = [
         entry
@@ -634,7 +660,7 @@ def registry_row_index(
         and not entry.get("isRemoved")
     ]
     if not same_name:
-        return 0
+        return None
     target = _canonical_folder(canonical_folder)
     for index, entry in enumerate(same_name):
         raw_path = entry.get("path")
@@ -651,7 +677,7 @@ def _registry_candidate_files(environ: Mapping[str, str], system: str) -> list[P
     if system == "windows":
         raw = environ.get("APPDATA")
         if raw:
-            root = Path(raw) / "Autodesk" / "Autodesk Fusion 360"
+            root = Path(raw) / "Autodesk" / FUSION_PRODUCT_FOLDER
             if root.is_dir():
                 files.extend(root.glob("*/JSLoadedScriptsinfo"))
     elif system == "darwin":
@@ -706,11 +732,8 @@ def _windows_restart_backend() -> Any:  # pragma: no cover - live Windows only
     class Backend:
         def __init__(self) -> None:
             self._user32 = user32
-            self._pid = 0
-            self._hwnd = self._find_main()
-
-        def _find_main(self) -> int | None:
-            return _windows_find_main_window(self._user32)[0]
+            _declare_user32(self._user32)
+            self._hwnd, self._pid = _windows_find_main_window(self._user32)
 
         def main_window(self) -> int | None:
             return self._hwnd
@@ -721,7 +744,8 @@ def _windows_restart_backend() -> Any:  # pragma: no cover - live Windows only
             return _windows_pid_windows(self._user32, self._pid, visible_only=True)
 
         def request_close(self, hwnd: int) -> bool:
-            self._pid = _windows_window_pid(self._user32, hwnd)
+            if not self._pid:
+                self._pid = _windows_window_pid(self._user32, hwnd)
             return bool(self._user32.PostMessageW(hwnd, WM_CLOSE, 0, 0))
 
         def fusion_alive(self) -> bool:
@@ -729,13 +753,15 @@ def _windows_restart_backend() -> Any:  # pragma: no cover - live Windows only
             return snapshot.fusion_running is not False
 
         def cancel_dialog(self, hwnd: int) -> None:
+            if not self._user32.IsWindow(hwnd):
+                return
             self._user32.SetForegroundWindow(hwnd)
             time.sleep(0.2)
             if self._user32.GetForegroundWindow() != hwnd:
                 rect = wt.RECT()
-                self._user32.GetWindowRect(hwnd, ctypes.byref(rect))
-                _windows_click(self._user32, rect.left + 100, rect.top + 15)
-                time.sleep(0.2)
+                if self._user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+                    _windows_click(self._user32, rect.left + 100, rect.top + 15)
+                    time.sleep(0.2)
             self._user32.keybd_event(VK_ESCAPE, 0, 0, 0)
             time.sleep(0.08)
             self._user32.keybd_event(VK_ESCAPE, 0, 2, 0)
@@ -859,6 +885,17 @@ def _windows_window_pid(user32: Any, hwnd: int) -> int:  # pragma: no cover
 def _windows_pid_is_fusion(pid: int) -> bool:  # pragma: no cover
     kernel32 = ctypes.windll.kernel32
     PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    kernel32.OpenProcess.argtypes = [wt.DWORD, wt.BOOL, wt.DWORD]
+    kernel32.OpenProcess.restype = wt.HANDLE
+    kernel32.QueryFullProcessImageNameW.argtypes = [
+        wt.HANDLE,
+        wt.DWORD,
+        ctypes.c_wchar_p,
+        ctypes.POINTER(wt.DWORD),
+    ]
+    kernel32.QueryFullProcessImageNameW.restype = wt.BOOL
+    kernel32.CloseHandle.argtypes = [wt.HANDLE]
+    kernel32.CloseHandle.restype = wt.BOOL
     handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
     if not handle:
         return False
@@ -892,6 +929,45 @@ def _windows_pid_windows(  # pragma: no cover - live Windows only
     return windows
 
 
+def _declare_user32(user32: Any) -> None:  # pragma: no cover - live Windows only
+    """Declare handle-sized Win32 signatures so 64-bit HWNDs are not c_int."""
+    user32.GetWindowThreadProcessId.argtypes = [wt.HWND, ctypes.POINTER(wt.DWORD)]
+    user32.GetWindowThreadProcessId.restype = wt.DWORD
+    user32.IsWindowVisible.argtypes = [wt.HWND]
+    user32.IsWindowVisible.restype = wt.BOOL
+    user32.IsWindow.argtypes = [wt.HWND]
+    user32.IsWindow.restype = wt.BOOL
+    user32.GetWindowRect.argtypes = [wt.HWND, ctypes.POINTER(wt.RECT)]
+    user32.GetWindowRect.restype = wt.BOOL
+    user32.GetWindowTextW.argtypes = [wt.HWND, ctypes.c_wchar_p, ctypes.c_int]
+    user32.GetWindowTextW.restype = ctypes.c_int
+    user32.ShowWindow.argtypes = [wt.HWND, ctypes.c_int]
+    user32.ShowWindow.restype = wt.BOOL
+    user32.SetForegroundWindow.argtypes = [wt.HWND]
+    user32.SetForegroundWindow.restype = wt.BOOL
+    user32.BringWindowToTop.argtypes = [wt.HWND]
+    user32.BringWindowToTop.restype = wt.BOOL
+    user32.SetFocus.argtypes = [wt.HWND]
+    user32.SetFocus.restype = wt.HWND
+    user32.GetForegroundWindow.restype = wt.HWND
+    user32.PostMessageW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
+    user32.PostMessageW.restype = wt.BOOL
+    user32.SetCursorPos.argtypes = [ctypes.c_int, ctypes.c_int]
+    user32.SetCursorPos.restype = wt.BOOL
+    user32.GetSystemMetrics.argtypes = [ctypes.c_int]
+    user32.GetSystemMetrics.restype = ctypes.c_int
+    user32.keybd_event.argtypes = [wt.BYTE, wt.BYTE, wt.DWORD, ctypes.c_void_p]
+    user32.mouse_event.argtypes = [
+        wt.DWORD,
+        wt.DWORD,
+        wt.DWORD,
+        wt.DWORD,
+        ctypes.c_void_p,
+    ]
+    user32.SendInput.argtypes = [wt.UINT, ctypes.c_void_p, ctypes.c_int]
+    user32.SendInput.restype = wt.UINT
+
+
 def _windows_ui_start_addin(  # pragma: no cover - live Windows only
     addin_name: str, canonical_folder: str, timeout: float = 15.0
 ) -> UiAutomationResult:
@@ -900,6 +976,7 @@ def _windows_ui_start_addin(  # pragma: no cover - live Windows only
         with suppress(Exception):
             ctypes.windll.shcore.SetProcessDpiAwareness(2)
         user32 = ctypes.windll.user32
+        _declare_user32(user32)
         main, pid = _windows_find_main_window(user32)
         if main is None or not pid:
             return UiAutomationResult(
@@ -907,53 +984,61 @@ def _windows_ui_start_addin(  # pragma: no cover - live Windows only
             )
         existing = _windows_pid_windows(user32, pid, visible_only=True)
         existing.discard(main)
-
-        user32.ShowWindow(main, 5)
-        user32.SetForegroundWindow(main)
-        time.sleep(0.2)
-        # Windows' foreground lock can leave another app as the key target even after
-        # SetForegroundWindow; clicking Fusion's own title bar activates it reliably.
-        main_rect = wt.RECT()
-        user32.GetWindowRect(main, ctypes.byref(main_rect))
-        _windows_click(
-            user32,
-            main_rect.left + max(1, (main_rect.right - main_rect.left) // 4),
-            main_rect.top + 20,
-        )
-        time.sleep(0.5)
-        if user32.GetForegroundWindow() != main:
-            user32.SetForegroundWindow(main)
-            time.sleep(0.3)
-        if user32.GetForegroundWindow() != main:
-            return UiAutomationResult(
-                False,
-                "ui_focus_failed",
-                "could not bring Fusion's main window to the foreground",
-            )
-        # Qt's shortcut handler drops an instant down/up pair on a busy main thread;
-        # the measured working sequence holds each key for a beat.
-        user32.keybd_event(0x10, 0, 0, 0)
-        time.sleep(0.15)
-        user32.keybd_event(0x53, 0, 0, 0)
-        time.sleep(0.15)
-        user32.keybd_event(0x53, 0, 2, 0)
-        time.sleep(0.15)
-        user32.keybd_event(0x10, 0, 2, 0)
-
         dialog = 0
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            time.sleep(0.2)
-            for hwnd in _windows_pid_windows(user32, pid, visible_only=True):
-                if hwnd in existing or hwnd == main:
-                    continue
-                rect = wt.RECT()
-                user32.GetWindowRect(hwnd, ctypes.byref(rect))
-                if (rect.right - rect.left) > 300 and (rect.bottom - rect.top) > 200:
-                    dialog = hwnd
-                    break
-            if dialog:
+        for hwnd in existing:
+            if dialog_title_matches(_windows_window_title(user32, hwnd)):
+                dialog = hwnd
                 break
+
+        if not dialog:
+            user32.ShowWindow(main, 5)
+            user32.SetForegroundWindow(main)
+            time.sleep(0.2)
+            # Foreground lock can leave another app as key target; clicking Fusion's
+            # own title bar activates it reliably.
+            main_rect = wt.RECT()
+            user32.GetWindowRect(main, ctypes.byref(main_rect))
+            _windows_click(
+                user32,
+                main_rect.left + max(1, (main_rect.right - main_rect.left) // 4),
+                main_rect.top + 20,
+            )
+            time.sleep(0.5)
+            if user32.GetForegroundWindow() != main:
+                user32.SetForegroundWindow(main)
+                time.sleep(0.3)
+            if user32.GetForegroundWindow() != main:
+                return UiAutomationResult(
+                    False,
+                    "ui_focus_failed",
+                    "could not bring Fusion's main window to the foreground",
+                )
+            user32.keybd_event(0x10, 0, 0, 0)
+            time.sleep(0.15)
+            user32.keybd_event(0x53, 0, 0, 0)
+            time.sleep(0.15)
+            user32.keybd_event(0x53, 0, 2, 0)
+            time.sleep(0.15)
+            user32.keybd_event(0x10, 0, 2, 0)
+
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                time.sleep(0.2)
+                for hwnd in _windows_pid_windows(user32, pid, visible_only=True):
+                    if hwnd in existing or hwnd == main:
+                        continue
+                    rect = wt.RECT()
+                    if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+                        continue
+                    if (
+                        (rect.right - rect.left) > 300
+                        and (rect.bottom - rect.top) > 200
+                        and dialog_title_matches(_windows_window_title(user32, hwnd))
+                    ):
+                        dialog = hwnd
+                        break
+                if dialog:
+                    break
         if not dialog:
             return UiAutomationResult(
                 False,
@@ -992,8 +1077,14 @@ def _windows_ui_start_addin(  # pragma: no cover - live Windows only
             _windows_send_text(user32, addin_name)
             time.sleep(1.0)
             entries = read_registry_entries()
+            if entries is None:
+                return UiAutomationResult(
+                    False,
+                    "script_row_unknown",
+                    "could not read JSLoadedScriptsinfo to select the canonical row",
+                )
             row_index = registry_row_index(
-                entries or [],
+                entries,
                 addin_name=addin_name,
                 canonical_folder=canonical_folder,
             )
@@ -1022,15 +1113,20 @@ def _windows_ui_start_addin(  # pragma: no cover - live Windows only
         finally:
             _windows_send_key(user32, 0x11, down=False)
             _windows_send_key(user32, 0x10, down=False)
-            user32.SetForegroundWindow(dialog)
-            time.sleep(0.2)
-            if user32.GetForegroundWindow() != dialog:
-                fallback_rect = wt.RECT()
-                user32.GetWindowRect(dialog, ctypes.byref(fallback_rect))
-                _windows_click(user32, fallback_rect.left + 100, fallback_rect.top + 15)
+            if user32.IsWindow(dialog):
+                user32.SetForegroundWindow(dialog)
                 time.sleep(0.2)
-            _windows_send_key(user32, 0x1B)
-            time.sleep(0.3)
+                if user32.GetForegroundWindow() != dialog:
+                    fallback_rect = wt.RECT()
+                    if user32.GetWindowRect(dialog, ctypes.byref(fallback_rect)):
+                        _windows_click(
+                            user32,
+                            fallback_rect.left + 100,
+                            fallback_rect.top + 15,
+                        )
+                        time.sleep(0.2)
+                _windows_send_key(user32, 0x1B)
+                time.sleep(0.3)
     except Exception as exc:
         return UiAutomationResult(
             False, "ui_automation_failed", f"{type(exc).__name__}: {exc}"

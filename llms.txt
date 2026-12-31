@@ -25,7 +25,7 @@
   the embedded HTTP endpoint, the main-thread bridge, the error envelope, and the
   sketch/undo semantics that surprise people.
 - [docs/STARTUP.md](https://github.com/shinobi81/autodesk-fusion-mcp/blob/main/docs/STARTUP.md):
-  consent-gated `--fusion-status` / `--ensure-running`, Run on Startup persistence,
+  read-only `--fusion-status` and consent-gated `--ensure-running`, Run on Startup persistence,
   duplicate-registration guard, and the macOS TCC caveats/checklist.
 - [docs/DEPRECATIONS.md](https://github.com/shinobi81/autodesk-fusion-mcp/blob/main/docs/DEPRECATIONS.md):
   the 0.23.x HTTP default and the 0.24.0 removal of the legacy transport, with the
