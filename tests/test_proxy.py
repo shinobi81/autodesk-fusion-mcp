@@ -532,16 +532,18 @@ class TestFailureMapping:
         assert "Traceback" in text
 
 
-@pytest.mark.parametrize(
-    "message",
-    [
-        "HTTP request to http://127.0.0.1:9877/mcp failed: "
-        "[WinError 10061] No connection could be made because the target machine "
-        "actively refused it",
-        "HTTP request to http://127.0.0.1:9877/mcp failed: "
-        "[Errno 111] Connection refused",
-    ],
+_REFUSED_WINDOWS = (
+    "HTTP request to http://127.0.0.1:9877/mcp failed: "
+    + "[WinError 10061] No connection could be made because the target machine "
+    + "actively refused it"
 )
+_REFUSED_POSIX = (
+    "HTTP request to http://127.0.0.1:9877/mcp failed: "
+    + "[Errno 111] Connection refused"
+)
+
+
+@pytest.mark.parametrize("message", [_REFUSED_WINDOWS, _REFUSED_POSIX])
 def test_a_refused_connection_classifies_as_not_connected_with_table_hints(message):
     kind, kind_hints = hints.classify(message)
 
