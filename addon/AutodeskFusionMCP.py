@@ -17,7 +17,14 @@ needs nothing (#253, #303).  Create the token with
 """
 
 import os
+import sys
 import traceback
+
+#: Process-wide marker on sys: two registered copies of this add-in (a symlinked
+#: dev install plus a direct registration is the measured state) must not start two
+#: HTTP servers or two command handlers.  Cleared by the owner in stop().
+_OWNER_ATTR = "_autodesk_fusion_mcp_owner"
+_OWNER_SENTINEL = object()
 
 # Globals — prevent GC of handler / server references
 _app = None
@@ -37,6 +44,12 @@ def _message_box(text: str) -> None:
 
 def run(context) -> None:
     global _app, _ui, _bridge, _http_server, _handler, _log
+
+    # Another copy of the add-in already owns this Fusion process: do nothing, so
+    # the second registration cannot fail the endpoint bind or double the handler.
+    if getattr(sys, _OWNER_ATTR, None) is not None:
+        return
+    setattr(sys, _OWNER_ATTR, _OWNER_SENTINEL)
 
     try:
         # Late imports so the add-in folder is on sys.path.  ``fusion_api`` is the
@@ -120,6 +133,8 @@ def run(context) -> None:
                 _log.info("Loopback bind - no HTTP token required")
 
     except Exception:
+        if getattr(sys, _OWNER_ATTR, None) is _OWNER_SENTINEL:
+            delattr(sys, _OWNER_ATTR)
         msg = traceback.format_exc()
         _message_box(f"AutodeskFusionMCP failed to start:\n{msg}")
         print(f"AutodeskFusionMCP startup error:\n{msg}")
@@ -128,6 +143,7 @@ def run(context) -> None:
 def stop(context) -> None:
     global _app, _ui, _bridge, _http_server, _handler, _log
 
+    owned = getattr(sys, _OWNER_ATTR, None) is _OWNER_SENTINEL
     try:
         if _http_server:
             _http_server.stop()
@@ -142,3 +158,5 @@ def stop(context) -> None:
     _http_server = None
     _bridge = None
     _handler = None
+    if owned and getattr(sys, _OWNER_ATTR, None) is _OWNER_SENTINEL:
+        delattr(sys, _OWNER_ATTR)
