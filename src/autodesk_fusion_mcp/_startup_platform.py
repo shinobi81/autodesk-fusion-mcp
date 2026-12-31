@@ -80,6 +80,24 @@ def current_system() -> str:
     return {"nt": "windows"}.get(os.name, sys.platform)
 
 
+def _windll() -> Any:  # pragma: no cover - Windows-only seam
+    """ctypes.windll through Any so mypy on Linux does not resolve it."""
+    module: Any = ctypes
+    return module.windll
+
+
+_ENUM_WINDOWS_PROC: Any = None
+
+
+def _enum_windows_proc_type() -> Any:  # pragma: no cover - Windows-only seam
+    """One WINFUNCTYPE class, cached so argtypes and callbacks match."""
+    global _ENUM_WINDOWS_PROC
+    if _ENUM_WINDOWS_PROC is None:
+        module: Any = ctypes
+        _ENUM_WINDOWS_PROC = module.WINFUNCTYPE(ctypes.c_bool, wt.HWND, wt.LPARAM)
+    return _ENUM_WINDOWS_PROC
+
+
 def _classify_processes(names: Iterable[str]) -> tuple[bool, bool]:
     lowered = [str(name).strip().lower() for name in names if str(name).strip()]
     return (
@@ -90,7 +108,7 @@ def _classify_processes(names: Iterable[str]) -> tuple[bool, bool]:
 
 def _windows_process_names() -> list[str]:  # pragma: no cover - live Windows only
     """Live process names through Toolhelp32, excluding zombies via exit code."""
-    kernel32 = ctypes.windll.kernel32
+    kernel32 = _windll().kernel32
     TH32CS_SNAPPROCESS = 0x00000002
     PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
     STILL_ACTIVE = 259
@@ -358,12 +376,10 @@ def discover_windows_launcher(
 
     ini_candidates: list[LaunchTarget] = []
     bare_launchers: list[LaunchTarget] = []
-    launcher_names: list[Path] = []
     for directory in directories:
         launcher = directory / "FusionLauncher.exe"
         if _file_size(launcher) < MIN_LAUNCHER_BYTES:
             continue
-        launcher_names.append(launcher)
         bare_launchers.append(
             LaunchTarget(
                 kind="windows_launcher",
@@ -476,6 +492,7 @@ def macos_open_commands(
     for key in (
         "FUSION_MCP_HTTP_HOST",
         "FUSION_MCP_HTTP_PORT",
+        "FUSION_MCP_TOKEN",
         "FUSION_MCP_TOKEN_FILE",
     ):
         value = environ.get(key)
@@ -725,7 +742,7 @@ def read_registry_entries(
 
 
 def _windows_restart_backend() -> Any:  # pragma: no cover - live Windows only
-    user32 = ctypes.windll.user32
+    user32 = _windll().user32
     WM_CLOSE = 0x0010
     VK_ESCAPE = 0x1B
 
@@ -853,7 +870,7 @@ def _windows_find_main_window(  # pragma: no cover - live Windows only
     user32: Any,
 ) -> tuple[int | None, int]:
     """The largest visible top-level window owned by Fusion360.exe, and its pid."""
-    EnumWindowsProc = ctypes.WINFUNCTYPE(ctypes.c_bool, wt.HWND, wt.LPARAM)
+    EnumWindowsProc = _enum_windows_proc_type()
     found: list[tuple[int, int, int]] = []
 
     def visit(hwnd: int, _lparam: int) -> bool:
@@ -883,7 +900,7 @@ def _windows_window_pid(user32: Any, hwnd: int) -> int:  # pragma: no cover
 
 
 def _windows_pid_is_fusion(pid: int) -> bool:  # pragma: no cover
-    kernel32 = ctypes.windll.kernel32
+    kernel32 = _windll().kernel32
     PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
     kernel32.OpenProcess.argtypes = [wt.DWORD, wt.BOOL, wt.DWORD]
     kernel32.OpenProcess.restype = wt.HANDLE
@@ -915,7 +932,7 @@ def _windows_pid_is_fusion(pid: int) -> bool:  # pragma: no cover
 def _windows_pid_windows(  # pragma: no cover - live Windows only
     user32: Any, pid: int, *, visible_only: bool = True
 ) -> set[int]:
-    EnumWindowsProc = ctypes.WINFUNCTYPE(ctypes.c_bool, wt.HWND, wt.LPARAM)
+    EnumWindowsProc = _enum_windows_proc_type()
     windows: set[int] = set()
 
     def visit(hwnd: int, _lparam: int) -> bool:
@@ -966,6 +983,8 @@ def _declare_user32(user32: Any) -> None:  # pragma: no cover - live Windows onl
     ]
     user32.SendInput.argtypes = [wt.UINT, ctypes.c_void_p, ctypes.c_int]
     user32.SendInput.restype = wt.UINT
+    user32.EnumWindows.argtypes = [_enum_windows_proc_type(), wt.LPARAM]
+    user32.EnumWindows.restype = wt.BOOL
 
 
 def _windows_ui_start_addin(  # pragma: no cover - live Windows only
@@ -974,8 +993,8 @@ def _windows_ui_start_addin(  # pragma: no cover - live Windows only
     """Open Shift+S, filter by name, select the canonical row, click Run, close."""
     try:
         with suppress(Exception):
-            ctypes.windll.shcore.SetProcessDpiAwareness(2)
-        user32 = ctypes.windll.user32
+            _windll().shcore.SetProcessDpiAwareness(2)
+        user32 = _windll().user32
         _declare_user32(user32)
         main, pid = _windows_find_main_window(user32)
         if main is None or not pid:

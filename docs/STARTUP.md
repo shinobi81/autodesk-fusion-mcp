@@ -43,8 +43,9 @@ The shipped manifest keeps `"runOnStartup": false`.  On consent, `--ensure-runni
 1. Rewrites the **installed** manifest
    (`<AddIns>/AutodeskFusionMCP/AutodeskFusionMCP.manifest`) to
    `"runOnStartup": true` atomically, preserving every other field and version.  A
-   symlinked/junctioned AddIns folder reports its actual target path; a read-only or
-   missing manifest is a structured failure, never a silent pretence of persistence.
+   symlinked/junctioned installed add-in folder reports its actual target path; a
+   read-only or missing manifest is a structured failure, never a silent pretence of
+   persistence.
 2. Once the endpoint answers, calls `execute_code` to find the `adsk.core.Script`
    entries whose **id, name and canonical folder** match the installed add-in (a
    symlinked dev install and a direct registration can both appear) and sets
@@ -56,10 +57,11 @@ property is the live confirmation.  The manifest is written on disk even while
 Fusion is running (Fusion reconciles it at the next startup), and setting the Script
 property updates the live checkbox and `JSLoadedScriptsinfo` immediately.
 
-A development install (`scripts/install-addon.sh`) symlinks or junctions the AddIns
-folder to `addon/`, so the manifest rewrite lands on the checkout's
-`addon/AutodeskFusionMCP.manifest`.  The output reports that target under
-`manifest_target`; restore the shipped default with
+A development install (`scripts/install-addon.sh`) symlinks the installed add-in
+folder (`<AddIns>/AutodeskFusionMCP`) to `addon/` (or a junction does on Windows), so
+the manifest rewrite lands on the checkout's `addon/AutodeskFusionMCP.manifest`.  The
+text output reports that target as `manifest_target`; `--json` reports it as
+`manifest.target`.  Restore the shipped default with
 `git checkout -- addon/AutodeskFusionMCP.manifest` after live testing.
 
 The add-in's `run()` now has a process-wide `sys` owner guard: a second registered
@@ -88,7 +90,10 @@ probing.  It uses the same token resolution as `HttpConnection` and presents
   Application Support/Applications paths (including the MAS container), falling
   back to `mdfind` for `com.autodesk.fusion360` then `com.autodesk.mas.fusion360`,
   and launches with `open -b` (falling back to `open -a`), forwarding configured
-  `FUSION_MCP_HTTP_HOST` / `FUSION_MCP_HTTP_PORT` through `open --env`.
+  `FUSION_MCP_HTTP_HOST`, `FUSION_MCP_HTTP_PORT`, `FUSION_MCP_TOKEN` and
+  `FUSION_MCP_TOKEN_FILE` through `open --env`.  A token value passed that way is
+  briefly visible in `open`'s argv to the same user; prefer `FUSION_MCP_TOKEN_FILE`
+  on a shared machine.
 
 ## Fusion open but the add-in is down
 

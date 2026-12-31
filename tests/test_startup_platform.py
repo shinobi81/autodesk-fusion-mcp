@@ -318,6 +318,7 @@ class TestDetachedLaunch:
             {
                 "FUSION_MCP_HTTP_PORT": "9999",
                 "FUSION_MCP_HTTP_HOST": "127.0.0.1",
+                "FUSION_MCP_TOKEN": "secret",
                 "FUSION_MCP_TOKEN_FILE": "/tmp/tok",
                 "IGNORED": "x",
             },
@@ -328,6 +329,8 @@ class TestDetachedLaunch:
             "FUSION_MCP_HTTP_HOST=127.0.0.1",
             "--env",
             "FUSION_MCP_HTTP_PORT=9999",
+            "--env",
+            "FUSION_MCP_TOKEN=secret",
             "--env",
             "FUSION_MCP_TOKEN_FILE=/tmp/tok",
         ]
