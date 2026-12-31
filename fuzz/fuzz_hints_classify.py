@@ -20,6 +20,7 @@ KNOWN_KINDS = frozenset(
         "INTERNAL_ERROR",
         "INVALID_INPUT",
         "NAME_NOT_FOUND",
+        "NOT_CONNECTED",
         "NOT_ENTITLED",
         "NO_ACTIVE_DESIGN",
         "PROFILE_NOT_CLOSED",

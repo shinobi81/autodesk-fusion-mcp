@@ -19,6 +19,14 @@ OPERATION_HINTS = (
     "Features take new_body/join/cut/intersect, booleans join/cut/intersect.",
 )
 
+#: The advice for a client that cannot reach the add-in's endpoint; one tuple so the
+#: NOT_CONNECTED rule and the typed lookup cannot disagree.
+NOT_CONNECTED_HINTS = (
+    "Start Fusion and run the MCP add-in (Shift+S → Add-Ins → Run), then retry.",
+    "Dial-on-demand clients (--mode proxy) need no restart once it answers.",
+    "FUSION_MCP_HTTP_HOST / FUSION_MCP_HTTP_PORT move the endpoint.",
+)
+
 # Each entry: (regex applied to str(exc), error_kind, hints)
 # First match wins. Patterns use re.IGNORECASE.
 _RULES: list[tuple[str, str, list[str]]] = [
@@ -665,6 +673,16 @@ _RULES: list[tuple[str, str, list[str]]] = [
         ],
     ),
     (
+        # The add-in endpoint is unreachable: the proxy's HttpConnection wraps the
+        # socket error as "HTTP request to <url> failed: <os error>", and Windows
+        # and POSIX name a refused connection differently.  Typed here so classify
+        # answers NOT_CONNECTED with advice instead of UNKNOWN with none.
+        r"connection refused|actively refused|no connection could be made"
+        r"|name or service not known|nodename nor servname|network is unreachable",
+        "NOT_CONNECTED",
+        list(NOT_CONNECTED_HINTS),
+    ),
+    (
         r"requires (?:parametric|direct[- ]edit)|"
         r"not (?:supported|permitted|allowed) in (?:parametric|direct[- ]edit)|"
         r"switch to (?:parametric|direct[- ]edit)",
@@ -736,16 +754,18 @@ _RULES: list[tuple[str, str, list[str]]] = [
 #: Every ``error_kind`` this module can return, spelled out rather than derived from
 #: ``_RULES``: a literal is what makes a typo in a new rule's kind a red target.
 #:
-#: Twenty-three entries: the thirteen kinds ``_RULES`` returned before the six were
+#: Twenty-four entries: the thirteen kinds ``_RULES`` returned before the six were
 #: added, plus ``UNKNOWN``, plus the six new ones, plus ``BODY_AMBIGUOUS``, plus
-#: ``UNAUTHORIZED``, plus ``TIMEOUT_RUNNING``.  ``FUSION_REFUSED`` is the easy one to
-#: drop - the first draft of this plan did, and the guard's ``kind in _KNOWN_KINDS``
-#: assertion would have failed on every ``FUSION_REFUSED`` refusal until someone
-#: noticed.  ``UNAUTHORIZED`` never comes from ``_RULES`` at all: it is typed by the
-#: HTTP bearer gate and the add-in's start-up refusals (``addon/server/token.py``),
-#: which no regex sees.  ``TIMEOUT_RUNNING`` is typed by the bridge timeout path
-#: (``addon/server/event_bridge.py``) and has no ``_RULES`` entry either, so
-#: ``classify`` never produces it.
+#: ``UNAUTHORIZED``, plus ``TIMEOUT_RUNNING``, plus ``NOT_CONNECTED``.
+#: ``FUSION_REFUSED`` is the easy one to drop - the first draft of this plan did, and
+#: the guard's ``kind in _KNOWN_KINDS`` assertion would have failed on every
+#: ``FUSION_REFUSED`` refusal until someone noticed.  ``UNAUTHORIZED`` never comes from
+#: ``_RULES`` at all: it is typed by the HTTP bearer gate and the add-in's start-up
+#: refusals (``addon/server/token.py``), which no regex sees.  ``TIMEOUT_RUNNING`` is
+#: typed by the bridge timeout path (``addon/server/event_bridge.py``) and has no
+#: ``_RULES`` entry either, so ``classify`` never produces it.  ``NOT_CONNECTED`` is
+#: typed by the package's ``--mode proxy`` dial failures as well as by the rule above,
+#: so a refused connection is never UNKNOWN with no hints.
 _KNOWN_KINDS: frozenset[str] = frozenset(
     {
         "AXIS_OUT_OF_PLANE",
@@ -758,6 +778,7 @@ _KNOWN_KINDS: frozenset[str] = frozenset(
         "INTERNAL_ERROR",
         "INVALID_INPUT",
         "NAME_NOT_FOUND",
+        "NOT_CONNECTED",
         "NOT_ENTITLED",
         "NO_ACTIVE_DESIGN",
         "PROFILE_NOT_CLOSED",
@@ -790,6 +811,7 @@ _KIND_HINTS: dict[str, tuple[str, ...]] = {
         # one. AGENTS.md says the same; this keeps the two documents in step.
         "For a CAM name, cam_list_setups then cam_list_operations.",
     ),
+    "NOT_CONNECTED": NOT_CONNECTED_HINTS,
     "GEOMETRY_UNSUPPORTED": (
         "The body does not have the geometry this call needs.",
         "Inspect it with list_faces (body_name=...) and choose a face it has.",

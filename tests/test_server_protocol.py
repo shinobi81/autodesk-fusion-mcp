@@ -344,11 +344,12 @@ class TestFailurePaths:
 
 
 class TestCliSurface:
-    def test_main_forwards_mode_only(self, monkeypatch):
+    @pytest.mark.parametrize("mode", ["mock", "proxy"])
+    def test_main_forwards_a_serving_mode(self, monkeypatch, mode: str):
         """The one interaction assertion worth making: this is main's only job."""
-        seen = capture_main(monkeypatch, ["--mode", "mock"])
+        seen = capture_main(monkeypatch, ["--mode", mode])
 
-        assert seen == [("mock",)]
+        assert seen == [(mode,)]
 
     def test_the_options_match_the_cli_surface(self):
         """The version, then mode, the install pair, then the token pair (#253):

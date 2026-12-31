@@ -8,8 +8,8 @@ automation. Two pieces:
 1. **Fusion add-in** — runs inside Fusion and serves the embedded Streamable HTTP MCP
    endpoint on `http://127.0.0.1:9877/mcp`; executes commands on the main thread
 2. **MCP server package** (this repo) — `--install-addon`, `--init-token`, the
-   `--mode mock` development fixture, and the HTTP client used by scripts; the stdio
-   socket sidecar was removed in 0.24.0
+   `--mode mock` development fixture, the `--mode proxy` lazy stdio bridge, and the
+   HTTP client used by scripts; the stdio socket sidecar was removed in 0.24.0
 
 ```text
 MCP client ──Streamable HTTP :9877/mcp──> Fusion Add-in ──CustomEvent──> Main Thread
@@ -115,9 +115,10 @@ wait.
   candidate, never answered for whichever came first.
 - **All lengths are centimetres** — Fusion's internal unit. Not millimetres.
 - Wire format is stateless Streamable HTTP JSON-RPC at `http://127.0.0.1:9877/mcp`
-  (default). The legacy stdio sidecar was removed in 0.24.0, and the CLI has no live
-  server mode: `--mode mock` is the opt-in fixture and bare invocation starts no
-  server. `ping` never touches the Fusion API.
+  (default). The legacy stdio sidecar was removed in 0.24.0: `--mode mock` is the
+  opt-in fixture, `--mode proxy` a lazy stdio bridge that answers the handshake and
+  listings from the canonical tables and dials the endpoint only inside a call, and
+  bare invocation starts no server. `ping` never touches the Fusion API.
 - **A bind other than loopback requires the shared token**; a loopback address
   (`127.0.0.0/8`, `::1`) or `localhost` requires none unless a token is configured, in
   which case every request must present it. `autodesk-fusion-mcp --init-token` writes
@@ -265,12 +266,12 @@ exception: `ok: false`, `error_kind`, `error_message`, `hints`, `traceback`.
 `AXIS_OUT_OF_PLANE`, `INVALID_INPUT`, `NO_ACTIVE_DESIGN`, `DESIGN_TYPE_MISMATCH`,
 `NOT_ENTITLED`, `TIMEOUT`, `TIMEOUT_RUNNING`, `UNKNOWN_COMMAND`, `NAME_NOT_FOUND`,
 `GEOMETRY_UNSUPPORTED`, `FUSION_REFUSED`, `WORKSPACE_UNAVAILABLE`, `SCRIPT_ERROR`,
-`INTERNAL_ERROR`, `UNAUTHORIZED`, `UNKNOWN`.
+`INTERNAL_ERROR`, `UNAUTHORIZED`, `NOT_CONNECTED`, `UNKNOWN`.
 `NOT_ENTITLED` is Fusion refusing the API for this account (seen on `auto_constrain`:
 "not available since user is restricted") — not a parameter problem, so use an approach
 that does not need that API.
 
-Nine of these say what the caller's next move is:
+Ten of these say what the caller's next move is:
 
 - `NAME_NOT_FOUND` — enumerate the design (`get_scene_info`, `list_components`), then retry
   by name; for a CAM name, `cam_list_setups` then `cam_list_operations`, since no scene
@@ -295,6 +296,9 @@ Nine of these say what the caller's next move is:
   before retrying. A bridge `TIMEOUT` means it was cancelled while pending and never
   ran, so it is safe to retry once the main thread responds; other `TIMEOUT`s (e.g.
   the CAM generation bound) carry their own hints and are not this guarantee.
+- `NOT_CONNECTED` — `--mode proxy` could not reach the add-in's HTTP endpoint: start
+  Fusion and run the add-in, then retry. The proxy dials on demand, so no client
+  restart is needed once the endpoint answers.
 
 Seven measured behaviours, worth reading instead of guessing:
 
@@ -408,6 +412,9 @@ the _right_ thing.
 - **Structured errors** — `isError=True` when the add-in reports a failure, carrying
   `error_kind`, `hints` and a traceback so an agent can branch on the failure mode.
 - **Mock mode** — `--mode mock` returns test data without Fusion running
+- **Lazy stdio proxy** — `--mode proxy` serves the canonical tools, resources and
+  prompts over stdio with Fusion closed and dials the HTTP endpoint only when a tool
+  or resource is read; an unreachable add-in answers `NOT_CONNECTED` with hints
 
 ## Important constraints
 

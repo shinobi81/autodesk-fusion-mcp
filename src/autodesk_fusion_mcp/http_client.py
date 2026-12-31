@@ -226,6 +226,24 @@ class HttpConnection:
         fields.setdefault("ok", True)
         return fields
 
+    def request(
+        self,
+        method: str,
+        params: dict | None = None,
+        *,
+        timeout: float | None = None,
+    ) -> dict:
+        """Send one JSON-RPC request and return the raw ``result`` object.
+
+        The endpoint is stateless, so no handshake or session precedes a call;
+        ``--mode proxy`` relays ``tools/call`` and ``resources/read`` through this.
+        """
+        return self._request(
+            method,
+            params or {},
+            timeout=self.timeout if timeout is None else timeout,
+        )
+
     def call_tool_fields(
         self,
         name: str,

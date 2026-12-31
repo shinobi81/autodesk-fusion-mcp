@@ -206,6 +206,69 @@ binds IPv6 and `127.0.0.1` IPv4. The endpoint never logs or echoes the token val
 Still a trusted-LAN design — one shared secret, no TLS — so never bind `0.0.0.0` on a
 host reachable from the internet.
 
+### Lazy start with the stdio proxy
+
+A client pointed at the HTTP URL reports the server as failed whenever Fusion is
+closed — pi connects every enabled server at startup and, when that fails, lists
+none of its tools and shows the failure again each session. When sessions often
+start with Fusion closed, configure the client with the package's stdio proxy
+instead:
+
+```bash
+uvx autodesk-fusion-mcp --mode proxy
+```
+
+The proxy starts without Fusion. It answers the MCP handshake, `tools/list`,
+`resources/list`, `resources/templates/list`, the prompts and the unknown-name
+refusals from the canonical tables shipped in the package, and dials
+`http://127.0.0.1:9877/mcp` only when a tool is called or a resource is read. With
+Fusion closed a call answers `isError` with `error_kind: NOT_CONNECTED` and hints;
+once Fusion and the add-in are running the next call succeeds with no restart or
+reconnect. The shared token and `FUSION_MCP_HTTP_HOST` / `FUSION_MCP_HTTP_PORT`
+work as for the HTTP clients.
+
+The tool catalogue comes from the installed package, so a package older than the
+running add-in can list a tool the add-in does not have; the add-in still refuses
+it with its usual error. The HTTP URL above remains the default, zero-process path.
+
+<details>
+<summary><strong>pi</strong> (<code>~/.pi/agent/mcp.json</code>)</summary>
+
+```json
+{
+  "mcpServers": {
+    "fusion": {
+      "command": "uvx",
+      "args": ["autodesk-fusion-mcp", "--mode", "proxy"],
+      "exposure": "deferred",
+      "description": "Autodesk Fusion CAD automation"
+    }
+  }
+}
+```
+
+</details>
+
+<details>
+<summary><strong>Claude Code</strong></summary>
+
+```bash
+claude mcp add autodesk-fusion-mcp -- uvx autodesk-fusion-mcp --mode proxy
+```
+
+</details>
+
+<details>
+<summary><strong>Codex</strong> (<code>~/.codex/config.toml</code>)</summary>
+
+```toml
+[mcp_servers.autodesk-fusion-mcp]
+command = "uvx"
+args = ["autodesk-fusion-mcp", "--mode", "proxy"]
+```
+
+</details>
+
 ### Uninstall
 
 Remove the client entry, stop the add-in (Shift+S → Add-Ins → Stop), and delete the
@@ -326,8 +389,10 @@ onto the main thread through a CustomEvent work queue; listener threads block on
 per-call event until the main thread finishes. That is why one operation per tool call
 is a rule, not a preference.
 
-0.24.0 removed the deprecated stdio sidecar and its TCP transport, so the HTTP URL
-above is the only live transport. The migration history and the tooling fate are in
+0.24.0 removed the deprecated stdio sidecar and its TCP transport, so the HTTP
+endpoint above is the only live transport. `--mode proxy` is a stdio client of that
+same endpoint, not another transport: it dials nothing until a tool or resource is
+read. The migration history and the tooling fate are in
 [docs/DEPRECATIONS.md](docs/DEPRECATIONS.md); the design is in
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
@@ -381,12 +446,16 @@ above is the only live transport. The migration history and the tooling fate are
 - **Mock mode:** `--mode mock` returns plausible data with no Fusion running as an
   opt-in stdio development/rehearsal fixture. Running the CLI with no mode starts no
   server and exits with a usage message naming the HTTP endpoint.
+- **Lazy stdio proxy:** `--mode proxy` serves the canonical tools, resources and
+  prompts over stdio with Fusion closed and dials the HTTP endpoint only when a tool
+  or resource is read; an unreachable add-in answers `NOT_CONNECTED` with hints.
 
 ## Troubleshooting
 
 | Symptom | Cause and fix |
 | --- | --- |
 | Client cannot reach `http://127.0.0.1:9877/mcp` / `Connection refused` | The add-in isn't running, or its HTTP listener is disabled (for example a non-loopback `FUSION_MCP_HTTP_HOST` without a token). Shift+S → Add-Ins → Run and check `~/autodeskfusionmcp.log`. |
+| `NOT_CONNECTED` from `--mode proxy` | Fusion or the add-in is not running, or the endpoint moved. Start Fusion and the add-in, then retry: the proxy dials on demand, so no client restart is needed. |
 | HTTP `401` / `UNAUTHORIZED` | A shared token exists, so every HTTP request needs `Authorization: Bearer <token>` on the `http://127.0.0.1:9877/mcp` endpoint (loopback included). Create it with `autodesk-fusion-mcp --init-token` or remove the token file and restart the add-in. |
 | Every call times out | Fusion's main thread is blocked — a modal dialog, or a long computation. |
 | `create_sketch` geometry is offset | You passed `z` to a draw tool; it is ignored. Use `create_sketch(z_offset=…)`. |

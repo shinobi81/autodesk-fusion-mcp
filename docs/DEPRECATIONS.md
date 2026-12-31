@@ -17,6 +17,11 @@ set `FUSION_MCP_HTTP_HOST` / `FUSION_MCP_HTTP_PORT` on the add-in to move it, an
 send `Authorization: Bearer <token>` whenever a token is configured (required for any
 non-loopback bind).
 
+> A later release adds `--mode proxy`, a lazy stdio bridge to that same HTTP
+> endpoint. It is not the removed sidecar: it opens no TCP connection of its own and
+> dials the endpoint only when a tool or resource is read. The removal above is
+> unchanged.
+
 Everything below is the 0.23.x history this removal completes.
 
 ## 0.23.0: embedded Streamable HTTP default, TCP deprecated

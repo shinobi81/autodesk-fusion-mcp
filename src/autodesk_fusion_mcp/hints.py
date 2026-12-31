@@ -18,5 +18,6 @@ if TYPE_CHECKING:
     from addon.server.hints import *  # noqa: F403
 
     _KIND_HINTS = _canonical_hints._KIND_HINTS
+    _KNOWN_KINDS = _canonical_hints._KNOWN_KINDS
 
 adopt(globals(), "hints")

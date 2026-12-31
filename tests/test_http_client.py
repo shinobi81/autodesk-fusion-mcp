@@ -417,3 +417,18 @@ def test_unreachable_health_still_maps_through_transport(monkeypatch):
     with pytest.raises(ConnectionError):
         conn.health()
     assert created and created[-1].closed is True
+
+
+def test_request_returns_the_addins_raw_mcp_result_object(endpoint, clean_token):
+    """The proxy's seam: one JSON-RPC method, the raw result, no parsing."""
+    server, _bridge = endpoint
+    conn = HttpConnection(host="127.0.0.1", port=server.port)
+
+    result = conn.request("tools/call", {"name": "ping", "arguments": {}})
+    explicit = conn.request(
+        "tools/call", {"name": "ping", "arguments": {}}, timeout=5.0
+    )
+
+    assert result["isError"] is False
+    assert result["content"][0]["text"] == "**ping** OK\n  status: pong"
+    assert explicit == result
