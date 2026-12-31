@@ -223,6 +223,7 @@ def test_socket_mode_is_rejected_with_the_http_endpoint_and_no_traceback(
 
     assert result.exit_code == 2
     assert ENDPOINT in result.output
+    assert "--mode proxy" in result.output
     assert "Traceback" not in result.output
     assert result.exception is None or isinstance(result.exception, SystemExit)
 

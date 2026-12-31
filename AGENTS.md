@@ -414,7 +414,9 @@ the _right_ thing.
 - **Mock mode** — `--mode mock` returns test data without Fusion running
 - **Lazy stdio proxy** — `--mode proxy` serves the canonical tools, resources and
   prompts over stdio with Fusion closed and dials the HTTP endpoint only when a tool
-  or resource is read; an unreachable add-in answers `NOT_CONNECTED` with hints
+  or resource is read; an unreachable add-in makes a tool call answer `isError`
+  `NOT_CONNECTED` with hints and a known resource read degrade to a JSON error
+  document.
 
 ## Important constraints
 

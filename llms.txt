@@ -5,7 +5,8 @@
 > 107 tools over the Model Context Protocol, with errors returned as structured data.
 > The Fusion add-in serves them on its embedded Streamable HTTP endpoint
 > `http://127.0.0.1:9877/mcp`; 0.24.0 removed the legacy stdio sidecar and its TCP
-> transport (see docs/DEPRECATIONS.md).
+> transport (see docs/DEPRECATIONS.md). A lazy stdio proxy (`--mode proxy`) serves
+> the tools over stdio and dials that endpoint only when a tool or resource is read.
 
 ## Start here
 

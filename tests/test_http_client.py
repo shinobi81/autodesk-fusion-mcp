@@ -432,3 +432,27 @@ def test_request_returns_the_addins_raw_mcp_result_object(endpoint, clean_token)
     assert result["isError"] is False
     assert result["content"][0]["text"] == "**ping** OK\n  status: pong"
     assert explicit == result
+
+
+def test_request_forwards_the_timeout_to_the_transport(monkeypatch):
+    seen: list[float | None] = []
+
+    class Capture:
+        def __init__(self, host, port, timeout=None):
+            seen.append(timeout)
+
+        def request(self, method, path, body, headers):
+            raise ConnectionRefusedError("refused")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(http_client.http.client, "HTTPConnection", Capture)
+    conn = HttpConnection(host="127.0.0.1", port=9877, timeout=12.5)
+
+    with pytest.raises(ConnectionError):
+        conn.request("ping", {})
+    with pytest.raises(ConnectionError):
+        conn.request("ping", {}, timeout=2.5)
+
+    assert seen == [12.5, 2.5]

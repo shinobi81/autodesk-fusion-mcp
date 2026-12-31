@@ -27,6 +27,14 @@ NOT_CONNECTED_HINTS = (
     "FUSION_MCP_HTTP_HOST / FUSION_MCP_HTTP_PORT move the endpoint.",
 )
 
+#: The advice when the package's HTTP request to the add-in stopped waiting before the
+#: bridge answered.  Unlike a bridge TIMEOUT the request may have been received, so
+#: the caller must check the scene before retrying a mutation.
+REQUEST_TIMEOUT_HINTS = (
+    "Client stopped waiting; the call may have reached the add-in and applied.",
+    "Check Fusion for a dialog or heavy work; run get_scene_info before retrying.",
+)
+
 # Each entry: (regex applied to str(exc), error_kind, hints)
 # First match wins. Patterns use re.IGNORECASE.
 _RULES: list[tuple[str, str, list[str]]] = [

@@ -190,24 +190,24 @@ class _Handlers(
     """
 
 
-def _relay_call(
+async def _relay_call(
     transport: proxy.ProxyTransport, name: str, arguments: dict
 ) -> types.CallToolResult:
-    """Relay one call and convert the add-in's wire result for the SDK."""
-    wire = transport.call_tool(name, arguments)
+    """Relay one call off the event loop and convert the wire result for the SDK."""
+    wire = await anyio.to_thread.run_sync(transport.call_tool, name, arguments)
     return types.CallToolResult(
         content=_wire_blocks(wire["content"]),
         is_error=bool(wire.get("isError")),
     )
 
 
-def _relay_resource(
+async def _relay_resource(
     transport: proxy.ProxyTransport, uri: str
 ) -> types.ReadResourceResult:
-    """Relay one resource read, refusing an unknown URI without dialling."""
+    """Relay one resource read off the event loop; unknown URIs refused locally."""
     if not proxy.knows_resource(uri):
         raise MCPError(types.INVALID_PARAMS, f"Unknown resource: {uri}")
-    wire = transport.read_resource(uri)
+    wire = await anyio.to_thread.run_sync(transport.read_resource, uri)
     return types.ReadResourceResult(
         contents=[
             types.TextResourceContents(
@@ -242,7 +242,7 @@ def _register_tools(
 
         try:
             if transport is not None:
-                return _relay_call(transport, name, params.arguments or {})
+                return await _relay_call(transport, name, params.arguments or {})
             result = _send(mode, name, params.arguments or {})
         except FusionError as exc:
             # Structured failure surfaced by a routed call.
@@ -320,7 +320,7 @@ def _register_resources(
         ctx: ServerRequestContext, params: types.ReadResourceRequestParams
     ) -> types.ReadResourceResult:
         if transport is not None:
-            return _relay_resource(transport, params.uri)
+            return await _relay_resource(transport, params.uri)
         try:
             wire = _mcp_surface.read_resource(params.uri, _read)
         except _mcp_surface.UnknownResource as exc:
@@ -422,7 +422,8 @@ def build_server(mode: str) -> Server:
 
     Extracted from :func:`main` so the wiring is reachable without the CLI:
     an in-process client session can drive it through the real protocol.
-    ``mode`` is forwarded to :func:`_send`.
+    ``mode`` selects the transport: ``mock`` routes calls through :func:`_send`,
+    ``proxy`` relays calls and resource reads through the add-in's HTTP endpoint.
     """
 
     transport = proxy.ProxyTransport() if mode == "proxy" else None
@@ -447,7 +448,8 @@ def build_server(mode: str) -> Server:
     metavar="[mock|proxy]",
     help=(
         "'mock' runs the opt-in stdio fixture without Fusion; 'proxy' serves MCP "
-        "over stdio and dials the add-in's HTTP endpoint only when a tool is called"
+        "over stdio and dials the add-in's HTTP endpoint only when a tool is called "
+        "or a resource is read"
     ),
 )
 @click.option(
@@ -510,8 +512,9 @@ def main(
     if mode == "socket":
         raise click.UsageError(
             "--mode socket was removed in 0.24.0: the Fusion add-in serves MCP over "
-            f"Streamable HTTP at {format_endpoint()}. Use '--mode mock' for the "
-            "development fixture, or --install-addon / --init-token."
+            f"Streamable HTTP at {format_endpoint()}. Use '--mode proxy' for the "
+            "lazy stdio bridge, '--mode mock' for the development fixture, or "
+            "--install-addon / --init-token."
         )
     if mode is None:
         raise click.UsageError(

@@ -14,6 +14,7 @@ call after Fusion starts succeeds with no reconnect step.
 from __future__ import annotations
 
 import json
+import threading
 import traceback
 from typing import Protocol
 
@@ -21,7 +22,7 @@ from . import _mcp_surface
 from . import hints as _hints
 from .http_client import HttpConnection, HttpProtocolError
 
-_STATUS_URI = "autodesk-fusion-mcp://status"
+_STATUS_URI = _mcp_surface.RESOURCES[0]["uri"]
 
 #: The canonical ``NOT_CONNECTED`` advice, read once so a missing table entry is
 #: an import error here instead of an empty hint list on a live failure.
@@ -50,21 +51,30 @@ def knows_resource(uri: str) -> bool:
 def _failure_fields(exc: BaseException) -> tuple[str, str, list[str], str]:
     """``(error_kind, message, hints, traceback)`` for a call that could not finish."""
     if isinstance(exc, HttpProtocolError):
-        # Already typed by the add-in's reply: a HTTP 401, a JSON-RPC error, or a
-        # malformed response the client refused.
-        return exc.error_kind, str(exc), list(exc.hints), ""
+        # Already typed by the add-in's reply: an HTTP 401, a JSON-RPC error, or a
+        # malformed response the client refused.  A typed kind with no hints from
+        # the wire falls back to the canonical table for that kind.
+        hints = list(exc.hints) or list(_hints._KIND_HINTS.get(exc.error_kind, []))
+        return exc.error_kind, str(exc), hints, ""
     if isinstance(exc, ConnectionError):
         message = str(exc) or type(exc).__name__
         if isinstance(exc.__cause__, TimeoutError):
-            return "TIMEOUT", message, list(_hints._KIND_HINTS["TIMEOUT"]), ""
+            return "TIMEOUT", message, list(_hints.REQUEST_TIMEOUT_HINTS), ""
         return "NOT_CONNECTED", message, list(_NOT_CONNECTED_HINTS), ""
-    # Anything else is a defect in this proxy, not an input problem.
+    # Anything else is a defect in this proxy, not an input problem.  A synthetic
+    # exception (never raised) has no traceback, and format_exc would print a
+    # bogus NoneType: None for it.
     message = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+    trace = (
+        "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+        if exc.__traceback__ is not None
+        else ""
+    )
     return (
         "INTERNAL_ERROR",
         message,
         list(_hints._KIND_HINTS["INTERNAL_ERROR"]),
-        traceback.format_exc(),
+        trace,
     )
 
 
@@ -92,23 +102,50 @@ def _degraded_wire(uri: str, message: str) -> dict:
     }
 
 
+def _contents_of(value: dict) -> list[dict] | None:
+    """The validated MCP contents list, or None for a malformed resource result."""
+    contents = value.get("contents")
+    if not isinstance(contents, list):
+        return None
+    items: list[dict] = []
+    for item in contents:
+        if not (
+            isinstance(item, dict)
+            and isinstance(item.get("uri"), str)
+            and isinstance(item.get("text"), str)
+            and isinstance(item.get("mimeType"), str)
+        ):
+            return None
+        items.append(item)
+    return items
+
+
 class ProxyTransport:
     """The add-in's HTTP endpoint, dialled only inside a call.
 
-    Construction touches no socket: the connection is stateless and opened by
-    each request, which is what keeps listing and the session handshake free of
-    Fusion.  *connection* is a seam for tests.
+    The connection is minted on the first request, and each request opens one
+    stateless HTTP call; listing and the session handshake never touch it.
+    *connection* is a seam for tests.  Requests are serialised so the counter
+    inside ``HttpConnection`` sees one request at a time; server handlers run
+    them in a worker thread, away from the stdio event loop.
     """
 
     def __init__(self, connection: Connection | None = None) -> None:
-        self._connection = connection if connection is not None else HttpConnection()
+        self._connection = connection
+        self._lock = threading.Lock()
+
+    def _request(self, method: str, params: dict) -> dict:
+        with self._lock:
+            connection = self._connection
+            if connection is None:
+                connection = HttpConnection()
+                self._connection = connection
+            return connection.request(method, params)
 
     def call_tool(self, name: str, arguments: dict) -> dict:
         """Relay one ``tools/call`` and return the add-in's wire result."""
         try:
-            result = self._connection.request(
-                "tools/call", {"name": name, "arguments": arguments}
-            )
+            result = self._request("tools/call", {"name": name, "arguments": arguments})
         except Exception as exc:
             return failure_wire(name, exc)
         if not isinstance(result, dict) or not isinstance(result.get("content"), list):
@@ -120,10 +157,10 @@ class ProxyTransport:
     def read_resource(self, uri: str) -> dict:
         """Relay one ``resources/read``; a failed dial degrades to an error document."""
         try:
-            result = self._connection.request("resources/read", {"uri": uri})
+            result = self._request("resources/read", {"uri": uri})
         except Exception as exc:
             return _degraded_wire(uri, _failure_fields(exc)[1])
-        if not isinstance(result, dict) or not isinstance(result.get("contents"), list):
+        if not isinstance(result, dict) or _contents_of(result) is None:
             return _degraded_wire(
                 uri, "INTERNAL_ERROR: the add-in answered a malformed resource result"
             )

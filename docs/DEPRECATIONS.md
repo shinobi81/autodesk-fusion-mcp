@@ -18,9 +18,9 @@ send `Authorization: Bearer <token>` whenever a token is configured (required fo
 non-loopback bind).
 
 > A later release adds `--mode proxy`, a lazy stdio bridge to that same HTTP
-> endpoint. It is not the removed sidecar: it opens no TCP connection of its own and
-> dials the endpoint only when a tool or resource is read. The removal above is
-> unchanged.
+> endpoint. It is not the removed sidecar: it opens no listening socket or persistent
+> connection and dials the endpoint only when a tool or resource is read. The removal
+> above is unchanged.
 
 Everything below is the 0.23.x history this removal completes.
 

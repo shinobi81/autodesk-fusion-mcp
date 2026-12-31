@@ -15,6 +15,7 @@ import json
 import pathlib
 import socket
 import sys
+import threading
 from typing import Literal, cast
 
 import mcp.types as types
@@ -138,17 +139,21 @@ class TestLocalSurface:
             "sheet-metal-enclosure",
         }
 
-    def test_listing_never_dials_the_endpoint(self, monkeypatch):
+    def test_listing_never_dials_or_even_mints_the_connection(self, monkeypatch):
         dials: list[str] = []
+        constructed: list[object] = []
 
         class SpyConnection:
-            endpoint = "http://127.0.0.1:9877/mcp"
-
             def request(self, method, params=None, *, timeout=None):
                 dials.append(method)
                 return {"ok": True}
 
-        monkeypatch.setattr(proxy, "HttpConnection", lambda: SpyConnection())
+        def factory():
+            connection = SpyConnection()
+            constructed.append(connection)
+            return connection
+
+        monkeypatch.setattr(proxy, "HttpConnection", factory)
 
         async def check(session):
             await session.list_tools()
@@ -159,6 +164,7 @@ class TestLocalSurface:
         drive(check)
 
         assert dials == []
+        assert constructed == []
 
     def test_an_unknown_tool_is_refused_locally(self):
         result = drive(lambda session: session.call_tool("no_such_tool", {}))
@@ -166,7 +172,13 @@ class TestLocalSurface:
         assert result.is_error is True
         assert result.content[0].text == "Unknown tool: no_such_tool"
 
-    def test_an_unknown_resource_is_refused_locally_as_invalid_params(self):
+    def test_an_unknown_resource_is_refused_locally_as_invalid_params(
+        self, monkeypatch
+    ):
+        monkeypatch.setattr(
+            proxy, "HttpConnection", lambda: pytest.fail("must not dial")
+        )
+
         async def check(session):
             return await session.read_resource("autodesk-fusion-mcp://nope")
 
@@ -323,15 +335,15 @@ class TestDialOnCall:
         assert allowed.content[0].text == "**ping** OK\n  status: pong"
 
     @pytest.mark.parametrize(
-        ("uri", "connected"),
+        "uri",
         [
-            ("autodesk-fusion-mcp://status", False),
-            ("autodesk-fusion-mcp://design", True),
-            ("autodesk-fusion-mcp://body/Shaft", True),
+            "autodesk-fusion-mcp://status",
+            "autodesk-fusion-mcp://design",
+            "autodesk-fusion-mcp://body/Shaft",
         ],
     )
     def test_a_known_resource_read_degrades_to_json_when_the_endpoint_is_closed(
-        self, uri: str, connected: bool
+        self, uri: str
     ):
         async def check(session):
             return await session.read_resource(uri)
@@ -340,7 +352,6 @@ class TestDialOnCall:
 
         if uri.endswith("://status"):
             assert payload["connected"] is False
-            assert connected is False
             assert "error" in payload
         else:
             assert set(payload) == {"error"}
@@ -357,16 +368,19 @@ class TestDialOnCall:
         async def check(session):
             status = await session.read_resource("autodesk-fusion-mcp://status")
             design = await session.read_resource("autodesk-fusion-mcp://design")
-            return status, design
+            body = await session.read_resource("autodesk-fusion-mcp://body/Shaft")
+            return status, design, body
 
         with endpoint:
-            status, design = drive(check)
+            status, design, body = drive(check)
 
         status_payload = json.loads(status.contents[0].text)
         assert status_payload["connected"] is True
         assert status_payload["ping"] == {"ok": True, "design_name": "Plate"}
         design_payload = json.loads(design.contents[0].text)
         assert design_payload == {"ok": True, "design_name": "Plate"}
+        body_payload = json.loads(body.contents[0].text)
+        assert body_payload == {"ok": True, "design_name": "Plate"}
 
 
 class FailingConnection:
@@ -406,8 +420,18 @@ class TestFailureMapping:
         text = wire["content"][0]["text"]
         assert text.startswith("**ping** ERROR (INTERNAL_ERROR)")
         assert "malformed tools/call result" in text
+        assert "NoneType: None" not in text
+        assert "traceback:" not in text
 
-    @pytest.mark.parametrize("result", ["not a dict", {"contents": "not a list"}])
+    @pytest.mark.parametrize(
+        "result",
+        [
+            "not a dict",
+            {"contents": "not a list"},
+            {"contents": ["not a dict"]},
+            {"contents": [{"uri": "autodesk-fusion-mcp://design", "text": "{}"}]},
+        ],
+    )
     def test_a_malformed_resource_result_degrades_to_json(self, result):
         transport = proxy.ProxyTransport(CannedConnection(result))
 
@@ -441,7 +465,9 @@ class TestFailureMapping:
 
         text = wire["content"][0]["text"]
         assert text.startswith("**ping** ERROR (TIMEOUT)")
-        assert "10 s queued" in text
+        assert "Client stopped waiting" in text
+        assert "get_scene_info" in text
+        assert "10 s queued" not in text
 
     def test_a_typed_protocol_error_keeps_its_kind_and_hints(self):
         exc = HttpProtocolError(
@@ -457,6 +483,18 @@ class TestFailureMapping:
         assert text.startswith("**ping** ERROR (UNAUTHORIZED)")
         assert "    - present a token" in text
 
+    def test_a_typed_protocol_error_without_hints_falls_back_to_the_table(self):
+        exc = HttpProtocolError(
+            "the endpoint refused the request", error_kind="UNAUTHORIZED"
+        )
+        transport = proxy.ProxyTransport(FailingConnection(exc))
+
+        wire = transport.call_tool("ping", {})
+
+        text = wire["content"][0]["text"]
+        assert text.startswith("**ping** ERROR (UNAUTHORIZED)")
+        assert "Authorization: Bearer" in text
+
     def test_an_unexpected_transport_exception_is_an_internal_error(self):
         transport = proxy.ProxyTransport(FailingConnection(RuntimeError("boom")))
 
@@ -468,13 +506,57 @@ class TestFailureMapping:
         assert "Traceback" in text
 
 
-def test_a_refused_connection_classifies_as_not_connected_with_table_hints():
-    kind, kind_hints = hints.classify(
+@pytest.mark.parametrize(
+    "message",
+    [
         "HTTP request to http://127.0.0.1:9877/mcp failed: "
         "[WinError 10061] No connection could be made because the target machine "
-        "actively refused it"
-    )
+        "actively refused it",
+        "HTTP request to http://127.0.0.1:9877/mcp failed: "
+        "[Errno 111] Connection refused",
+    ],
+)
+def test_a_refused_connection_classifies_as_not_connected_with_table_hints(message):
+    kind, kind_hints = hints.classify(message)
 
     assert kind == "NOT_CONNECTED"
     assert kind_hints == list(hints._KIND_HINTS["NOT_CONNECTED"])
     assert "NOT_CONNECTED" in hints._KNOWN_KINDS
+
+
+def test_listing_answers_while_a_call_waits_on_the_addin(monkeypatch):
+    """The relay runs off the event loop, so a slow call does not freeze the server."""
+    release = threading.Event()
+    started = threading.Event()
+
+    class BlockingConnection:
+        def request(self, method, params=None, *, timeout=None):
+            started.set()
+            assert release.wait(timeout=READ_TIMEOUT)
+            return {
+                "content": [{"type": "text", "text": "**ping** OK"}],
+                "isError": False,
+            }
+
+    monkeypatch.setattr(proxy, "HttpConnection", BlockingConnection)
+
+    async def scenario():
+        mcp_server = server_module.build_server("proxy")
+        async with Client(
+            mcp_server, mode="auto", read_timeout_seconds=READ_TIMEOUT
+        ) as session:
+            call = asyncio.create_task(session.call_tool("ping", {}))
+            while not started.is_set():
+                await asyncio.sleep(0.01)
+            tools = await asyncio.wait_for(session.list_tools(), timeout=2.0)
+            release.set()
+            result = await call
+            return tools, result
+
+    try:
+        tools, result = asyncio.run(scenario())
+    finally:
+        release.set()
+
+    assert len(tools.tools) == len(TOOLS)
+    assert result.is_error is False

@@ -91,8 +91,9 @@ unknown-tool/unknown-resource refusals from the canonical tables, and dials
 `FUSION_MCP_HTTP_HOST:FUSION_MCP_HTTP_PORT` only inside `tools/call` and
 `resources/read`. The add-in's dispatch owns filtering, schema refusal,
 `report_issue` and journalling for relayed calls, and its rendered wire result is
-passed through unchanged; an unreachable endpoint becomes `NOT_CONNECTED` (or
-`TIMEOUT` when the dial times out), and a known resource read degrades to a JSON
+passed through unchanged; an unreachable endpoint becomes `NOT_CONNECTED`, a
+client-side request timeout becomes `TIMEOUT` with hints that the call may have
+arrived, and a known resource read (a malformed result included) degrades to a JSON
 error document. `--install-addon` and `--init-token` are one-shot commands, and a
 bare invocation exits with a usage message naming the endpoint. 0.24.0 removed the
 stdio sidecar and TCP compatibility path; [DEPRECATIONS.md](DEPRECATIONS.md) keeps the
@@ -156,7 +157,7 @@ Rules applied to every version:
 
 | Path | Role |
 | --- | --- |
-| `src/autodesk_fusion_mcp/server.py` | CLI plus the stdio servers: `--mode mock` fixture and `--mode proxy` wiring; no TCP client |
+| `src/autodesk_fusion_mcp/server.py` | CLI plus the stdio servers: `--mode mock` fixture and `--mode proxy` wiring; no listening socket, and the proxy dials the HTTP endpoint only on a call |
 | `src/autodesk_fusion_mcp/proxy.py` | `--mode proxy` transport: lazy dial, wire relay and per-failure error rendering |
 | `src/autodesk_fusion_mcp/http_client.py` | client for the embedded HTTP endpoint used by the proxy, health/reload/audit scripts; bearer token and typed errors |
 | `src/autodesk_fusion_mcp/errors.py` | shared structured `FusionError` used by the package's HTTP client and MCP server layer |

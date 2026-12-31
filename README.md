@@ -154,8 +154,9 @@ claude mcp add --transport http autodesk-fusion-mcp http://127.0.0.1:9877/mcp
 
 </details>
 
-A client still configured for the pre-0.23 stdio sidecar must use the HTTP URL; that
-sidecar was removed in 0.24.0 ([docs/DEPRECATIONS.md](docs/DEPRECATIONS.md)).
+A client still configured for the pre-0.23 stdio sidecar must use the HTTP URL or
+the lazy stdio proxy (`--mode proxy`, below); that sidecar was removed in 0.24.0
+([docs/DEPRECATIONS.md](docs/DEPRECATIONS.md)).
 
 ### Across machines (LAN)
 
@@ -222,14 +223,20 @@ The proxy starts without Fusion. It answers the MCP handshake, `tools/list`,
 `resources/list`, `resources/templates/list`, the prompts and the unknown-name
 refusals from the canonical tables shipped in the package, and dials
 `http://127.0.0.1:9877/mcp` only when a tool is called or a resource is read. With
-Fusion closed a call answers `isError` with `error_kind: NOT_CONNECTED` and hints;
-once Fusion and the add-in are running the next call succeeds with no restart or
-reconnect. The shared token and `FUSION_MCP_HTTP_HOST` / `FUSION_MCP_HTTP_PORT`
-work as for the HTTP clients.
+Fusion closed a tool call answers `isError` with the header
+`**<tool>** ERROR (NOT_CONNECTED)` and hints; a known resource read degrades to the
+same JSON error document mock mode returns. Once Fusion and the add-in are running
+the next call succeeds with no restart or reconnect. A call that outlives the
+client's 45 s HTTP timeout answers `TIMEOUT`, with hints that the call may have
+reached the add-in: check `get_scene_info` before retrying a mutation. The shared
+token and `FUSION_MCP_HTTP_HOST` / `FUSION_MCP_HTTP_PORT` work as for the HTTP
+clients.
 
-The tool catalogue comes from the installed package, so a package older than the
-running add-in can list a tool the add-in does not have; the add-in still refuses
-it with its usual error. The HTTP URL above remains the default, zero-process path.
+The tool, resource and prompt catalogue comes from the installed package, so a
+package newer than the running add-in can list a tool the add-in does not have and
+the add-in refuses it with its usual error; a package older than the add-in hides
+the add-in's newer tools and refuses their names locally. The HTTP URL above remains
+the default, zero-process path.
 
 <details>
 <summary><strong>pi</strong> (<code>~/.pi/agent/mcp.json</code>)</summary>
@@ -448,21 +455,22 @@ read. The migration history and the tooling fate are in
   server and exits with a usage message naming the HTTP endpoint.
 - **Lazy stdio proxy:** `--mode proxy` serves the canonical tools, resources and
   prompts over stdio with Fusion closed and dials the HTTP endpoint only when a tool
-  or resource is read; an unreachable add-in answers `NOT_CONNECTED` with hints.
+  or resource is read; an unreachable add-in makes a tool call answer `NOT_CONNECTED`
+  with hints and a known resource read degrade to a JSON error document.
 
 ## Troubleshooting
 
 | Symptom | Cause and fix |
 | --- | --- |
 | Client cannot reach `http://127.0.0.1:9877/mcp` / `Connection refused` | The add-in isn't running, or its HTTP listener is disabled (for example a non-loopback `FUSION_MCP_HTTP_HOST` without a token). Shift+S → Add-Ins → Run and check `~/autodeskfusionmcp.log`. |
-| `NOT_CONNECTED` from `--mode proxy` | Fusion or the add-in is not running, or the endpoint moved. Start Fusion and the add-in, then retry: the proxy dials on demand, so no client restart is needed. |
+| `NOT_CONNECTED` from `--mode proxy` | Fusion or the add-in is not running, or the endpoint moved. Start Fusion and the add-in, then retry: the proxy dials on demand, so no client restart is needed. A known resource read degrades to a JSON error document instead of this error. |
 | HTTP `401` / `UNAUTHORIZED` | A shared token exists, so every HTTP request needs `Authorization: Bearer <token>` on the `http://127.0.0.1:9877/mcp` endpoint (loopback included). Create it with `autodesk-fusion-mcp --init-token` or remove the token file and restart the add-in. |
 | Every call times out | Fusion's main thread is blocked — a modal dialog, or a long computation. |
 | `create_sketch` geometry is offset | You passed `z` to a draw tool; it is ignored. Use `create_sketch(z_offset=…)`. |
 | `NOT_ENTITLED` on `auto_constrain` | Fusion refuses that API for your account. Retrying will not help. |
 | `save_document` answers `saved: true` with `folder: null`, or Fusion raises `3 : Failed to get temporary file` | Fusion's editable-document limit (10 at once on a free/personal plan, per Autodesk's support article *Changes to Autodesk Fusion for personal use*; save failure measured on 2707.1.38): `saveAs` returns true and renames the document, then reading `dataFile` raises, `isSaved` reads false, `isModified` true, and the copy is not persisted. Close or delete documents in Fusion's Data Panel; deleting the project that holds them and restarting Fusion clears a stuck state. Under the guard added in #314, `save_document` answers `saved: true` with `folder: null` instead of raising on the folder lookup. Saving a copy of an already-saved document with `as_name` in that state is refused `WORKSPACE_UNAVAILABLE` before saving. |
-| `os error 32` during `uv sync` | A running `--mode mock` stdio fixture holds `.venv/Scripts/autodesk-fusion-mcp.exe`. Stop it first. |
-| A client shows none of the tools at all | Check the client URL is `http://127.0.0.1:9877/mcp`. A config still spawning a stdio command does not reach the add-in; since 0.16.0 the console script is `autodesk-fusion-mcp`, and an `mcp.json` still naming `fusion360-mcp-server` fails silently. Use the HTTP URL instead. <!-- keep: former name --> |
+| `os error 32` during `uv sync` | A running stdio mode (`--mode mock` or `--mode proxy`) holds `.venv/Scripts/autodesk-fusion-mcp.exe`. Stop it first. |
+| A client shows none of the tools at all | Check the client URL is `http://127.0.0.1:9877/mcp`, or configure the stdio proxy (`autodesk-fusion-mcp --mode proxy`), which reaches the add-in on demand. A stdio command other than `--mode proxy` or `--mode mock` does not reach the add-in; since 0.16.0 the console script is `autodesk-fusion-mcp`, and an `mcp.json` still naming `fusion360-mcp-server` fails silently. <!-- keep: former name --> |
 | Direct push to `main` refused | Working as intended — this repo requires a reviewed PR. |
 
 ## Development
