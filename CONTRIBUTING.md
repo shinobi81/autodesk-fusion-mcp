@@ -12,8 +12,9 @@ Two pieces:
    thread through a CustomEvent bridge.
 2. **MCP server package** (`src/autodesk_fusion_mcp/`) — ships `--install-addon`,
    `--init-token`, the `--mode mock` development fixture, the `--mode proxy` lazy
-   stdio bridge, and the HTTP client used by dev scripts. 0.24.0 removed the
-   deprecated stdio socket sidecar.
+   stdio bridge, read-only `--fusion-status`, consent-gated `--ensure-running`, and
+   the HTTP client used by dev scripts. 0.24.0 removed the deprecated stdio socket
+   sidecar.
 
 A change usually touches both, plus a mock handler and tests. See
 [docs/DEPRECATIONS.md](docs/DEPRECATIONS.md) for the 0.23.x -> 0.24.0 removal history.

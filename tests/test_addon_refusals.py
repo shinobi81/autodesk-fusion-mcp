@@ -587,6 +587,10 @@ _UNJUDGEABLE: Counter[tuple[str, str]] = Counter(
             "raise failure: local binding is not a Refusal call",
         ),
         (
+            "handler_scene.py",
+            "raise design_missing: local binding is not a Refusal call",
+        ),
+        (
             "handler_sketch.py",
             "raise refusal: kind comes from _rules.symmetry_line_refusal",
         ),

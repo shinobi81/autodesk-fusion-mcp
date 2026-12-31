@@ -306,3 +306,85 @@ def test_execute_code_reports_a_syntax_error_without_chaining_it(bound_handler):
     # first place - and no cause either, which is what keeps the parser's message from
     # being printed twice.
     assert raised.value.__context__ is None
+
+
+def test_execute_code_runs_without_a_document_when_the_script_does_not_use_it(
+    bound_handler,
+):
+    """The Script tick runs on a fresh Fusion Home screen with no active design."""
+    handler = bound_handler(FakeDesign())
+
+    def no_design():
+        raise RuntimeError(
+            "No active design — call new_document to create one "
+            "(Fusion has no document open)"
+        )
+
+    handler._design = no_design
+    handler._root = no_design
+
+    result = handler.execute_code("1 + 1")
+
+    assert result["executed"] is True
+    assert result["result"] == 2
+    assert "document_closed" not in result
+
+
+def test_execute_code_still_refuses_a_script_that_names_design_without_one(
+    bound_handler,
+):
+    handler = bound_handler(FakeDesign())
+
+    def no_design():
+        raise RuntimeError("No active design — call new_document to create one")
+
+    handler._design = no_design
+    handler._root = no_design
+
+    with pytest.raises(RuntimeError, match="No active design"):
+        handler.execute_code("design.name")
+
+
+def test_execute_code_without_a_document_runs_the_script_tick(bound_handler):
+    """The startup tick script only needs app.scripts, not the design namespace."""
+    from autodesk_fusion_mcp import startup
+
+    script = startup.build_api_tick_script(
+        addin_name="AutodeskFusionMCP",
+        addin_id="76196c3d-7465-4e7f-964c-3535c78246f1",
+        folder="C:/addon",
+    )
+    handler = bound_handler(FakeDesign())
+
+    def no_design():
+        raise RuntimeError("No active design — call new_document to create one")
+
+    handler._design = no_design
+    handler._root = no_design
+
+    class Script:
+        name = "AutodeskFusionMCP"
+        id = "76196c3d-7465-4e7f-964c-3535c78246f1"
+        folder = "C:/addon"
+        isAddIn = True
+        isRunning = True
+        isRunOnStartup = False
+        location = 2
+
+    script_entry = Script()
+    scripts = [script_entry]
+
+    class App:
+        pass
+
+    app = App()
+    app.scripts = scripts
+    handler.app = app
+
+    result = handler.execute_code(script)
+    import json
+
+    assert result["executed"] is True
+    payload = json.loads(result["result"])
+    assert payload["matches"][0]["after"] is True
+    assert script_entry.isRunOnStartup is True

@@ -28,6 +28,7 @@ from . import (
     addon_install,
     proxy,
     reporting,
+    startup,
 )
 from .errors import FusionError
 from .http_client import format_endpoint
@@ -477,6 +478,39 @@ def build_server(mode: str) -> Server:
     is_flag=True,
     help="With --init-token: replace an existing token file.",
 )
+@click.option(
+    "--fusion-status",
+    is_flag=True,
+    help=(
+        "Report whether Fusion and the add-in are ready, without starting or "
+        "changing anything; print one of ready, fusion_down, "
+        "fusion_up_addin_down, starting_or_unknown, other_endpoint, "
+        "remote_or_unsupported."
+    ),
+)
+@click.option(
+    "--json",
+    "json_output",
+    is_flag=True,
+    help="With --fusion-status or --ensure-running: print one JSON object.",
+)
+@click.option(
+    "--ensure-running",
+    is_flag=True,
+    help=(
+        "After the human agrees: enable Run on Startup, start Fusion and the add-in "
+        "if needed, and exit 0 only when the endpoint answers and persistence is "
+        "confirmed."
+    ),
+)
+@click.option(
+    "--allow-restart-fusion",
+    is_flag=True,
+    help=(
+        "With --ensure-running: allow a graceful close and relaunch of a running "
+        "Fusion when the add-in cannot be started in place; aborts on a save prompt."
+    ),
+)
 @click.pass_context
 def main(
     ctx: click.Context,
@@ -484,6 +518,10 @@ def main(
     addin_dir: Path | None,
     init_token: bool,
     force: bool,
+    fusion_status: bool,
+    json_output: bool,
+    ensure_running: bool,
+    allow_restart_fusion: bool,
     mode: str | None,
 ) -> int:
     """Autodesk Fusion MCP Server — install its add-in and serve MCP over stdio."""
@@ -499,10 +537,38 @@ def main(
             "--force is only used by --init-token: drop it, or pass --init-token to "
             "replace the token file"
         )
+    if json_output and not (fusion_status or ensure_running):
+        raise click.UsageError(
+            "--json is only used by --fusion-status or --ensure-running: drop it, "
+            "or pass one of those flags"
+        )
+    if allow_restart_fusion and not ensure_running:
+        raise click.UsageError(
+            "--allow-restart-fusion is only used by --ensure-running: drop it, or "
+            "pass --ensure-running"
+        )
+    if fusion_status and ensure_running:
+        raise click.UsageError(
+            "--fusion-status and --ensure-running are separate commands: pass only "
+            "one of them"
+        )
+    if (fusion_status or ensure_running) and (install_addon or init_token):
+        raise click.UsageError(
+            "--fusion-status and --ensure-running are separate commands from "
+            "--install-addon and --init-token: pass only one action"
+        )
     # `ctx.exit`, not `return`: a standalone command's return value is not its exit
     # status, and each answer below is the exit status the shell reads.  The token
     # writer's own status is 0 written, 1 refused - so `--force` is the only way to
     # rotate a secret by accident, and it is spelled out.
+    if fusion_status:
+        report = startup.check_status()
+        click.echo(report.to_json() if json_output else report.render())
+        ctx.exit(0)
+    if ensure_running:
+        outcome = startup.ensure_running(allow_restart_fusion=allow_restart_fusion)
+        click.echo(outcome.to_json() if json_output else outcome.render())
+        ctx.exit(0 if outcome.ok else 1)
     if install_addon:
         ctx.exit(addon_install.install_addon(addin_dir=addin_dir))
     if init_token:

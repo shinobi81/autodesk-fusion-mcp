@@ -1004,15 +1004,24 @@ class SceneCommands(_Contract):
         # Before the design is read: a checkpoint that failed after the script ran would
         # be a save of the damage.
         checkpoint_report = self._checkpoint("execute_code") if checkpoint else {}
-        design = self._design()
-        type_before = design.designType
+        design = None
+        component = None
+        design_missing: BaseException | None = None
+        try:
+            design = self._design()
+            component = self._root()
+        except RuntimeError as exc:
+            if "No active design" not in str(exc):
+                raise
+            design_missing = exc
+        type_before = design.designType if design is not None else None
 
         ns = {
             "adsk": adsk,
             "app": self.app,
             "ui": self.ui,
             "design": design,
-            "component": self._root(),
+            "component": component,
             "math": math,
         }
         # The names the script starts with, for advice a failure can quote: the live
@@ -1029,6 +1038,11 @@ class SceneCommands(_Contract):
         if syntax_refusal := _rules.script_syntax_refusal(code):
             raise syntax_refusal
         tree = ast.parse(code, _rules.SCRIPT_FILENAME)
+        if design_missing is not None and any(
+            isinstance(node, ast.Name) and node.id in ("design", "component")
+            for node in ast.walk(tree)
+        ):
+            raise design_missing
 
         last_expr_value = None
         last_expr = (
@@ -1091,18 +1105,20 @@ class SceneCommands(_Contract):
         # REPL - and reading a closed design raises "4 : An API Object refers to a
         # deleted Object" AFTER the script has already run.  The caller was told
         # the call failed when it had succeeded.
-        document_closed = not design.isValid
-        type_after = type_before if document_closed else design.designType
+        document_closed = False
         design_type_warning = None
-        if type_before != type_after:
-            parametric = adsk.fusion.DesignTypes.ParametricDesignType
-            design_type_warning = (
-                f"WARNING: Design type changed from "
-                f"{'parametric' if type_before == parametric else 'direct'} to "
-                f"{'parametric' if type_after == parametric else 'direct'} "
-                f"during code execution. Use set_design_type to recover."
-            )
-            log.warning(design_type_warning)
+        if design is not None:
+            document_closed = not design.isValid
+            type_after = type_before if document_closed else design.designType
+            if type_before != type_after:
+                parametric = adsk.fusion.DesignTypes.ParametricDesignType
+                design_type_warning = (
+                    f"WARNING: Design type changed from "
+                    f"{'parametric' if type_before == parametric else 'direct'} to "
+                    f"{'parametric' if type_after == parametric else 'direct'} "
+                    f"during code execution. Use set_design_type to recover."
+                )
+                log.warning(design_type_warning)
         if result is not None:
             try:
                 import json as _json

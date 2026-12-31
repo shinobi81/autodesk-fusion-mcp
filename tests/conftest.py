@@ -18,6 +18,16 @@ import pytest
 from tests.fakes.runtime import fake_runtime
 
 
+@pytest.fixture(autouse=True)
+def _clean_addin_run_owner():
+    """The add-in's process-wide run owner must not leak between tests."""
+    import sys
+
+    sys.__dict__.pop("_autodesk_fusion_mcp_owner", None)
+    yield
+    sys.__dict__.pop("_autodesk_fusion_mcp_owner", None)
+
+
 @pytest.fixture
 def clean_logging():
     """``configure()`` is deliberately global; restore everything it changes.

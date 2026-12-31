@@ -364,6 +364,10 @@ class TestCliSurface:
             "--addin-dir",
             "--init-token",
             "--force",
+            "--fusion-status",
+            "--json",
+            "--ensure-running",
+            "--allow-restart-fusion",
         ]
 
     def test_module_version_uses_the_console_script_name(self):
