@@ -1009,19 +1009,25 @@ class TestEnsureRunning:
     def test_ui_failure_reports_manual_instructions_and_does_not_restart(
         self, monkeypatch, manifest
     ):
+        renamed = manifest.parent / "OtherAddin.manifest"
+        renamed.write_text(
+            json.dumps({"id": "other-id", "runOnStartup": False}), encoding="utf-8"
+        )
         self._setup(
             monkeypatch,
             self._status("fusion_up_addin_down"),
-            manifest,
+            renamed,
             ready_after=False,
         )
-        monkeypatch.setattr(
-            startup,
-            "try_start_addin",
-            lambda *a, **k: startup.UiAutomationResult(
+        seen_names = []
+
+        def try_start(name, folder, system):
+            seen_names.append(name)
+            return startup.UiAutomationResult(
                 False, "ui_dialog_not_found", "dialog did not open"
-            ),
-        )
+            )
+
+        monkeypatch.setattr(startup, "try_start_addin", try_start)
         restarted = []
         monkeypatch.setattr(
             startup,
@@ -1035,7 +1041,9 @@ class TestEnsureRunning:
         assert outcome.reason == "addin_start_failed"
         assert "Shift+S" in outcome.message
         assert "Add-Ins" in outcome.message
-        assert "AutodeskFusionMCP" in outcome.message
+        assert "OtherAddin" in outcome.message
+        assert "AutodeskFusionMCP" not in outcome.message
+        assert seen_names == ["OtherAddin"]
         assert restarted == []
 
     def test_allow_restart_fusion_aborts_on_save_prompt(self, monkeypatch, manifest):

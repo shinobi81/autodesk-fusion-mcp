@@ -41,7 +41,9 @@ the same result as one object.
 The shipped manifest keeps `"runOnStartup": false`.  On consent, `--ensure-running`
 only proceeds locally once the endpoint is ready, Fusion is down, or Fusion is up
 with the add-in down (remote/unsupported hosts, `other_endpoint`, a timed-out
-`starting_or_unknown` wait and a missing launcher return before writing anything):
+`starting_or_unknown` wait, and a missing launcher while Fusion is down return
+before writing anything; a missing launcher inside the restart branch is reported
+after the manifest step):
 
 1. Validates the installed manifest
    (`<AddIns>/AutodeskFusionMCP/AutodeskFusionMCP.manifest`) and rewrites it to
