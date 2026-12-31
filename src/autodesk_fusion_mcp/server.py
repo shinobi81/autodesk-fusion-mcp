@@ -1,10 +1,12 @@
 """
-Autodesk Fusion MCP Server — CLI and opt-in mock stdio transport.
+Autodesk Fusion MCP Server — CLI and stdio transports.
 
 The Fusion add-in serves MCP itself on its embedded Streamable HTTP endpoint
-(``http://127.0.0.1:9877/mcp``).  There is no live stdio server mode in this
-package: ``--mode mock`` is the opt-in development fixture without Fusion running,
-and ``--install-addon`` / ``--init-token`` remain one-shot commands.
+(``http://127.0.0.1:9877/mcp``).  The package CLI serves MCP over stdio in two
+modes: ``--mode mock``, the opt-in development fixture without Fusion running,
+and ``--mode proxy``, the lazy bridge that dials the add-in's endpoint only when
+a tool or resource is actually read.  ``--install-addon`` / ``--init-token``
+remain one-shot commands.
 """
 
 import logging
@@ -18,7 +20,15 @@ import mcp.types as types
 from mcp.server import Server, ServerRequestContext
 from mcp.shared.exceptions import MCPError
 
-from . import _dispatch, _mcp_surface, _schema_gate, _token, addon_install, reporting
+from . import (
+    _dispatch,
+    _mcp_surface,
+    _schema_gate,
+    _token,
+    addon_install,
+    proxy,
+    reporting,
+)
 from .errors import FusionError
 from .http_client import format_endpoint
 from .mock import mock_command
@@ -43,7 +53,7 @@ def _deliver(mode: str, command_type: str, params: dict) -> dict:
     """
     if mode != "mock":
         raise ValueError(
-            f"Unsupported mode {mode!r}: 0.24.0 has no live stdio server mode"
+            f"Unsupported mode {mode!r}: only mock mode uses the in-process dispatch"
         )
     return mock_command(command_type, params)
 
@@ -180,8 +190,40 @@ class _Handlers(
     """
 
 
-def _register_tools(mode: str) -> _ToolHandlers:
-    """Advertise the tool list, and route each call through :func:`_send`."""
+async def _relay_call(
+    transport: proxy.ProxyTransport, name: str, arguments: dict
+) -> types.CallToolResult:
+    """Relay one call off the event loop and convert the wire result for the SDK."""
+    wire = await anyio.to_thread.run_sync(transport.call_tool, name, arguments)
+    return types.CallToolResult(
+        content=_wire_blocks(wire["content"]),
+        is_error=bool(wire.get("isError")),
+    )
+
+
+async def _relay_resource(
+    transport: proxy.ProxyTransport, uri: str
+) -> types.ReadResourceResult:
+    """Relay one resource read off the event loop; unknown URIs refused locally."""
+    if not proxy.knows_resource(uri):
+        raise MCPError(types.INVALID_PARAMS, f"Unknown resource: {uri}")
+    wire = await anyio.to_thread.run_sync(transport.read_resource, uri)
+    return types.ReadResourceResult(
+        contents=[
+            types.TextResourceContents(
+                uri=item["uri"],
+                text=item["text"],
+                mime_type=item["mimeType"],
+            )
+            for item in wire["contents"]
+        ]
+    )
+
+
+def _register_tools(
+    mode: str, transport: proxy.ProxyTransport | None = None
+) -> _ToolHandlers:
+    """Advertise the tool list, and route each call to mock or the proxy."""
 
     async def list_tools(
         ctx: ServerRequestContext, params: types.PaginatedRequestParams | None
@@ -199,6 +241,8 @@ def _register_tools(mode: str) -> _ToolHandlers:
             )
 
         try:
+            if transport is not None:
+                return await _relay_call(transport, name, params.arguments or {})
             result = _send(mode, name, params.arguments or {})
         except FusionError as exc:
             # Structured failure surfaced by a routed call.
@@ -207,7 +251,7 @@ def _register_tools(mode: str) -> _ToolHandlers:
             content: list[types.ContentBlock] = [
                 types.TextContent(
                     type="text",
-                    text=f"Error ({name}): {exc}\n\nUnexpected error in mock mode.",
+                    text=f"Error ({name}): {exc}\n\nUnexpected error in {mode} mode.",
                 )
             ]
             return types.CallToolResult(
@@ -236,8 +280,10 @@ def _register_tools(mode: str) -> _ToolHandlers:
     return {"on_list_tools": list_tools, "on_call_tool": call_tool}
 
 
-def _register_resources(mode: str) -> _ResourceHandlers:
-    """The three fixed URIs, read through ``_send`` or degraded to an error."""
+def _register_resources(
+    mode: str, transport: proxy.ProxyTransport | None = None
+) -> _ResourceHandlers:
+    """The three fixed URIs, read through mock, the proxy, or degraded to an error."""
 
     async def list_resources(
         ctx: ServerRequestContext, params: types.PaginatedRequestParams | None
@@ -273,6 +319,8 @@ def _register_resources(mode: str) -> _ResourceHandlers:
     async def read_resource(
         ctx: ServerRequestContext, params: types.ReadResourceRequestParams
     ) -> types.ReadResourceResult:
+        if transport is not None:
+            return await _relay_resource(transport, params.uri)
         try:
             wire = _mcp_surface.read_resource(params.uri, _read)
         except _mcp_surface.UnknownResource as exc:
@@ -374,12 +422,14 @@ def build_server(mode: str) -> Server:
 
     Extracted from :func:`main` so the wiring is reachable without the CLI:
     an in-process client session can drive it through the real protocol.
-    ``mode`` is forwarded to :func:`_send`.
+    ``mode`` selects the transport: ``mock`` routes calls through :func:`_send`,
+    ``proxy`` relays calls and resource reads through the add-in's HTTP endpoint.
     """
 
+    transport = proxy.ProxyTransport() if mode == "proxy" else None
     handlers: _Handlers = {
-        **_register_tools(mode),
-        **_register_resources(mode),
+        **_register_tools(mode, transport),
+        **_register_resources(mode, transport),
         **_register_templates(),
         **_register_prompts(),
     }
@@ -395,10 +445,11 @@ def build_server(mode: str) -> Server:
     "--mode",
     type=str,
     default=None,
-    metavar="[mock]",
+    metavar="[mock|proxy]",
     help=(
-        "'mock' runs the opt-in stdio development fixture without Fusion; there is "
-        "no live stdio server mode"
+        "'mock' runs the opt-in stdio fixture without Fusion; 'proxy' serves MCP "
+        "over stdio and dials the add-in's HTTP endpoint only when a tool is called "
+        "or a resource is read"
     ),
 )
 @click.option(
@@ -435,7 +486,7 @@ def main(
     force: bool,
     mode: str | None,
 ) -> int:
-    """Autodesk Fusion MCP Server — install its add-in and run the mock fixture."""
+    """Autodesk Fusion MCP Server — install its add-in and serve MCP over stdio."""
     # Refused rather than ignored: a command that exits after discarding the path looks
     # like an install that happened somewhere else.
     if addin_dir is not None and not install_addon:
@@ -461,19 +512,20 @@ def main(
     if mode == "socket":
         raise click.UsageError(
             "--mode socket was removed in 0.24.0: the Fusion add-in serves MCP over "
-            f"Streamable HTTP at {format_endpoint()}. Use '--mode mock' for the "
-            "development fixture, or --install-addon / --init-token."
+            f"Streamable HTTP at {format_endpoint()}. Use '--mode proxy' for the "
+            "lazy stdio bridge, '--mode mock' for the development fixture, or "
+            "--install-addon / --init-token."
         )
     if mode is None:
         raise click.UsageError(
-            "0.24.0 has no live stdio server mode: point MCP clients at the add-in's "
-            f"Streamable HTTP endpoint {format_endpoint()}. Use --install-addon, "
-            "--init-token, or --mode mock."
+            "No --mode given: point MCP clients at the add-in's Streamable HTTP "
+            f"endpoint {format_endpoint()}, or run the lazy stdio proxy with "
+            "--mode proxy. Use --install-addon, --init-token, or --mode mock."
         )
-    if mode != "mock":
+    if mode not in ("mock", "proxy"):
         raise click.UsageError(
-            f"Unknown --mode {mode!r}: only 'mock' is available. The add-in serves "
-            f"MCP over Streamable HTTP at {format_endpoint()}."
+            f"Unknown --mode {mode!r}: only 'mock' and 'proxy' are available. The "
+            f"add-in serves MCP over Streamable HTTP at {format_endpoint()}."
         )
     app = build_server(mode)
 

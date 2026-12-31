@@ -19,6 +19,7 @@ import json
 import logging
 import os
 import re
+from itertools import count
 
 from . import _token
 from .errors import FusionError
@@ -179,7 +180,9 @@ class HttpConnection:
         self.token = token
         self.timeout = timeout
         self._connected = False
-        self._next_id = 0
+        # ``itertools.count`` is atomic per step, so concurrent requests cannot
+        # share a JSON-RPC id without a lock.
+        self._next_id = count(1)
 
     @property
     def endpoint(self) -> str:
@@ -226,6 +229,24 @@ class HttpConnection:
         fields.setdefault("ok", True)
         return fields
 
+    def request(
+        self,
+        method: str,
+        params: dict | None = None,
+        *,
+        timeout: float | None = None,
+    ) -> dict:
+        """Send one JSON-RPC request and return the raw ``result`` object.
+
+        The endpoint is stateless, so no handshake or session precedes a call;
+        ``--mode proxy`` relays ``tools/call`` and ``resources/read`` through this.
+        """
+        return self._request(
+            method,
+            params or {},
+            timeout=self.timeout if timeout is None else timeout,
+        )
+
     def call_tool_fields(
         self,
         name: str,
@@ -246,11 +267,10 @@ class HttpConnection:
 
     def _request(self, method: str, params: dict, *, timeout: float) -> dict:
         """Send one JSON-RPC request and return its ``result`` object."""
-        self._next_id += 1
         payload = json.dumps(
             {
                 "jsonrpc": "2.0",
-                "id": self._next_id,
+                "id": next(self._next_id),
                 "method": method,
                 "params": params,
             }

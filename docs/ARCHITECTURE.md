@@ -84,9 +84,19 @@ uses the shared token (#303): when a token exists every request requires
 in a message box, and disables the HTTP listener without failing startup. Loopback
 with no token needs no header, unchanged.
 
-The package CLI has no live stdio server mode: `--mode mock` is the opt-in development
-fixture, `--install-addon` and `--init-token` are one-shot commands, and a bare
-invocation exits with a usage message naming the endpoint. 0.24.0 removed the
+The package CLI serves MCP over stdio in two modes. `--mode mock` is the opt-in
+development fixture. `--mode proxy` is a lazy stdio bridge to this endpoint: it
+answers the handshake, `tools/list`, resource lists and templates, prompts and the
+unknown-tool/unknown-resource refusals from the canonical tables, and dials
+`FUSION_MCP_HTTP_HOST:FUSION_MCP_HTTP_PORT` only inside `tools/call` and
+`resources/read`. The add-in's dispatch owns filtering, schema refusal,
+`report_issue` and journalling for relayed calls, and its rendered wire result is
+passed through unchanged; for a tool call an unreachable endpoint becomes
+`NOT_CONNECTED` (a connection dropped after sending warns to check the scene first)
+and a client-side request timeout becomes `TIMEOUT` with hints that the call may have
+arrived; a known resource read (unreachable or malformed) degrades to a JSON error
+document. `--install-addon` and `--init-token` are one-shot commands, and a
+bare invocation exits with a usage message naming the endpoint. 0.24.0 removed the
 stdio sidecar and TCP compatibility path; [DEPRECATIONS.md](DEPRECATIONS.md) keeps the
 migration history.
 
@@ -148,8 +158,9 @@ Rules applied to every version:
 
 | Path | Role |
 | --- | --- |
-| `src/autodesk_fusion_mcp/server.py` | CLI plus the opt-in `--mode mock` stdio server; no live server mode and no TCP client |
-| `src/autodesk_fusion_mcp/http_client.py` | client for the embedded HTTP endpoint used by the health/reload/audit scripts; bearer token and typed errors |
+| `src/autodesk_fusion_mcp/server.py` | CLI plus the stdio servers: `--mode mock` fixture and `--mode proxy` wiring; no listening socket, and the proxy dials the HTTP endpoint only on a call |
+| `src/autodesk_fusion_mcp/proxy.py` | `--mode proxy` transport: lazy dial, wire relay and per-failure error rendering |
+| `src/autodesk_fusion_mcp/http_client.py` | client for the embedded HTTP endpoint used by the proxy, health/reload/audit scripts; bearer token and typed errors |
 | `src/autodesk_fusion_mcp/errors.py` | shared structured `FusionError` used by the package's HTTP client and MCP server layer |
 | `src/autodesk_fusion_mcp/tools.py` | package name for the add-in's canonical registry, plus its `mcp.types.Tool` conversion |
 | `src/autodesk_fusion_mcp/reporting.py` | package name for the add-in's canonical `report_issue` facade |
