@@ -475,12 +475,16 @@ class TestFailureMapping:
         assert text.startswith("**ping** ERROR (NOT_CONNECTED)")
         assert "Start Fusion" in text
 
-    @pytest.mark.skipif(
-        not hasattr(errno, "ENETUNREACH"), reason="no ENETUNREACH on this platform"
+    @pytest.mark.parametrize(
+        "name",
+        ["ENETUNREACH", "EHOSTUNREACH", "ENETDOWN", "EHOSTDOWN", "EADDRNOTAVAIL"],
     )
-    def test_an_unreachable_network_is_not_connected(self):
+    def test_an_unreachable_network_is_not_connected(self, name):
+        code = getattr(errno, name, None)
+        if code is None:
+            pytest.skip(f"no {name} on this platform")
         exc = ConnectionError("HTTP request to http://10.255.255.1:9877/mcp failed")
-        exc.__cause__ = OSError(errno.ENETUNREACH, "Network is unreachable")
+        exc.__cause__ = OSError(code, name)
         transport = proxy.ProxyTransport(FailingConnection(exc))
 
         wire = transport.call_tool("ping", {})

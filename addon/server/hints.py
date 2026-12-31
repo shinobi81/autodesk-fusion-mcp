@@ -752,7 +752,9 @@ _RULES: list[tuple[str, str, list[str]]] = [
         # rules above own the numbered messages they recognise; a numbered
         # message none of them claims is still Fusion refusing the call, not an
         # add-in defect, and used to fall through to UNKNOWN with no hints.
-        # Last in the table so every specific rule wins by first match.
+        # Sits below every specific rule; the NOT_CONNECTED rule below sits after
+        # this fallback so a numbered Fusion message like "3 : connection refused"
+        # stays FUSION_REFUSED.
         r"^\d+\s*:",
         "FUSION_REFUSED",
         [

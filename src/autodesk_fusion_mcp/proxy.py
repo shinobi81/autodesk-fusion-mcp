@@ -35,7 +35,13 @@ _STATUS_URI = next(
 _NOT_CONNECTED_HINTS = list(_hints._KIND_HINTS["NOT_CONNECTED"])
 _UNREACHABLE_ERRNOS = frozenset(
     value
-    for name in ("ENETUNREACH", "EHOSTUNREACH")
+    for name in (
+        "ENETUNREACH",
+        "EHOSTUNREACH",
+        "ENETDOWN",
+        "EHOSTDOWN",
+        "EADDRNOTAVAIL",
+    )
     if (value := getattr(errno, name, None)) is not None
 )
 
