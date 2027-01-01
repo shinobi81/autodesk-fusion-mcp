@@ -85,7 +85,9 @@ in a message box, and disables the HTTP listener without failing startup. Loopba
 with no token needs no header, unchanged.
 
 The package CLI serves MCP over stdio in two modes. `--mode mock` is the opt-in
-development fixture. `--mode proxy` is a lazy stdio bridge to this endpoint: it
+development fixture. `--mode proxy` is the recommended client entry: a lazy stdio
+bridge to this endpoint, so a client configured with it starts with Fusion closed and
+lists the tools anyway. It
 answers the handshake, `tools/list`, resource lists and templates, prompts and the
 unknown-tool/unknown-resource refusals from the canonical tables, and dials
 `FUSION_MCP_HTTP_HOST:FUSION_MCP_HTTP_PORT` only inside `tools/call` and

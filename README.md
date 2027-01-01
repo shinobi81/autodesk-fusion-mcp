@@ -42,8 +42,11 @@ Older releases are in [CHANGELOG.md](CHANGELOG.md).
 ## Install
 
 The add-in is the only half at runtime: install it once, then point your MCP client at
-`http://127.0.0.1:9877/mcp`. Community Store installs and updates it inside Fusion
-without a shell; Option B installs the add-in from the pinned tag with `uvx`.
+the package's lazy stdio proxy (`uvx autodesk-fusion-mcp --mode proxy`), which lists
+every tool with Fusion closed and dials the add-in's endpoint
+`http://127.0.0.1:9877/mcp` only when a tool is called. Community Store installs and
+updates it inside Fusion without a shell; Option B installs the add-in from the pinned
+tag with `uvx`.
 
 ### Option A: Community Store (installs and updates inside Fusion)
 
@@ -56,8 +59,8 @@ without a shell; Option B installs the add-in from the pinned tag with `uvx`.
    named `AutodeskFusionMCP`; that is the folder Fusion loads, so let the Store install
    it rather than renaming an unpacked archive. Community Store checks for updates
    periodically and installs a new release's zip.
-4. Point your MCP client at `http://127.0.0.1:9877/mcp` as in
-   [Your MCP client](#your-mcp-client).
+4. Configure your MCP client as in [Your MCP client](#your-mcp-client) — the lazy
+   stdio proxy by default.
 
 ### Option B: uvx (a pinned tag)
 
@@ -69,8 +72,8 @@ uvx --from 'git+https://github.com/shinobi81/autodesk-fusion-mcp@v0.25.0' autode
 #    The TEXT COMMANDS window should show:
 #    [MCP] Streamable HTTP MCP endpoint on http://127.0.0.1:9877/mcp
 
-# 3. Configure your MCP client with the add-in's URL (no runtime process to launch)
-#    http://127.0.0.1:9877/mcp
+# 3. Configure your MCP client with the lazy stdio proxy (works with Fusion closed)
+#    uvx autodesk-fusion-mcp --mode proxy
 ```
 
 `uvx` installs the add-in from the source at the tag you pin and does not update
@@ -109,10 +112,109 @@ the runtime endpoint need neither.
 
 ### Your MCP client
 
-The add-in hosts the Streamable HTTP endpoint itself, so the default client entry is
-just the URL `http://127.0.0.1:9877/mcp` — no stdio command, sidecar process or `uvx`
-at runtime. `FUSION_MCP_HTTP_HOST` / `FUSION_MCP_HTTP_PORT` on the add-in move the
-endpoint; when a shared token is configured, send `Authorization: Bearer <token>`.
+The recommended client entry is the package's lazy stdio proxy:
+
+```bash
+uvx autodesk-fusion-mcp --mode proxy
+```
+
+The proxy starts without Fusion. It answers the MCP handshake, `tools/list`,
+`resources/list`, `resources/templates/list`, the prompts and the unknown-name
+refusals from the canonical tables shipped in the package, and dials
+`http://127.0.0.1:9877/mcp` only when a tool is called or a resource is read. With
+Fusion closed a tool call answers `isError` with the header
+`**<tool>** ERROR (NOT_CONNECTED)` and hints; a known resource read degrades to the
+same JSON error document mock mode returns. Once Fusion and the add-in are running
+the next call succeeds with no restart or reconnect. A call that outlives the
+package's 45 s HTTP timeout answers `TIMEOUT`, with hints that the call may have
+reached the add-in: check `get_scene_info` before retrying a mutation. The shared
+token and `FUSION_MCP_HTTP_HOST` / `FUSION_MCP_HTTP_PORT` work as for the HTTP
+clients.
+
+The tool, resource and prompt catalogue comes from the installed package, so a
+package newer than the running add-in can list a tool the add-in does not have and
+the add-in refuses it with its usual error; a package older than the add-in hides
+the add-in's newer tools and refuses their names locally.
+
+<details>
+<summary><strong>Claude Code</strong></summary>
+
+```bash
+claude mcp add autodesk-fusion-mcp -- uvx autodesk-fusion-mcp --mode proxy
+```
+
+</details>
+
+<details>
+<summary><strong>Cursor</strong> (<code>~/.cursor/mcp.json</code>)</summary>
+
+```json
+{
+  "mcpServers": {
+    "autodesk-fusion-mcp": {
+      "command": "uvx",
+      "args": ["autodesk-fusion-mcp", "--mode", "proxy"]
+    }
+  }
+}
+```
+
+</details>
+
+<details>
+<summary><strong>VS Code</strong> (<code>.vscode/mcp.json</code>)</summary>
+
+```json
+{
+  "servers": {
+    "autodesk-fusion-mcp": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": ["autodesk-fusion-mcp", "--mode", "proxy"]
+    }
+  }
+}
+```
+
+</details>
+
+<details>
+<summary><strong>Codex</strong> (<code>~/.codex/config.toml</code>)</summary>
+
+```toml
+[mcp_servers.autodesk-fusion-mcp]
+command = "uvx"
+args = ["autodesk-fusion-mcp", "--mode", "proxy"]
+```
+
+</details>
+
+<details>
+<summary><strong>pi</strong> (<code>~/.pi/agent/mcp.json</code>)</summary>
+
+```json
+{
+  "mcpServers": {
+    "fusion": {
+      "command": "uvx",
+      "args": ["autodesk-fusion-mcp", "--mode", "proxy"],
+      "exposure": "deferred",
+      "description": "Autodesk Fusion CAD automation"
+    }
+  }
+}
+```
+
+</details>
+
+**Zero-process alternative: the raw HTTP URL.** The add-in hosts the Streamable HTTP
+endpoint itself at `http://127.0.0.1:9877/mcp` (`FUSION_MCP_HTTP_HOST` /
+`FUSION_MCP_HTTP_PORT` move it; when a shared token is configured, send
+`Authorization: Bearer <token>`). A client pointed at the URL reports the server as
+failed whenever Fusion is closed — pi connects every enabled server at startup and,
+when that fails, lists none of its tools and shows the failure again each session —
+so use it when Fusion is always running when the client starts, or on a LAN. Clients
+configured this way:
 
 <details>
 <summary><strong>Claude Code</strong></summary>
@@ -155,7 +257,7 @@ claude mcp add --transport http autodesk-fusion-mcp http://127.0.0.1:9877/mcp
 </details>
 
 A client still configured for the pre-0.23 stdio sidecar must use the HTTP URL or
-the lazy stdio proxy (`--mode proxy`, below); that sidecar was removed in 0.24.0
+the lazy stdio proxy (`--mode proxy`); that sidecar was removed in 0.24.0
 ([docs/DEPRECATIONS.md](docs/DEPRECATIONS.md)).
 
 ### Across machines (LAN)
@@ -229,75 +331,6 @@ relaunch, and never force-kills.  `--mode proxy` dials on demand, so the next to
 call works with no client restart.  Full flow, Windows launch/UI-automation details,
 the duplicate-registration guard and the macOS TCC caveats and verification checklist
 are in [docs/STARTUP.md](docs/STARTUP.md).
-
-### Lazy start with the stdio proxy
-
-A client pointed at the HTTP URL reports the server as failed whenever Fusion is
-closed — pi connects every enabled server at startup and, when that fails, lists
-none of its tools and shows the failure again each session. When sessions often
-start with Fusion closed, configure the client with the package's stdio proxy
-instead:
-
-```bash
-uvx autodesk-fusion-mcp --mode proxy
-```
-
-The proxy starts without Fusion. It answers the MCP handshake, `tools/list`,
-`resources/list`, `resources/templates/list`, the prompts and the unknown-name
-refusals from the canonical tables shipped in the package, and dials
-`http://127.0.0.1:9877/mcp` only when a tool is called or a resource is read. With
-Fusion closed a tool call answers `isError` with the header
-`**<tool>** ERROR (NOT_CONNECTED)` and hints; a known resource read degrades to the
-same JSON error document mock mode returns. Once Fusion and the add-in are running
-the next call succeeds with no restart or reconnect. A call that outlives the
-package's 45 s HTTP timeout answers `TIMEOUT`, with hints that the call may have
-reached the add-in: check `get_scene_info` before retrying a mutation. The shared
-token and `FUSION_MCP_HTTP_HOST` / `FUSION_MCP_HTTP_PORT` work as for the HTTP
-clients.
-
-The tool, resource and prompt catalogue comes from the installed package, so a
-package newer than the running add-in can list a tool the add-in does not have and
-the add-in refuses it with its usual error; a package older than the add-in hides
-the add-in's newer tools and refuses their names locally. The HTTP URL above remains
-the default, zero-process path.
-
-<details>
-<summary><strong>pi</strong> (<code>~/.pi/agent/mcp.json</code>)</summary>
-
-```json
-{
-  "mcpServers": {
-    "fusion": {
-      "command": "uvx",
-      "args": ["autodesk-fusion-mcp", "--mode", "proxy"],
-      "exposure": "deferred",
-      "description": "Autodesk Fusion CAD automation"
-    }
-  }
-}
-```
-
-</details>
-
-<details>
-<summary><strong>Claude Code</strong></summary>
-
-```bash
-claude mcp add autodesk-fusion-mcp -- uvx autodesk-fusion-mcp --mode proxy
-```
-
-</details>
-
-<details>
-<summary><strong>Codex</strong> (<code>~/.codex/config.toml</code>)</summary>
-
-```toml
-[mcp_servers.autodesk-fusion-mcp]
-command = "uvx"
-args = ["autodesk-fusion-mcp", "--mode", "proxy"]
-```
-
-</details>
 
 ### Uninstall
 
@@ -413,7 +446,9 @@ rather than an error.
 MCP client ←(Streamable HTTP http://127.0.0.1:9877/mcp)→ Fusion add-in ←(CustomEvent)→ Fusion main thread
 ```
 
-The add-in hosts the MCP endpoint itself, so the default path has no sidecar, proxy or
+The add-in hosts the MCP endpoint itself; the recommended client path is the package's
+lazy stdio proxy, which dials that endpoint on demand and holds no state of its own. A
+client configured with the raw URL talks to the endpoint directly with no proxy or
 external process. Fusion's API is not thread-safe, so the add-in marshals every call
 onto the main thread through a CustomEvent work queue; listener threads block on a
 per-call event until the main thread finishes. That is why one operation per tool call
@@ -498,7 +533,7 @@ read. The migration history and the tooling fate are in
 | `NOT_ENTITLED` on `auto_constrain` | Fusion refuses that API for your account. Retrying will not help. |
 | `save_document` answers `saved: true` with `folder: null`, or Fusion raises `3 : Failed to get temporary file` | Fusion's editable-document limit (10 at once on a free/personal plan, per Autodesk's support article *Changes to Autodesk Fusion for personal use*; save failure measured on 2707.1.38): `saveAs` returns true and renames the document, then reading `dataFile` raises, `isSaved` reads false, `isModified` true, and the copy is not persisted. Close or delete documents in Fusion's Data Panel; deleting the project that holds them and restarting Fusion clears a stuck state. Under the guard added in #314, `save_document` answers `saved: true` with `folder: null` instead of raising on the folder lookup. Saving a copy of an already-saved document with `as_name` in that state is refused `WORKSPACE_UNAVAILABLE` before saving. |
 | `os error 32` during `uv sync` | A running stdio mode (`--mode mock` or `--mode proxy`) holds `.venv/Scripts/autodesk-fusion-mcp.exe`. Stop it first. |
-| A client shows none of the tools at all | Check the client URL is `http://127.0.0.1:9877/mcp`, or configure the stdio proxy (`autodesk-fusion-mcp --mode proxy`), which reaches the add-in on demand. A stdio command other than `--mode proxy` or `--mode mock` does not reach the add-in; since 0.16.0 the console script is `autodesk-fusion-mcp`, and an `mcp.json` still naming `fusion360-mcp-server` fails silently. <!-- keep: former name --> |
+| A client shows none of the tools at all | Configure the client with the lazy stdio proxy (`autodesk-fusion-mcp --mode proxy`), which lists the tools with Fusion closed and reaches the add-in on demand; a client pointed at the raw HTTP URL `http://127.0.0.1:9877/mcp` shows none of them while Fusion is closed. A stdio command other than `--mode proxy` or `--mode mock` does not reach the add-in; since 0.16.0 the console script is `autodesk-fusion-mcp`, and an `mcp.json` still naming `fusion360-mcp-server` fails silently. <!-- keep: former name --> |
 | Direct push to `main` refused | Working as intended — this repo requires a reviewed PR. |
 
 ## Development
