@@ -176,19 +176,27 @@ def test_deprecation_doc_keeps_the_023_migration_note_as_history():
     assert "--mode mock" in doc
 
 
-def test_readme_quick_start_uses_http_and_does_not_advertise_the_removed_mode():
+def test_readme_client_section_defaults_to_the_lazy_stdio_proxy():
     readme = _read("README.md")
     quick_start = readme.split("## What it can do", 1)[0]
     assert ENDPOINT in quick_start
     assert "--install-addon" in quick_start
     client_section = readme.split("### Your MCP client", 1)[1].split("### Across", 1)[0]
-    client_code = "".join(client_section.split("```")[1::2])
-    assert '"type": "http"' in client_code
-    assert "claude mcp add --transport http" in client_code
-    assert '"url": "http://127.0.0.1:9877/mcp"' in client_code
-    assert '"type": "stdio"' not in client_code
-    assert '"command"' not in client_code
-    assert "uvx" not in client_code
+    default_part = client_section.split("Zero-process alternative", 1)[0]
+    client_code = "".join(default_part.split("```")[1::2])
+    assert "uvx autodesk-fusion-mcp --mode proxy" in client_code
+    assert (
+        "claude mcp add autodesk-fusion-mcp -- uvx autodesk-fusion-mcp --mode proxy"
+        in client_code
+    )
+    assert '"command": "uvx"' in client_code
+    assert '"args": ["autodesk-fusion-mcp", "--mode", "proxy"]' in client_code
+    assert ENDPOINT not in client_code
+    # The raw HTTP URL stays documented as the zero-process alternative.
+    assert '"type": "http"' in client_section
+    assert "claude mcp add --transport http" in client_section
+    assert '"url": "http://127.0.0.1:9877/mcp"' in client_section
+    assert '"type": "stdio"' in client_code
 
 
 def _clear_endpoint_env(monkeypatch) -> None:

@@ -18,7 +18,8 @@ send `Authorization: Bearer <token>` whenever a token is configured (required fo
 non-loopback bind).
 
 > A later release adds `--mode proxy`, a lazy stdio bridge to that same HTTP
-> endpoint. It is not the removed sidecar: it opens no listening socket or persistent
+> endpoint and the recommended client entry in `README.md`. It is not the removed
+> sidecar: it opens no listening socket or persistent
 > connection and dials the endpoint only when a tool or resource is read. Still later
 > one-shot flags `--fusion-status` and `--ensure-running` report and, on consent,
 > start Fusion/the add-in; they also start no server. The removal above is unchanged.
