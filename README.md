@@ -19,23 +19,20 @@ joined on top.
 
 ## What's new
 
-### 0.25.0 — 2026-12-30
+### 0.25.1 — 2027-01-01
 
-- **Bridge timeouts are explicit and timing-aware.** `TIMEOUT` now means a still-queued
-  command was cancelled (`may_have_applied: false`); a command that had started shows
-  `TIMEOUT_RUNNING` with `may_have_applied: true` and a verify-first hint. The bridge
-  waits up to 10 s in the queue, gives a started command its own 30 s execution budget,
-  reports `queued_s`/`elapsed_s`, and scales CAM waits to leave room for snapshots.
-- **`health` answers while a command is executing.** The bridge watchdog returns
-  `busy: true`, `current_command`, `elapsed_s`, `queue_depth` and
-  `main_thread_answered: false` instead of timing out behind a long command; idle
-  health still proves the main thread, and `scripts/health_check.py` reports the new
-  fields.
-- **Re-entrancy and fail-closed guards.** A handler pumping `adsk.doEvents()` can no
-  longer run a second command nested inside the first, each drain pass is bounded (1 s /
-  64 items), `execute_code`'s `read_only` gate fails closed on imports, decorators,
-  class definitions, keyword arguments and shadowed names, and a script's `SystemExit`
-  is a typed `SCRIPT_ERROR` instead of unwinding Fusion's event callback.
+- **The lazy stdio proxy is the documented client default.** `uvx autodesk-fusion-mcp
+  --mode proxy` starts with Fusion closed, answers the handshake, tool/resource/prompt
+  lists from the package's canonical tables, and dials
+  `http://127.0.0.1:9877/mcp` only on a call or resource read — so a client no longer
+  reports the server as failed at session start while Fusion is closed. The raw HTTP
+  URL remains the zero-process alternative and the LAN setup.
+- **Consent-gated Fusion and add-in start.** `--fusion-status` is a read-only probe
+  that classifies the endpoint (`ready`, `fusion_down`, `fusion_up_addin_down`, …);
+  after the human agrees, `--ensure-running` enables Run on Startup, launches Fusion
+  and/or the add-in, verifies the live Script property, and reports structured
+  failure reasons. `--allow-restart-fusion` adds a graceful close/relaunch that aborts
+  on a save prompt.
 
 Older releases are in [CHANGELOG.md](CHANGELOG.md).
 
@@ -66,7 +63,7 @@ tag with `uvx`.
 
 ```bash
 # 1. Copy the add-in into Fusion's AddIns folder — from the pinned tag, no clone
-uvx --from 'git+https://github.com/shinobi81/autodesk-fusion-mcp@v0.25.0' autodesk-fusion-mcp --install-addon
+uvx --from 'git+https://github.com/shinobi81/autodesk-fusion-mcp@v0.25.1' autodesk-fusion-mcp --install-addon
 
 # 2. In Fusion: Shift+S → Add-Ins → AutodeskFusionMCP → Run
 #    The TEXT COMMANDS window should show:

@@ -7,6 +7,43 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 Versions before 0.3.0 use the shared date 2026-11-01, the day this project was tagged
 and published; they are the fork history.
 
+## [0.25.1] - 2027-01-01
+
+A **patch**: `--mode proxy` (#373) and the consent-gated startup commands
+`--fusion-status` / `--ensure-running` (#375) are additive CLI surface with no
+contract change (the patch row's "an optional argument added"): existing tools,
+arguments, reply keys and `error_kind`s are unchanged. Changing the documented client
+default to the proxy is documentation only (`none` alone).
+
+### Added
+
+- **Lazy stdio proxy (`--mode proxy`)** (#373). A stdio MCP server that starts with
+  Fusion closed: it answers the handshake, `tools/list`, resource lists and templates,
+  prompts and the unknown-name refusals from the canonical tables shipped in the
+  package, and dials `http://127.0.0.1:9877/mcp` only inside `tools/call` and
+  `resources/read`. An unreachable endpoint answers `isError` with `NOT_CONNECTED` and
+  hints; a known resource read degrades to the JSON error document mock mode returns;
+  a call outliving the 45 s client timeout answers `TIMEOUT` with
+  verify-before-retrying hints. Once the add-in is running, the next call succeeds with
+  no client restart.
+- **Consent-gated Fusion and add-in start** (#375). `--fusion-status` is a read-only
+  probe classifying the endpoint as `ready`, `fusion_down`, `fusion_up_addin_down`,
+  `starting_or_unknown`, `other_endpoint` or `remote_or_unsupported` (`--json` for one
+  object). After the human agrees, `--ensure-running` enables Run on Startup in the
+  installed manifest and the live Script property, launches Fusion detached and/or
+  the add-in, verifies the live property, and reports failures as structured reasons;
+  `--allow-restart-fusion` adds a graceful close/relaunch that aborts on a save
+  prompt. The shipped manifest stays `runOnStartup: false`; the one-shot commands
+  start no server.
+
+### Changed
+
+- **The lazy stdio proxy is the documented client default** (docs). README's client
+  entries use `uvx autodesk-fusion-mcp --mode proxy`, because a client pointed at the
+  raw HTTP URL reports the server as failed at session start whenever Fusion is
+  closed. The HTTP URL stays documented as the zero-process alternative and for LAN
+  setups. No runtime change.
+
 ## [0.25.0] - 2026-12-30
 
 A **minor**: #368 gives a bridge timeout that already started its own kind,
@@ -2136,6 +2173,7 @@ left as the tag shipped it, and this paragraph is the correction.
 - First tagged release: the MCP server, the Fusion add-in, 90+ tools, mock mode, and
   the structured error envelope (`ok`, `error_kind`, `hints`, `traceback`).
 
+[0.25.1]: https://github.com/shinobi81/autodesk-fusion-mcp/compare/v0.25.0...v0.25.1
 [0.25.0]: https://github.com/shinobi81/autodesk-fusion-mcp/compare/v0.24.0...v0.25.0
 [0.24.0]: https://github.com/shinobi81/autodesk-fusion-mcp/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/shinobi81/autodesk-fusion-mcp/compare/v0.22.0...v0.23.0
